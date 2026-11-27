@@ -50,8 +50,24 @@ equipamentos e a seção de urgência.
 |---|---|
 | `index.html` | O site inteiro |
 | `404.html` | Endereço inexistente, no mesmo visual; o Firebase serve esta página sozinho |
-| `firebase.json`, `.firebaserc` | Publicação no projeto `giba-compressores` |
+| `firebase.json` | Configuração de publicação; o `.firebaserc` com o destino ainda **não existe**, de propósito |
 | `robots.txt`, `sitemap.xml` | Permitem que buscadores encontrem a página |
+
+## ATENÇÃO antes de publicar
+
+O projeto Firebase `giba-compressores` **já está ocupado**: é para onde o repositório
+[`jiomavj-tech/giba-compressores`](https://github.com/jiomavj-tech/giba-compressores)
+— o app Giba Técnico — publica, pelo workflow `deploy.yml`. Um `firebase deploy` feito
+daqui apontando para esse projeto **substituiria o app que está no ar**.
+
+Por isso o `.firebaserc` foi retirado desta pasta: assim nenhum deploy sai por engano.
+Antes de publicar, decida o destino e crie o `.firebaserc` com ele:
+
+- um **site novo** dentro do mesmo projeto (`firebase hosting:sites:create`), com um
+  endereço próprio, por exemplo `giba-compressores-site.web.app`; ou
+- um **projeto Firebase separado**; ou
+- uma **pasta** dentro do app que já existe — e aí isto aqui não é um deploy, é um arquivo
+  a mais naquele repositório.
 
 ## Publicar
 
@@ -63,9 +79,9 @@ firebase login          # só na primeira vez
 firebase deploy --only hosting
 ```
 
-O `.firebaserc` já aponta para o projeto `giba-compressores`, e o `firebase.json`
-publica esta pasta com `Cache-Control: no-cache` no HTML — assim uma correção aparece
-na visita seguinte, sem esperar cache expirar.
+O `firebase.json` publica esta pasta com `Cache-Control: no-cache` no HTML — assim uma
+correção aparece na visita seguinte, sem esperar cache expirar. O destino tem de ser
+escolhido antes (veja o aviso acima); sem `.firebaserc`, o `firebase deploy` pergunta.
 
 ## Licença
 
