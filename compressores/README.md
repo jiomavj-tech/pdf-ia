@@ -44,6 +44,15 @@ O texto dos serviços descreve o trabalho comum de assistência de compressores.
 Ajuste o que não corresponder ao que a empresa realmente faz — sobretudo a tabela de
 equipamentos e a seção de urgência.
 
+## Arquivos
+
+| Arquivo | Para que serve |
+|---|---|
+| `index.html` | O site inteiro |
+| `404.html` | Endereço inexistente, no mesmo visual; o Firebase serve esta página sozinho |
+| `firebase.json`, `.firebaserc` | Publicação no projeto `giba-compressores` |
+| `robots.txt`, `sitemap.xml` | Permitem que buscadores encontrem a página |
+
 ## Publicar
 
 Com o [Firebase CLI](https://firebase.google.com/docs/cli) instalado e a conta ligada:
