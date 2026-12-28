@@ -5767,7 +5767,7 @@ var Tubo = (function () {
     var mistas=res.pages.filter(function(p){return p.ocrMista;}).map(function(p){return p.n;});
     var sem=res.pages.filter(function(p){return !p.lines.some(function(l){return l.text.trim();});}).map(function(p){return p.n;});
     if(ocr.length)linhas.push('OCR aplicado nas páginas: '+paginasEmFaixas(ocr)+'. O reconhecimento pode conter erros; confira o original.');
-    if(mistas.length)linhas.push('Páginas mistas (texto nativo preservado e OCR acrescentado): '+paginasEmFaixas(mistas)+'. Confira a ordem de leitura e possíveis duplicações; apenas linhas OCR idênticas ao texto nativo são suprimidas.');
+    if(mistas.length)linhas.push('Páginas mistas (texto nativo preservado, linhas OCR não idênticas acrescentadas): '+paginasEmFaixas(mistas)+'. Confira a ordem de leitura e possíveis duplicações; apenas linhas OCR idênticas ao texto nativo são suprimidas.');
     var extras=res.pages.filter(function(p){return p.ocrMistoExtra;}).map(function(p){return p.n;});
     if(extras.length)linhas.push('OCR misto solicitado para páginas com texto nativo e imagem grande: '+paginasEmFaixas(extras)+'. Imagem grande pode ser ilustração; confira o original.');
     if(ocrInfo&&(ocrInfo.total||ocrInfo.misto)){
@@ -5841,7 +5841,7 @@ var Tubo = (function () {
       el.appendChild(okOcr);
       if(res.pages.some(function(p){return p.ocrMista;})){
         var mista=document.createElement('p');mista.className='flag';
-        mista.textContent='Página mista: texto embutido preservado e OCR acrescentado. Confira a ordem de leitura e possíveis duplicações.';
+        mista.textContent='Página mista: texto embutido preservado; linhas OCR não idênticas acrescentadas. Confira a ordem de leitura e possíveis duplicações.';
         el.appendChild(mista);
       }
     }

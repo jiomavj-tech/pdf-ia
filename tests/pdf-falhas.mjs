@@ -125,3 +125,21 @@ for(const [modo,motivo] of [
  assert(p.ocrBloqueado,modo);assert.equal(p.images.length,0,modo);assert.match(p.avisos.join(' '),motivo);
 }
 console.log('OCR imagens: Do usado, ordem/repetição, 1px, Form/BBox, CropBox, opacidade zero e bloqueios seguros aprovados.');
+
+// Triagem opt-in por área visível e resolução, antes da decodificação.
+const {mixedCandidatePDF}=await import('./images-fixture.cjs').then(r=>r.default);
+async function candidatoMisto(modo){
+ const doc=await PDFText.openImages(Uint8Array.from(mixedCandidatePDF(modo)));
+ return doc.page(1,{somenteImagemGrande:true});
+}
+for(const modo of ['large','rotated']){
+ const p=await candidatoMisto(modo);assert.equal(p.images.length,1,modo);assert(!p.ocrIgnorado,modo);
+}
+for(const modo of ['small','clipped','repeated','lowres']){
+ const p=await candidatoMisto(modo);assert.equal(p.images.length,0,modo);assert.equal(p.ocrIgnorado,'sem-imagem-grande',modo);
+}
+const bloqueadoMisto=await candidatoMisto('blocked');
+assert(bloqueadoMisto.ocrBloqueado);assert.match(bloqueadoMisto.avisos.join(' '),/pintura vetorial posterior/);
+const pPequenoPadrao=await(await PDFText.openImages(Uint8Array.from(mixedCandidatePDF('small')))).page(1);
+assert.equal(pPequenoPadrao.images.length,1,'triagem extra não afeta OCR padrão de página escaneada');
+console.log('OCR misto opt-in: 25% de área visível, ≥40 mil pixels, recorte, rotação, repetição, bloqueio e padrão aprovados.');

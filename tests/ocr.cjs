@@ -1,8 +1,11 @@
 const {chromium}=require('playwright');
 const fs=require('node:fs'),http=require('node:http'),path=require('node:path'),assert=require('node:assert/strict');
 const root=path.resolve(__dirname,'..');
-function scanPDF(jpeg,mixed,copies=1){
-  const stream=Buffer.from('q 450 0 0 225 35 100 cm /Im0 Do Q\n'+(mixed?'BT /F1 16 Tf 40 365 Td (PROTOCOLO 123) Tj ET\n':''));
+function scanPDF(jpeg,mixed,copies=1,config={}){
+  const native=typeof mixed==='string'?mixed:mixed?'PROTOCOLO 123':'';
+  const imagem=config.small?'q 100 0 0 50 35 100 cm /Im0 Do Q':
+    'q 450 0 0 225 35 100 cm /Im0 Do Q';
+  const stream=Buffer.from(imagem+'\n'+(config.vector?'0 g 35 100 450 225 re f\n':'')+(native?'BT /F1 '+(typeof mixed==='string'?'12':'16')+' Tf 40 365 Td ('+native+') Tj ET\n':''));
   const objects=[
     Buffer.from('<< /Type /Catalog /Pages 2 0 R >>'),
     Buffer.from('<< /Type /Pages /Kids [3 0 R'+(copies===2?' 7 0 R':'')+'] /Count '+copies+' >>'),
@@ -125,6 +128,47 @@ function scanPDF(jpeg,mixed,copies=1){
    assert(!/FICTICIA OCULTA|NAO DEVE SER EXTRAIDA/i.test(incerto));
    assert.equal(await p.evaluate(()=>window.ocrChamadasTeste),0,'OCR não pode ser chamado na composição incerta');
    await p.evaluate(()=>{OCR.reconhecer=window.ocrOriginalTeste;delete window.ocrOriginalTeste;delete window.ocrChamadasTeste;});
+   // Página com >40 caracteres nativos: padrão não chama OCR; modo misto
+   // explicitamente escolhido acrescenta corpo escaneado com nota.
+   const cabecalho='PROTOCOLO DE TESTE 123 CABECALHO NATIVO LONGO PARA VALIDACAO';
+   assert(cabecalho.length>40);
+   await p.locator('#filaLimpar').click();
+   await p.locator('#optOcr').check();assert(!await p.locator('#optOcrMisto').isChecked());
+   await p.locator('#file').setInputFiles({name:'misto-longo.pdf',mimeType:'application/pdf',buffer:scanPDF(jpeg,cabecalho)});
+   await p.locator('#btnConverter').click();
+   await p.waitForFunction(()=>document.querySelector('#progress').hidden&&document.querySelector('#results pre'),null,{timeout:120000});
+   const padraoLongo=await p.locator('#results pre').textContent();
+   assert.equal(padraoLongo,cabecalho);
+   assert(!/Documento de teste digitalizado/i.test(padraoLongo));
+   await p.locator('#optOcrMisto').check();
+   await p.locator('#btnConverter').click();
+   await p.waitForFunction(()=>document.querySelector('#progress').hidden&&document.querySelector('#results pre'),null,{timeout:120000});
+   const modoLongo=await p.locator('#results pre').textContent();
+   assert(modoLongo.startsWith(padraoLongo),'texto nativo preservado integralmente');
+   assert.match(modoLongo,/Documento de teste digitalizado/i);
+   assert.match(modoLongo,/Reconhecimento de texto local/i);
+   assert.match(modoLongo,/possíveis duplicações/);
+   assert.match(modoLongo,/OCR misto solicitado para páginas com texto nativo e imagem grande: 1/);
+   const mistoDl=p.waitForEvent('download');await p.locator('#results article').getByRole('button',{name:/Baixar/}).click();
+   const mistoOut=await mistoDl;assert.equal(fs.readFileSync(await mistoOut.path(),'utf8'),modoLongo);
+   await p.locator('#filaLimpar').click();
+   await p.evaluate(()=>{window.ocrChamadasMisto=0;window.ocrOriginalMisto=OCR.reconhecer;OCR.reconhecer=(...args)=>{window.ocrChamadasMisto++;return window.ocrOriginalMisto(...args);};});
+   for(const modo of ['small','vector']){
+     const opts=modo==='small'?{small:true}:{vector:true};
+     await p.locator('#file').setInputFiles({name:modo+'-misto.pdf',mimeType:'application/pdf',buffer:scanPDF(jpeg,cabecalho,1,opts)});
+     await p.locator('#btnConverter').click();
+     await p.waitForFunction(()=>document.querySelector('#progress').hidden&&document.querySelector('#results pre'),null,{timeout:120000});
+     const txt=await p.locator('#results pre').textContent();
+     assert(txt.startsWith(cabecalho));
+     assert(!/Documento de teste digitalizado/i.test(txt));
+     if(modo==='small')assert.equal(txt,cabecalho);
+     else assert.match(txt,/pintura vetorial posterior pode ocultar/);
+     await p.locator('#filaLimpar').click();
+   }
+   assert.equal(await p.evaluate(()=>window.ocrChamadasMisto),0,'imagem pequena ou composição incerta não chama OCR misto');
+   await p.evaluate(()=>{OCR.reconhecer=window.ocrOriginalMisto;delete window.ocrOriginalMisto;delete window.ocrChamadasMisto;});
+   await p.locator('#optOcr').uncheck();assert(await p.locator('#optOcrMisto').isDisabled());assert(!await p.locator('#optOcrMisto').isChecked());
+   await p.locator('#optOcr').check();
    // Cancelamento após a primeira de duas páginas escaneadas: OCR incompleto
    // fica explícito no arquivo exportado, não apenas no aviso visual.
    await p.waitForFunction(()=>document.querySelector('#progress').hidden);
