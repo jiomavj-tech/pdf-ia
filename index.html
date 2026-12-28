@@ -358,6 +358,7 @@
   .yt-tile:focus-within{outline:3px solid var(--ink);outline-offset:3px}
 
   .yt-lote{margin-top:18px}
+  #ytLista.yt-paginada{max-height:56vh;overflow:auto}
   .yt-item{display:flex;align-items:flex-start;gap:10px;padding:11px 12px;background:var(--sheet);
     border:1.5px solid var(--line);border-radius:2px;margin-bottom:8px}
   .yt-item.pronto{border-color:var(--ink)}
@@ -836,7 +837,6 @@
           <button type="button" id="ytLimparLote">Limpar</button>
         </span>
       </div>
-      <div id="ytLista"></div>
       <div class="fila-paginas" id="ytPaginas" hidden role="group" aria-label="Páginas da fila de transcrições">
         <button type="button" class="ghost" id="ytPrimeira" aria-label="Primeira página das transcrições">Primeira</button>
         <button type="button" class="ghost" id="ytAnterior" aria-label="Página anterior das transcrições">Anterior</button>
@@ -844,6 +844,7 @@
         <button type="button" class="ghost" id="ytUltima" aria-label="Última página das transcrições">Última</button>
         <span id="ytPaginaInfo" role="status"></span>
       </div>
+      <div id="ytLista"></div>
       <div class="fila-rodape">
         <button type="button" class="btn-converter" id="ytConverter">Converter</button>
         <span class="fila-aviso" id="ytAviso" role="status" hidden></span>
@@ -8981,7 +8982,7 @@ var Tubo = (function () {
     var paginas=Math.ceil(ytLote.length/TAM_PAGINA_YT);
     paginaYT=Math.min(Math.max(0,paginaYT),paginas-1);
     var inicio=paginaYT*TAM_PAGINA_YT,fim=Math.min(ytLote.length,inicio+TAM_PAGINA_YT);
-    navYT.hidden=paginas<2;
+    navYT.hidden=paginas<2;ytListaEl.classList.toggle('yt-paginada',paginas>1);
     primeiraYT.disabled=anteriorYT.disabled=paginaYT===0;
     proximaYT.disabled=ultimaYT.disabled=paginaYT===paginas-1;
     $('ytPaginaInfo').textContent=(inicio+1)+'–'+fim+' de '+ytLote.length+' · página '+(paginaYT+1)+' de '+paginas;
