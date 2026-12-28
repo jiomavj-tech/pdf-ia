@@ -508,3 +508,30 @@ for(const mode of ['hidden','hiddenImage','paintAfter','TJ','quote','doubleQuote
 assert.equal(clipCtx.markerDecodes,0);
 await clipCtx.PDFText.extract(Uint8Array.from(clipTextPDF('mode0')));assert.equal(clipCtx.markerDecodes,1);
 console.log('Tr7: recorte sem pintura/visibilidade incerta omitido antes de decoder e OCR; Type3 estrutural mapeado, Tr3 legítimo, modos 0–6, vazio/não usado, Form e seleção preservados.');
+
+// Form BBox disjoint proof for declared geometry only, never origin-only.
+const {formBBoxPDF,marker:formClipMarker,visible:formClipVisible}=await import('./form-bbox-fixture.cjs').then(r=>r.default);
+for(const mode of ['outside','rotateOutside','nestedOutside','hiddenImage','afterAdvance']){
+ const r=await PDFText.extract(Uint8Array.from(formBBoxPDF(mode))),p=r.pages[0];
+ assert(p.formRecorteBloqueado,JSON.stringify([mode,p.falhas,p.lines]));
+ assert(p.recorteBloqueado);assert.equal(p.lines.length,0);assert.equal(p.glifosRecuperados,0);
+ const note=provenance(r,null,null,[]);assert(note.parcial);assert.match(note.nota,/extensão declarada de texto totalmente fora do BBox.*: 1/);
+ assert(!note.nota.includes('CropBox'));assert(!JSON.stringify(r).includes(formClipMarker));
+}
+for(const [mode,part] of [['inside','A'],['rotateInside','A'],['nestedInside','A'],['overhang','-'],['overhangFull','-'],['base14Overhang','-'],['base14Inside','A'],['invisible','A'],['crossing','AAAA'],['unused',formClipVisible]]){
+ const r=await PDFText.extract(Uint8Array.from(formBBoxPDF(mode)));assert(!r.pages[0].formRecorteBloqueado,JSON.stringify([mode,r]));
+ assert(r.pages[0].lines.some(l=>l.text.includes(part)),JSON.stringify([mode,r]));
+}
+// Missing metrics or unsupported stroke/position do not prove exclusion.
+for(const mode of ['base14Outside','stroke','malformed']){
+ const r=await PDFText.extract(Uint8Array.from(formBBoxPDF(mode)));assert(!r.pages[0].formRecorteBloqueado,JSON.stringify([mode,r]));
+}
+const formBoth=await PDFText.extract(Uint8Array.from(formBBoxPDF('twoPages')));
+assert(formBoth.pages[0].formRecorteBloqueado);assert(formBoth.pages[1].lines.some(l=>l.text.includes(formClipVisible)));
+const formPage2=await PDFText.extract(Uint8Array.from(formBBoxPDF('twoPages')),{pages:new Set([2])});
+assert.equal(formPage2.pages.length,1);assert.equal(formPage2.pages[0].n,2);assert(!formPage2.pages[0].formRecorteBloqueado);
+const formAuditContext=vm.createContext({TextEncoder,TextDecoder,Uint8Array,Uint16Array,Uint32Array,Int32Array,DataView,Blob,Response,DecompressionStream,CompressionStream,crypto,atob,btoa,setTimeout,console,hiddenDecode:0});
+vm.runInContext(html.slice(html.indexOf('var PDFText ='),html.indexOf('/* tomd.js')).replace('function decodeString(font, raw) {','function decodeString(font, raw) { if(raw.includes('+JSON.stringify(formClipMarker)+'))hiddenDecode++;'),formAuditContext);
+for(const mode of ['outside','rotateOutside','nestedOutside','hiddenImage'])await formAuditContext.PDFText.extract(Uint8Array.from(formBBoxPDF(mode)));
+assert.equal(formAuditContext.hiddenDecode,0);
+console.log('Form BBox: caixas declaradas disjuntas, rotação/nested, overhang e Base14 normais preservados, sem inferir visibilidade por origem, paginação/nota/decoder.');
