@@ -756,6 +756,7 @@
     <div class="progress" id="ytProgress" hidden>
       <span id="ytProgressText" role="status" aria-live="polite">A limpar…</span>
       <div class="bar"><i id="ytProgressBar"></i></div>
+      <button type="button" class="ghost" id="ytCancelar" hidden style="margin-top:10px">Cancelar</button>
     </div>
 
     <div class="batch" id="ytBatch" hidden>
@@ -876,7 +877,7 @@
     <p>O leitor de PDF e o de legendas estão embutidos neste arquivo: PDFs e transcrições coladas nunca saem do seu computador, e tudo funciona em modo avião. Há duas exceções, ambas opcionais e ambas desligadas de origem: o repetidor do separador profissional, e o leitor de páginas escaneadas, que da primeira vez baixa ~5&nbsp;MB deste mesmo site. Nem um nem outro envia o que você abriu — e enquanto não os ligar, não há requisição de rede nenhuma.</p>
     <p>A estimativa de tokens usa a média de ~4 caracteres por token, para comparar tamanhos. PDFs escaneados não têm texto embutido: para esses, ligue «Ler páginas escaneadas» nas opções.</p>
     <p class="direitos">© 2026 Jeovani · Todos os direitos reservados. Usar é livre; copiar, redistribuir, hospedar ou vender exige autorização.
-      <span class="versao">versão <b id="versaoApp">32</b><span id="versaoEstado"></span></span></p>
+      <span class="versao">versão <b id="versaoApp">33</b><span id="versaoEstado"></span></span></p>
   </footer>
 
   <div class="avisos" id="avisos" role="status" aria-live="polite" aria-atomic="false"></div>
@@ -6352,10 +6353,34 @@ var Tubo = (function () {
 
   /* ---------- lote de vídeos ---------- */
 
-  var ytLote = [], ytSeq = 0, ytResultados = [], ytARodar = false, ytImportando=false;
+  var ytLote = [], ytSeq = 0, ytResultados = [], ytARodar = false, ytImportando=false, ytCancelado=false, ytParcial=false;
   var ytLoteEl = $('ytLote'), ytListaEl = $('ytLista'), ytResumoEl = $('ytResumo'),
       ytAvisoEl = $('ytAviso'), ytResultsEl = $('ytResults'),
       ytProg = $('ytProgress'), ytProgTxt = $('ytProgressText'), ytProgBar = $('ytProgressBar');
+  var ytCancelar=$('ytCancelar');
+  function ytOcupado(){return ytARodar||ytImportando;}
+  function travarYT(){
+    var ocup=ytOcupado();
+    ['ytFile','ytAdd','ytUsarCola','ytLimparLote','ytBuscarTudo'].forEach(function(id){
+      var e=$(id);if(e)e.disabled=ocup;
+    });
+    if(ocup){
+      $('ytConverter').disabled=true;
+      ytListaEl.querySelectorAll('button,input,textarea').forEach(function(e){e.disabled=true;});
+    }
+  }
+  function comecarLocalYT(){
+    ytCancelado=false;ytCancelar.hidden=false;ytCancelar.disabled=false;
+    ytCancelar.textContent='Cancelar';ytProg.hidden=false;ytProgBar.style.width='0%';
+    travarYT();
+  }
+  function encerrarLocalYT(){ytProg.hidden=true;ytCancelar.hidden=true;desenharLote();}
+  ytCancelar.addEventListener('click',function(){
+    if(!ytOcupado())return;
+    ytCancelado=true;ytCancelar.disabled=true;ytCancelar.textContent='A parar…';
+    ytProgTxt.textContent='Parando após a etapa atual…';
+  });
+
 
   /* O título sai sempre do texto JÁ limpo. Tirado da transcrição crua, saía
      "Fala galera tudo bem com voces se inscreve ai" — o nome do ficheiro
@@ -6435,7 +6460,7 @@ var Tubo = (function () {
   function desenharLote() {
     if (!ytListaEl) return;
     ytListaEl.innerHTML = '';
-    if (!ytLote.length) { ytLoteEl.hidden = true; $('ytConverter').disabled=true; $('ytConverter').textContent='Traga o arquivo do atalho (passo 3)'; return; }
+    if (!ytLote.length) { ytLoteEl.hidden = true; $('ytConverter').disabled=true; $('ytConverter').textContent='Traga o arquivo do atalho (passo 3)'; travarYT();return; }
     ytLoteEl.hidden = false;
 
     function atualizarSelecao(){
@@ -6461,6 +6486,7 @@ var Tubo = (function () {
       x.type = 'button'; x.className = 'yt-item-x'; x.textContent = '×';
       x.setAttribute('aria-label', 'Tirar '+(it.titulo||it.rotulo||it.videoId||'transcrição')+' da lista');
       x.addEventListener('click', function () {
+        if(ytOcupado())return;
         ytLote = ytLote.filter(function (o) { return o.id !== it.id; });
         desenharLote();
       });
@@ -6480,7 +6506,7 @@ var Tubo = (function () {
         var label=document.createElement('label'); label.className='yt-item-incluir';
         var incluir=document.createElement('input'); incluir.type='checkbox'; incluir.checked=it.incluir!==false;
         incluir.setAttribute('aria-label','Incluir '+tit.textContent+' na conversão');
-        incluir.addEventListener('change',function(){it.incluir=incluir.checked;atualizarSelecao();});
+        incluir.addEventListener('change',function(){if(ytOcupado()){incluir.checked=it.incluir!==false;return;}it.incluir=incluir.checked;atualizarSelecao();});
         label.appendChild(incluir); label.appendChild(document.createTextNode(' Incluir na conversão'));
         corpo.appendChild(label);
       }
@@ -6492,6 +6518,7 @@ var Tubo = (function () {
         if (Tubo.repetidor()) {
           exp.textContent = 'Abrir a playlist em vídeos';
           exp.addEventListener('click', async function () {
+            if(ytOcupado())return;ytARodar=true;travarYT();
             exp.disabled = true; exp.textContent = 'A abrir…';
             try {
               var quantos = await expandirPlaylist(it);
@@ -6501,7 +6528,7 @@ var Tubo = (function () {
             } catch (e) {
               exp.disabled = false; exp.textContent = 'Abrir a playlist em vídeos';
               aviso('Não deu para abrir a playlist', (e && e.message) || 'erro desconhecido', true);
-            }
+            }finally{ytARodar=false;desenharLote();}
           });
         } else {
           exp.className = 'ghost'; exp.disabled = true;
@@ -6535,6 +6562,7 @@ var Tubo = (function () {
           busca.type = 'button'; busca.className = 'ghost';
           busca.style.marginTop = '8px'; busca.textContent = 'Buscar pelo repetidor';
           busca.addEventListener('click', async function () {
+            if(ytOcupado())return;ytARodar=true;travarYT();
             busca.disabled = true; busca.textContent = 'A buscar…';
             try {
               await buscarItem(it);
@@ -6543,7 +6571,7 @@ var Tubo = (function () {
             } catch (e) {
               busca.disabled = false; busca.textContent = 'Buscar pelo repetidor';
               aviso('Não deu para buscar', (e && e.message) || 'erro desconhecido', true);
-            }
+            }finally{ytARodar=false;desenharLote();}
           });
           corpo.appendChild(busca);
         }
@@ -6567,6 +6595,7 @@ var Tubo = (function () {
       ytAvisoEl.textContent = semLegenda + ' vídeo(s) ainda sem transcrição — cole a de cada um na '
         + 'caixa do próprio item. Os que já têm podem ser convertidos na mesma.';
     } else { ytAvisoEl.hidden = true; }
+    travarYT();
   }
 
   /* O nome do ficheiro de legenda é a melhor fonte de título que temos, mas
@@ -6593,6 +6622,7 @@ var Tubo = (function () {
   /* ---------- entradas ---------- */
 
   function adicionarEnderecos(texto) {
+    if(ytOcupado())return 0;
     var achados = Tubo.acharEnderecos(texto);
     if (!achados.length) return 0;
     var jaTem = {};
@@ -6717,6 +6747,7 @@ var Tubo = (function () {
     var campo = $('ytUrl2'), add = $('ytAdd');
     if (!campo || !add) return;
     function submeter() {
+      if(ytOcupado())return;
       var v = campo.value.trim();
       if (!v) return;
       var n = adicionarEnderecos(v);
@@ -6759,6 +6790,7 @@ var Tubo = (function () {
     if (!usar) return;
 
     usar.addEventListener('click', function () {
+      if(ytOcupado())return;
       var t = cola.value;
       if (!t.trim()) { aviso('A caixa está vazia', 'Cole a transcrição antes.', true); return; }
 
@@ -6806,16 +6838,21 @@ var Tubo = (function () {
         var caracteres=ytLote.reduce(function(n,i){return n+i.legenda.length;},0);
         LegendasEntrada.checarLote(ytLote.length,caracteres,legenda);
       }
-      ytImportando=true; input.disabled=true;$('ytConverter').disabled=true;$('ytLimparLote').disabled=true;
+      ytImportando=true;comecarLocalYT();
       try{
         for(var i=0;i<arquivos.length;i++){
+          if(ytCancelado)break;
           var f=arquivos[i],texto;
+          ytProgTxt.textContent='A ler '+f.name+' ('+(i+1)+'/'+arquivos.length+')…';
+          ytProgBar.style.width=Math.round(i/arquivos.length*100)+'%';
+          await new Promise(function(r){setTimeout(r,0);});if(ytCancelado)break;
           if(ytLote.length>=LegendasEntrada.MAX_ITENS){
             falha((arquivos.length-i)+' arquivo(s) não lidos: limite de 500 itens por lote');break;
           }
           try{
             if(f.size>LegendasEntrada.MAX_ARQUIVO)throw new Error('arquivo de legenda maior que 64 MB; divida em partes menores');
-            texto=LegendasEntrada.decodificar(new Uint8Array(await f.arrayBuffer()));
+            var bytes=await f.arrayBuffer();if(ytCancelado)break;
+            texto=LegendasEntrada.decodificar(new Uint8Array(bytes));
           }catch(e){falha(f.name+': '+e.message);continue;}
 
           var lote=null, json=null, declarado=/\.json3?$/i.test(f.name);
@@ -6830,6 +6867,8 @@ var Tubo = (function () {
           if(lote){
             if(!lote.videos.length){falha(f.name+': lote vazio');continue;}
             for(var k=0;k<lote.videos.length;k++){
+              if(k%20===0){await new Promise(function(r){setTimeout(r,0);});}
+              if(ytCancelado)break;
               if(ytLote.length>=LegendasEntrada.MAX_ITENS){
                 falha(f.name+': '+(lote.videos.length-k)+' entrada(s) não lidas: limite de 500 itens');break;
               }
@@ -6862,12 +6901,12 @@ var Tubo = (function () {
           }catch(e){falha(f.name+': '+e.message);}
         }
       }finally{
-        ytImportando=false;input.disabled=false;$('ytLimparLote').disabled=false;
+        ytImportando=false;encerrarLocalYT();
       }
       if(nFalhas>falharam.length)falharam.push((nFalhas-falharam.length)+' aviso(s) adicionais; divida o lote e reveja os arquivos.');
-      desenharLote();
+      if(ytCancelado)ytResultsEl.appendChild(errorCard('Importação interrompida','As '+entraram+' entradas já aceitas permanecem na fila. Os arquivos originais não foram alterados.'));
       if(falharam.length)ytResultsEl.appendChild(errorCard('Avisos ao importar legendas',falharam.join(' · ')));
-      aviso(entraram + ' legenda(s) na lista', nFalhas?nFalhas+' aviso(s); confira os detalhes.':'Prontas para converter.',!!nFalhas);
+      aviso(entraram + ' legenda(s) na lista', ytCancelado?'Importação interrompida; as entradas aceitas permanecem.':nFalhas?nFalhas+' aviso(s); confira os detalhes.':'Prontas para converter.',!!nFalhas||ytCancelado);
     }
 
     input.addEventListener('change', function () { receber(input.files); input.value = ''; });
@@ -6891,7 +6930,7 @@ var Tubo = (function () {
     });
     if (!pendentes.length || ytARodar || ytImportando) return;
 
-    ytARodar = true; b.disabled = true;
+    ytARodar = true; b.disabled = true;travarYT();
     ytProg.hidden = false; ytProgBar.style.width = '0%';
     var feitos = 0, falhas = [];
 
@@ -6909,7 +6948,6 @@ var Tubo = (function () {
     if (feitos) aviso(feitos + ' legenda(s) recebidas',
                       falhas.length ? falhas.length + ' falharam — veja a lista' : 'Pode converter.');
     if (falhas.length) {
-      ytResultsEl.innerHTML = '';
       ytResultsEl.appendChild(errorCard('Não deu para buscar ' + falhas.length + ' legenda(s)',
         falhas.join('\n')));
     }
@@ -6917,7 +6955,7 @@ var Tubo = (function () {
 
   $('ytLimparLote').addEventListener('click', function () {
     if (ytARodar||ytImportando) return;
-    ytLote = []; ytResultados = [];
+    ytLote = []; ytResultados = [];ytParcial=false;
     desenharLote();
     ytResultsEl.innerHTML = '';
     $('ytBatch').hidden = true;
@@ -7083,7 +7121,7 @@ var Tubo = (function () {
     if (ytResultados.length < 2) { bar.hidden = true; return; }
     var chars = ytResultados.reduce(function (n, r) { return n + r.text.length; }, 0);
     $('ytBatchCount').textContent =
-      ytResultados.length + ' ficheiros convertidos · ' + fmtBytesShort(chars) + ' de texto';
+      (ytParcial?'Lote parcial · ':'')+ytResultados.length + ' ficheiros convertidos · ' + fmtBytesShort(chars) + ' de texto';
     bar.hidden = false;
   }
 
@@ -7093,17 +7131,17 @@ var Tubo = (function () {
 
     var op={formato:formatoYT(),blocos:ytBlocosAtual(),perfil:ytPerfilAtual(),pro:ajustesPro()}; ytLoteOp=op;
     prontos=prontos.map(function(it){return Object.assign({},it);});
-    ytARodar = true;
-    this.disabled = true;
+    ytARodar = true;ytParcial=false;comecarLocalYT();
     ytResultsEl.innerHTML = ''; ytResultados = []; $('ytBatch').hidden = true;
-    ytProg.hidden = false; ytProgBar.style.width = '0%';
 
     for (var i = 0; i < prontos.length; i++) {
+      if(ytCancelado)break;
       var it = prontos[i];
       ytProgTxt.textContent = 'A limpar ' + (it.titulo || it.videoId || 'vídeo ' + (i + 1)) +
         ' (' + (i + 1) + '/' + prontos.length + ')…';
       ytProgBar.style.width = Math.round(i / prontos.length * 100) + '%';
       await new Promise(function (r) { setTimeout(r, 0); });
+      if(ytCancelado)break;
       try {
         var r = converterItem(it,op);
         ytResultsEl.appendChild(cartaoVideo(r,op));
@@ -7114,9 +7152,10 @@ var Tubo = (function () {
       }
     }
 
-    ytProgBar.style.width = '100%';
-    ytProg.hidden = true; ytARodar = false;
-    desenharLote();
+    ytParcial=ytCancelado||ytResultados.length!==prontos.length;
+    if(!ytCancelado)ytProgBar.style.width='100%';
+    ytARodar=false;encerrarLocalYT();
+    if(ytParcial)ytResultsEl.insertBefore(errorCard(ytCancelado?'Conversão interrompida':'Conversão com falhas','Foram convertidas '+ytResultados.length+' de '+prontos.length+' transcrições selecionadas. A fila continua intacta; os resultados abaixo são parciais.'),ytResultsEl.firstChild);
     refrescarLoteYT();
     if (ytResultados.length === 1) {
       aviso('1 arquivo pronto', 'Confira a pré-visualização antes de baixar.');
@@ -7127,7 +7166,7 @@ var Tubo = (function () {
     var b = this; if (!ytResultados.length) return;
     var rot = b.textContent; b.disabled = true; b.textContent = 'A compactar…';
     try {
-      var alvo = ytLoteOp.blocos, ext = ytLoteOp.formato === 'txt' ? '.txt' : '.md', paraZip = [];
+      var parcial=ytParcial, alvo = ytLoteOp.blocos, ext = ytLoteOp.formato === 'txt' ? '.txt' : '.md', paraZip = [];
       ytResultados.forEach(function (r) {
         var base = r.name.replace(/\.(md|txt)$/, '');
         var partes = dividirEmBlocos(r.text, alvo, base, ext);
@@ -7136,7 +7175,7 @@ var Tubo = (function () {
       var blob = await MakeZip.makeZip(paraZip, function (feito, total) {
         b.textContent = 'A compactar… ' + (feito + 1) + '/' + total;
       });
-      baixarBlob('transcricoes-' + new Date().toISOString().slice(0, 10) + '.zip', blob);
+      baixarBlob('transcricoes-'+(parcial?'parcial-':'') + new Date().toISOString().slice(0, 10) + '.zip', blob);
       b.textContent = 'Pronto'; setTimeout(function () { b.textContent = rot; }, 1800);
     } catch (e) {
       b.textContent = rot;
@@ -7153,21 +7192,22 @@ var Tubo = (function () {
     var juntos = ytResultados.map(function (r) {
       return r.text.replace(/^---\n[\s\S]*?\n---\n+/, '');
     }).join('\n\n---\n\n');
-    var cabeca = '# Playlist convertida\n\n_' + ytResultados.length +
+    var parcial=ytParcial, base=parcial?'playlist-parcial':'playlist';
+    var cabeca = (parcial?'# Playlist parcialmente convertida':'# Playlist convertida')+'\n\n_' + ytResultados.length +
       ' vídeos · gerado em ' + new Date().toISOString().slice(0, 10) + '_\n\n';
     juntos = cabeca + juntos;
 
     var ext = ytLoteOp.formato === 'txt' ? '.txt' : '.md';
-    var partes = dividirEmBlocos(juntos, ytLoteOp.blocos, 'playlist', ext);
+    var partes = dividirEmBlocos(juntos, ytLoteOp.blocos,base,ext);
     if (!partes) {
-      download('playlist' + ext, juntos,
+      download(base + ext, juntos,
                ext === '.txt' ? 'text/plain;charset=utf-8' : 'text/markdown;charset=utf-8');
       return;
     }
     var b = this, rot = b.textContent; b.disabled = true; b.textContent = 'A compactar…';
     try {
       var blob = await MakeZip.makeZip(partes);
-      baixarBlob('playlist-blocos.zip', blob);
+      baixarBlob(base+'-blocos.zip', blob);
     } catch (e) { aviso('Os blocos não foram compactados', e.message || 'erro desconhecido', true); }
     b.textContent = rot; b.disabled = false;
   });

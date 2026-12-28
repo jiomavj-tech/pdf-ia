@@ -36,12 +36,12 @@ const root=path.resolve(__dirname,'..');
     await p.goto(url+'/pdf-ia/');await p.evaluate(()=>navigator.serviceWorker.ready);
     await p.waitForFunction(()=>navigator.serviceWorker.controller!==null);
     assert((await p.evaluate(()=>caches.keys())).includes('outro-app-v1'));
-    assert.equal(await p.locator('#versaoApp').textContent(),'32');
+    assert.equal(await p.locator('#versaoApp').textContent(),'33');
     assert(await p.evaluate(async()=>{const cache=await caches.open('pdf-ia-ocr-r1');return (await(await cache.match('/pdf-ia/ocr/worker.min.js')).text())==='motor anterior' && !(await cache.match('/pdf-ia/ocr/private-file.pdf'));}));
     assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
     await c.setOffline(true);await p.goto(url+'/pdf-ia/?offline=1');
     assert.equal(await p.evaluate(()=>fetch('ocr/worker.min.js').then(r=>r.text())),'motor anterior');
-    assert.equal(await p.locator('#versaoApp').textContent(),'32');
+    assert.equal(await p.locator('#versaoApp').textContent(),'33');
     await p.locator('#file').setInputFiles({name:'teste.pdf',mimeType:'application/pdf',buffer:pdf});
     await p.locator('#pages').fill('0');await p.locator('#btnConverter').click();
     assert.match(await p.locator('#results').textContent(),/Intervalo de páginas inválido/);
@@ -246,6 +246,74 @@ const root=path.resolve(__dirname,'..');
     await p.waitForFunction(()=>document.querySelector('#ytResults').textContent.includes('limite de 500 itens'));
     assert.equal(await p.locator('#ytLista .yt-item').count(),500);
     await p.locator('#ytLimparLote').click();assert.equal(await p.locator('#ytLista .yt-item').count(),0);
+    // Importação local cancelada durante a leitura do segundo arquivo.
+    await p.evaluate(()=>{
+      const original=File.prototype.arrayBuffer;
+      File.prototype.arrayBuffer=async function(){
+        if(this.name==='02-lento.txt')await new Promise(r=>setTimeout(r,1500));
+        return original.call(this);
+      };
+      window.restaurarLeituraFicticia=()=>{File.prototype.arrayBuffer=original;delete window.restaurarLeituraFicticia;};
+    });
+    await p.locator('#ytFile').setInputFiles([arquivo('01-pronto.txt',Buffer.from('Primeira legenda fictícia aceita.')),arquivo('02-lento.txt',Buffer.from('Segunda não deve entrar.'))]);
+    await p.waitForFunction(()=>document.querySelector('#ytProgressText').textContent.includes('02-lento.txt'));
+    assert(await p.locator('#ytUsarCola').isDisabled());assert(await p.locator('#ytLimparLote').isDisabled());
+    await p.locator('#ytCancelar').click();
+    await p.waitForFunction(()=>document.querySelector('#ytResults').textContent.includes('Importação interrompida'));
+    await p.evaluate(()=>window.restaurarLeituraFicticia());
+    assert.equal(await p.locator('#ytLista .yt-item').count(),1);
+    assert.match(await p.locator('#ytLista').textContent(),/01 pronto/i);
+    assert(!await p.locator('#ytUsarCola').isDisabled());
+    assert(await p.locator('#ytCancelar').isHidden());
+    await p.locator('#ytLimparLote').click();
+
+    // Conversão: interromper precisamente após dois resultados e conferir fila/ZIP.
+    const diversos=JSON.stringify({tipo:'lote',videos:Array.from({length:20},(_,i)=>({legenda:'Transcrição local número '+i+'. Café e ação.',titulo:'Ensaio '+i}))});
+    await p.locator('#ytFile').setInputFiles(arquivo('cancelar.lote.json',Buffer.from(diversos)));
+    await p.waitForFunction(()=>document.querySelectorAll('#ytLista .yt-item').length===20);
+    await p.locator('#ytBlocos').selectOption('0');
+    const lock=await p.evaluate(()=>{
+      const container=document.querySelector('#ytResults');
+      const observer=new MutationObserver(()=>{
+        if(container.querySelectorAll('article pre').length>=2){
+          observer.disconnect();document.querySelector('#ytCancelar').click();
+        }
+      });
+      observer.observe(container,{childList:true});
+      document.querySelector('#ytConverter').click();
+      return ['#ytLista button','#ytLista input[type=checkbox]','#ytLimparLote','#ytUsarCola','#ytFile','#ytAdd'].every(q=>document.querySelector(q).disabled);
+    });
+    assert(lock,'Fila e entradas devem ficar bloqueadas durante conversão');
+    await p.waitForFunction(()=>document.querySelector('#ytResults').textContent.includes('Conversão interrompida'));
+    assert.equal(await p.locator('#ytLista .yt-item').count(),20);
+    assert.equal(await p.locator('#ytResults article pre').count(),2);
+    assert.match(await p.locator('#ytBatchCount').textContent(),/Lote parcial/);
+    assert(!await p.locator('#ytLista input[type=checkbox]').first().isDisabled());
+    const pq=p.waitForEvent('download');await p.locator('#ytZip').click();
+    const parcial=await pq;assert.match(parcial.suggestedFilename(),/transcricoes-parcial-/);
+    const nomes=await p.evaluate(bytes=>ReadZip.listar(new Uint8Array(bytes)).map(i=>i.nome),Array.from(fs.readFileSync(await parcial.path())));
+    assert.equal(nomes.length,2);
+    const pj=p.waitForEvent('download');await p.locator('#ytJoin').click();
+    const arquivoParcial=await pj;assert.equal(arquivoParcial.suggestedFilename(),'playlist-parcial.txt');
+    assert.match(fs.readFileSync(await arquivoParcial.path(),'utf8'),/Playlist parcialmente convertida/);
+    await p.locator('#ytConverter').click();
+    await p.waitForFunction(()=>document.querySelector('#ytProgress').hidden&&document.querySelectorAll('#ytResults article pre').length===20);
+    assert(!/Lote parcial/.test(await p.locator('#ytBatchCount').textContent()));
+    assert(!/Conversão interrompida/.test(await p.locator('#ytResults').textContent()));
+    await p.locator('#ytLimparLote').click();
+    // Falha de uma entrada também produz pacote parcial, não um lote completo.
+    await p.locator('#ytFile').setInputFiles([
+      arquivo('ok1.txt',Buffer.from('Primeira legenda fictícia.')),
+      arquivo('ok2.txt',Buffer.from('Segunda legenda fictícia.')),
+      arquivo('sem-fala.json3',Buffer.from('{"events":[null]}'))
+    ]);
+    await p.waitForFunction(()=>document.querySelectorAll('#ytLista .yt-item').length===3);
+    await p.locator('#ytConverter').click();
+    await p.waitForFunction(()=>document.querySelector('#ytResults').textContent.includes('Conversão com falhas'));
+    assert.equal(await p.locator('#ytResults article pre').count(),2);
+    assert.match(await p.locator('#ytBatchCount').textContent(),/Lote parcial/);
+    assert.match(await p.locator('#ytResults').textContent(),/2 de 3/);
+    await p.locator('#ytLimparLote').click();
     assert.deepEqual(errors,[]);
     console.log('Chromium 390px: app irmão preservado, reabertura offline, PDF e transcrição sintéticos aprovados.');
   }finally{if(b)await b.close();server.close()}
