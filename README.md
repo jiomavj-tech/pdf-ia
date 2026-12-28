@@ -448,3 +448,7 @@ Para prosa em duas colunas marque a opção explícita. Apenas regiões com gote
 ### Falhas de leitura e documentos protegidos (v29)
 
 PDFs que exigem senha não são abertos nem testados por tentativa de senhas; AES-256 não suportado. Documentos sem páginas legíveis são rejeitados, e páginas com fluxos corrompidos são sinalizadas no cartão e no arquivo exportado, preservando o que pôde ser extraído. Por segurança de memória, PDFs diretos acima de 512 MB e fluxos comprimidos expandidos acima de 128 MB são recusados; divida arquivos grandes em partes.
+
+### Acessibilidade e prévias extensas (v30)
+
+A auditoria axe identificou contraste deficiente e semântica de lista nos passos do YouTube, corrigidos. As abas aceitam setas, Home e End; prévias roláveis são focáveis e o texto inteiro pode ser recolhido sem perder resultado ou foco. Botões de remoção de legenda têm alvo de 44 px, nomes acessíveis, e rótulos de progresso. Testado com PDF sintético de 120 páginas, sem rede e sem conteúdo real.
