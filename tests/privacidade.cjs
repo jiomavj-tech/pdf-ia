@@ -29,7 +29,7 @@ const permits=new Set(['/pdf-ia/','/pdf-ia/index.html','/pdf-ia/sw.js','/pdf-ia/
    const p=await c.newPage();await p.goto(url+'/pdf-ia/');
    await p.evaluate(()=>navigator.serviceWorker.ready);
    await p.waitForFunction(()=>navigator.serviceWorker.controller!==null);
-   assert.equal(await p.locator('#versaoApp').textContent(),'71');
+   assert.equal(await p.locator('#versaoApp').textContent(),'72');
    assert.match(await p.locator('footer>p').first().textContent(),/não faz upload.*antes de fechar ou atualizar/);
    const disclosure=p.locator('#limitesPrivacidade>summary');assert((await disclosure.boundingBox()).height>=44);
    await disclosure.focus();await p.keyboard.press('Enter');

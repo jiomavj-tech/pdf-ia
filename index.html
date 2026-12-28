@@ -940,7 +940,7 @@
       <p>PDFs protegidos só são convertidos se a abertura por usuário e a permissão geral de extração estiverem confirmadas; OCR não contorna restrições. Só a árvore de páginas da referência cruzada atual é lida. Alguns casos de ocultação explícita, camadas opcionais, CropBox, recorte de texto (Tr 7) e extensão declarada fora de BBox de formulário levam à omissão da página com nota. <b>Não é um verificador de anonimização ou da aparência visível.</b> Use uma cópia autorizada com apenas o conteúdo visível incorporado e conferido quando houver material sigiloso ou ocultado. Confira a conversão no original.</p>
     </details>
     <p class="direitos">© 2026 Jeovani · Todos os direitos reservados. Usar é livre; copiar, redistribuir, hospedar ou vender exige autorização.
-      <span class="versao">versão <b id="versaoApp">71</b><span id="versaoEstado"></span></span></p>
+      <span class="versao">versão <b id="versaoApp">72</b><span id="versaoEstado"></span></span></p>
   </footer>
 
   <div class="avisos" id="avisos" role="status" aria-live="polite" aria-atomic="false"></div>
@@ -5878,6 +5878,47 @@ var LimparFala = (function () {
   function palavras(t) { return String(t || '').trim().split(/\s+/).filter(Boolean); }
   function chave(p) { return p.toLowerCase().replace(/[^0-9a-zà-ÿ]/gi, ''); }
 
+  // Maior sufixo do bloco anterior igual ao prefixo do novo, exatamente
+  // segundo chave(). A busca antiga testava todos os cortes e normalizava
+  // repetidamente as mesmas palavras: O(n²) em uma fala quase repetida.
+  // Para blocos pequenos, comparação direta de chaves já normalizadas.
+  // Para os demais, tabela de prefixos KMP: O(n) comparações, sem hashes
+  // aproximados, sem alterar as palavras nem guardar texto após o corte.
+  function corteSobreposicao(ant,novas){
+    var max=Math.min(ant.length,novas.length),i,k,j,x,esperado;
+    if(!max)return 0;
+    if(max<=16){
+      var a=ant.slice(ant.length-max).map(chave),b=novas.slice(0,max).map(chave);
+      for(k=max;k>=1;k--){
+        for(i=0;i<k&&a[max-k+i]===b[i];i++){}
+        if(i===k)return k;
+      }
+      return 0;
+    }
+    var prefixo=new Uint32Array(max),longas=new Map();
+    function alvo(i){
+      var w=novas[i];
+      if(w.length<=32)return chave(w);
+      // Uma palavra longa não deve ser normalizada a cada retorno do KMP.
+      // Só as chaves longas são cacheadas neste cálculo efêmero.
+      if(!longas.has(i))longas.set(i,chave(w));
+      return longas.get(i);
+    }
+    for(i=1,j=0;i<max;i++){
+      x=alvo(i);esperado=alvo(j);
+      while(j&&x!==esperado){j=prefixo[j-1];esperado=alvo(j);}
+      if(x===esperado)j++;
+      prefixo[i]=j;
+    }
+    for(i=ant.length-max,j=0;i<ant.length;i++){
+      x=chave(ant[i]);esperado=j<max?alvo(j):null;
+      while(j&&(j===max||x!==esperado)){j=prefixo[j-1];esperado=alvo(j);}
+      if(j<max&&x===esperado)j++;
+    }
+    return j;
+  }
+
+
   function blocoFala(f,novas){
     var ok=f.tempoConfirmado===true&&Number.isFinite(f.ini)&&f.ini>=0&&Number.isFinite(f.fim)&&f.fim>f.ini&&f.fim*1000<=Number.MAX_SAFE_INTEGER;
     return {ini:f.ini,fim:f.fim,palavras:novas,tempoOrigem:ok?{ini:f.ini,fim:f.fim}:null};
@@ -5893,16 +5934,7 @@ var LimparFala = (function () {
       if(temporal && !(anterior.fim!=null&&f.ini!=null&&f.ini<anterior.fim)){
         saida.push(blocoFala(f,novas));return;
       }
-      var ant = anterior.palavras;
-      var max = Math.min(ant.length, novas.length);
-      var corte = 0;
-      for (var k = max; k >= 1; k--) {
-        var bate = true;
-        for (var i = 0; i < k; i++) {
-          if (chave(ant[ant.length - k + i]) !== chave(novas[i])) { bate = false; break; }
-        }
-        if (bate) { corte = k; break; }
-      }
+      var ant=anterior.palavras,corte=corteSobreposicao(ant,novas);
       if(temporal && corte<2 && !(corte===novas.length&&corte===ant.length&&f.ini===anterior.ini))corte=0;
       var resto = novas.slice(corte);
       if (!resto.length) {                       // bloco inteiro repetido
