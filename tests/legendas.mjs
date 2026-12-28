@@ -223,3 +223,18 @@ assert.match(notaY,/1 fonte\(s\) escolhida\(s\) não inspecionada/);assert.match
 assert.match(notaY,/não permite inferir quantas transcrições faltam/);assert.match(notaY,/não são contagem de resultados convertidos/);assert(!notaY.includes('NAO_EXPORTAR'));
 assert(!Y.nota(entradaY).includes('não permite inferir'));assert.equal(Y.somar(combinadoY,entradaY).entradasPendentes,10);assert.equal(snapshotY.entradasPendentes,5);assert.equal(combinadoY.entradasPendentes,5);
 console.log('Proveniência local de legendas: fontes/extensões e entradas conhecidas separadas; agregação imutável, snapshot e nota sem conteúdo omitido.');
+
+// Same byte reader, distinct cancellation callbacks for PDF/ZIP and subtitles.
+const leituraCtx=vm.createContext({Uint8Array,Error,setTimeout});
+vm.runInContext(html.slice(html.indexOf('  async function lerBytesLocal('),html.indexOf('  async function run(files)')),leituraCtx);
+const dadosLidos=Buffer.alloc(9*1024*1024+17,0x41),blobLido=new Blob([dadosLidos]);dadosLidos[0]=0x41;
+let fatiasLidas=[],pararPDF=true,pararYT=false;
+const fakeLido={size:blobLido.size,arrayBuffer:()=>blobLido.arrayBuffer(),slice:(i,j)=>{fatiasLidas.push([i,j]);return blobLido.slice(i,j);}};
+const lidoIntegral=await leituraCtx.lerBytesLocal(fakeLido,()=>{},()=>pararYT);
+assert.equal(Buffer.compare(Buffer.from(lidoIntegral),dadosLidos),0);assert.equal(fatiasLidas.length,3);
+fatiasLidas=[];await assert.rejects(leituraCtx.lerBytesLocal(fakeLido,()=>{},()=>pararPDF),{code:'local-read-canceled'});assert.equal(fatiasLidas.length,0);
+await assert.rejects(leituraCtx.lerBytesLocal(fakeLido,()=>{pararYT=true;},()=>pararYT),{code:'local-read-canceled'});assert.equal(fatiasLidas.length,1);
+pararPDF=false;pararYT=false;
+await assert.rejects(leituraCtx.lerBytesLocal({...fakeLido,slice:(i,j)=>blobLido.slice(i,j-1)},()=>{},()=>false),/Leitura incompleta/);
+await assert.rejects(leituraCtx.lerBytesLocal({size:10,arrayBuffer:async()=>new ArrayBuffer(9)},()=>{},()=>false),/Leitura incompleta/);
+console.log('Leitura cooperativa local: igualdade integral, cancelamento independente PDF/legenda e recusa de leitura curta.');
