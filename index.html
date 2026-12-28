@@ -930,7 +930,7 @@
     <p>O leitor de PDF e o de legendas estão embutidos neste arquivo: PDFs e transcrições coladas nunca saem do seu computador, e tudo funciona em modo avião. Há duas exceções, ambas opcionais e ambas desligadas de origem: o repetidor do separador profissional, e o leitor de páginas escaneadas, que da primeira vez baixa ~5&nbsp;MB deste mesmo site. Nem um nem outro envia o que você abriu — e enquanto não os ligar, não há requisição de rede nenhuma.</p>
     <p>No .md, endereços e marcação do texto extraído ficam literais; somente os links da fonte YouTube reconhecida são clicáveis. O .txt mantém o texto extraído. PDFs protegidos só são convertidos se a abertura por usuário e a permissão geral de extração estiverem confirmadas; OCR não contorna restrições. Só a árvore de páginas da referência cruzada atual é lida; PDFs com índice atual incerto devem ser exportados novamente por quem tem autorização. Páginas com anotação explícita de ocultação (/Redact), uso de camada opcional, CropBox reduzido ou texto usado como recorte (Tr 7) com visibilidade não confirmada são omitidas; isso não verifica se um PDF está anonimizado. Renderizadores externos podem interpretar Markdown de outras formas. A estimativa de tokens usa a média de ~4 caracteres por token; linhas Markdown com marcação literal protegida podem gerar blocos acima do alvo. PDFs escaneados não têm texto embutido: para esses, ligue «Ler páginas escaneadas» nas opções.</p>
     <p class="direitos">© 2026 Jeovani · Todos os direitos reservados. Usar é livre; copiar, redistribuir, hospedar ou vender exige autorização.
-      <span class="versao">versão <b id="versaoApp">64</b><span id="versaoEstado"></span></span></p>
+      <span class="versao">versão <b id="versaoApp">65</b><span id="versaoEstado"></span></span></p>
   </footer>
 
   <div class="avisos" id="avisos" role="status" aria-live="polite" aria-atomic="false"></div>
@@ -5562,12 +5562,27 @@ var Legendas = (function () {
   var SETA = /(\d{1,2}:\d{1,2}:\d{1,2}[.,]\d{1,3}|\d{1,2}:\d{1,2}[.,]\d{1,3})\s*-->\s*(\d{1,2}:\d{1,2}:\d{1,2}[.,]\d{1,3}|\d{1,2}:\d{1,2}[.,]\d{1,3})/;
 
   var SBV = /^\s*(\d+:\d{1,2}:\d{1,2}[.,]\d{1,3})\s*,\s*(\d+:\d{1,2}:\d{1,2}[.,]\d{1,3})\s*$/m;
+  // The legacy parser/export may recognize a timestamp substring. Only
+  // confirm its origin when the complete timing line has an unambiguous frame.
+  function linhaTempoConfirmada(linha,m,marcador){
+    var i=m.index||0;
+    if(linha.slice(0,i).trim())return false;
+    var extra=linha.slice(i+m[0].length).trim();
+    if(!extra)return true;
+    if(marcador!==SETA||extra.length>4096)return false;
+    var vistos=new Set();
+    return extra.split(/\s+/).every(function(t){
+      var x=t.match(/^(vertical|line|position|size|align|region|X1|X2|Y1|Y2):(\S+)$/);
+      if(!x||vistos.has(x[1])||/^[XY][12]$/.test(x[1])&&!/^[+-]?\d+$/.test(x[2]))return false;
+      vistos.add(x[1]);return true;
+    });
+  }
   function lerCues(texto, marcador) {
     marcador=marcador||SETA;
     var linhas = String(texto).replace(/\r/g, '').split('\n');
     var falas = [], i = 0;
     while (i < linhas.length) {
-      var m = linhas[i].match(marcador);
+      var linhaTempo=linhas[i],m=linhaTempo.match(marcador);
       if (!m) { i++; continue; }
       var ini = seg(m[1]), fim = seg(m[2]);
       i++;
@@ -5578,7 +5593,7 @@ var Legendas = (function () {
         corpo.push(linhas[i]); i++;
       }
       var t = limparTags(corpo.join(' '));
-      if (t) falas.push({ini:ini,fim:fim,texto:t,tempoConfirmado:segConfirmado(m[1])&&segConfirmado(m[2])&&intervaloConfirmado(ini,fim)});
+      if (t) falas.push({ini:ini,fim:fim,texto:t,tempoConfirmado:linhaTempoConfirmada(linhaTempo,m,marcador)&&segConfirmado(m[1])&&segConfirmado(m[2])&&intervaloConfirmado(ini,fim)});
     }
     return falas;
   }
@@ -5605,6 +5620,35 @@ var Legendas = (function () {
 
   /* ---------- TTML / XML ---------- */
 
+  // Attribute boundaries are significant in XML. Do not certify a
+  // substring ("data-begin", "ns:begin", duplicate or malformed attribute).
+  // This validator is separate from the established text/timestamp extraction.
+  function atributosExatos(attrs){
+    if(attrs.length>65536)return null;
+    var out=Object.create(null),i=0,n=0;
+    while(i<attrs.length){
+      var esp=/^\s+/.exec(attrs.slice(i));if(esp)i+=esp[0].length;
+      if(i>=attrs.length)break;
+      if(++n>512)return null;
+      var m=/^([A-Za-z_][A-Za-z0-9_.:-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/.exec(attrs.slice(i));
+      if(!m||Object.prototype.hasOwnProperty.call(out,m[1]))return null;
+      out[m[1]]=m[2]!==undefined?m[2]:m[3];i+=m[0].length;
+      if(i<attrs.length&&!/\s/.test(attrs[i]))return null;
+    }
+    return out;
+  }
+  function tempoXmlConfirmado(attrs,a,b,d,ini,fim){
+    var ex=atributosExatos(attrs);
+    if(!ex||!a||ex.begin!==a[1]||!segConfirmado(a[1])||!intervaloConfirmado(ini,fim))return false;
+    var temEnd=Object.prototype.hasOwnProperty.call(ex,"end"),temDur=Object.prototype.hasOwnProperty.call(ex,"dur");
+    if(temEnd!==!!b||temDur!==!!d||(!temEnd&&!temDur))return false;
+    if(b&&(ex.end!==b[1]||!segConfirmado(b[1])))return false;
+    if(d&&(ex.dur!==d[1]||!segConfirmado(d[1])))return false;
+    // TTML active duration with both attributes uses the shorter bound.
+    // If the established extraction's end is not that bound, leave origin
+    // unconfirmed instead of inventing/replacing a timestamp.
+    return !(b&&d&&ini+seg(d[1])+1e-9<fim);
+  }
   function lerXml(texto) {
     var falas = [], re = /<p\b([^>]*)>([\s\S]*?)<\/p>/gi, m;
     // Tempo relativo a pai, sequências ou base não-media não pode ser
@@ -5619,8 +5663,7 @@ var Legendas = (function () {
       var ini = a ? seg(a[1]) : null;
       var fim = b ? seg(b[1]) : (d && ini != null ? ini + (seg(d[1]) || 0) : null);
       var t = limparTags(m[2].replace(/<br\s*\/?>/gi, ' ').replace(/<[^>]+>/g, ''));
-      if(t)falas.push({ini:ini,fim:fim,texto:t,tempoConfirmado:!contextoIncerto&&!!a&&segConfirmado(a[1])&&
-        (b?segConfirmado(b[1]):!!d&&segConfirmado(d[1]))&&intervaloConfirmado(ini,fim)});
+      if(t)falas.push({ini:ini,fim:fim,texto:t,tempoConfirmado:!contextoIncerto&&!/<p\b/i.test(m[2])&&tempoXmlConfirmado(attrs,a,b,d,ini,fim)});
     }
     return falas.length ? falas : null;
   }
