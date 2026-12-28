@@ -913,7 +913,7 @@
     <p>O leitor de PDF e o de legendas estão embutidos neste arquivo: PDFs e transcrições coladas nunca saem do seu computador, e tudo funciona em modo avião. Há duas exceções, ambas opcionais e ambas desligadas de origem: o repetidor do separador profissional, e o leitor de páginas escaneadas, que da primeira vez baixa ~5&nbsp;MB deste mesmo site. Nem um nem outro envia o que você abriu — e enquanto não os ligar, não há requisição de rede nenhuma.</p>
     <p>No .md, endereços e marcação do texto extraído ficam literais; somente os links da fonte YouTube reconhecida são clicáveis. O .txt mantém o texto extraído. PDFs protegidos só são convertidos se a abertura por usuário e a permissão geral de extração estiverem confirmadas; OCR não contorna restrições. Só a árvore de páginas da referência cruzada atual é lida; PDFs com índice atual incerto devem ser exportados novamente por quem tem autorização. Páginas com anotação explícita de ocultação (/Redact) são omitidas; isso não verifica se um PDF está anonimizado. Renderizadores externos podem interpretar Markdown de outras formas. A estimativa de tokens usa a média de ~4 caracteres por token; linhas Markdown com marcação literal protegida podem gerar blocos acima do alvo. PDFs escaneados não têm texto embutido: para esses, ligue «Ler páginas escaneadas» nas opções.</p>
     <p class="direitos">© 2026 Jeovani · Todos os direitos reservados. Usar é livre; copiar, redistribuir, hospedar ou vender exige autorização.
-      <span class="versao">versão <b id="versaoApp">48</b><span id="versaoEstado"></span></span></p>
+      <span class="versao">versão <b id="versaoApp">49</b><span id="versaoEstado"></span></span></p>
   </footer>
 
   <div class="avisos" id="avisos" role="status" aria-live="polite" aria-atomic="false"></div>
@@ -3303,6 +3303,12 @@ var MapaPaginas=(function(){
     if(p&&!p.redacaoBloqueada&&Number.isSafeInteger(p.n)&&p.n>0&&fim>ini)
       doc.intervalos.push({n:p.n,ini:ini,fim:fim,ocr:!!p.ocr,parcial:!!(p.falhas&&p.falhas.length)});
   }
+  function marcarTempo(doc,p,ini,fim){
+    if(fim<=ini)return;
+    var t=p&&p.tempoOrigem;
+    var ok=t&&Number.isFinite(t.ini)&&t.ini>=0&&Number.isFinite(t.fim)&&t.fim>t.ini&&t.fim*1000<=Number.MAX_SAFE_INTEGER;
+    doc.intervalos.push({ini:ini,fim:fim,tempoIni:ok?t.ini:null,tempoFim:ok?t.fim:null});
+  }
   function adicionar(doc,t,p){
     var ini=doc.texto.length;doc.texto+=t;
     if(p)marcar(doc,p,ini,doc.texto.length);
@@ -3335,7 +3341,7 @@ var MapaPaginas=(function(){
     var r=intervalos[lo-1];
     return r&&par[0]>=r.ini&&par[1]<=r.fim?r:null;
   }
-  return {novo:novo,marcar:marcar,adicionar:adicionar,substituir:substituir,origem:origem};
+  return {novo:novo,marcar:marcar,marcarTempo:marcarTempo,adicionar:adicionar,substituir:substituir,origem:origem};
 })();
 
 var ToMarkdown = (function () {
@@ -4907,6 +4913,18 @@ var Legendas = (function () {
     return +m[1]*(m[2]==='ms'?0.001:m[2]==='m'?60:m[2]==='h'?3600:1);
   }
 
+  // O timestamp exibido historicamente permanece igual. O mapa de origem
+  // exige sintaxe de tempo confirmável e intervalo explícito.
+  function segConfirmado(txt){
+    var s=String(txt||"").trim(),m=s.match(/^(?:(\d+):)?(\d{1,2}):(\d{1,2})(?:[.,](\d{1,3}))?$/);
+    if(m&&(+m[2]>=60||+m[3]>=60))return false;
+    if(!m&&!/^\d+(?:\.\d+)?(?:ms|s|m|h)$/.test(s))return false;
+    var v=seg(s);return Number.isFinite(v)&&v>=0&&v*1000<=Number.MAX_SAFE_INTEGER;
+  }
+  function intervaloConfirmado(ini,fim){
+    return Number.isFinite(ini)&&ini>=0&&Number.isFinite(fim)&&fim>ini&&fim*1000<=Number.MAX_SAFE_INTEGER;
+  }
+
   function hms(s) {
     if (s == null || !isFinite(s)) return '';
     s = Math.max(0, Math.floor(s));
@@ -4952,7 +4970,7 @@ var Legendas = (function () {
         corpo.push(linhas[i]); i++;
       }
       var t = limparTags(corpo.join(' '));
-      if (t) falas.push({ ini: ini, fim: fim, texto: t });
+      if (t) falas.push({ini:ini,fim:fim,texto:t,tempoConfirmado:segConfirmado(m[1])&&segConfirmado(m[2])&&intervaloConfirmado(ini,fim)});
     }
     return falas;
   }
@@ -4971,7 +4989,8 @@ var Legendas = (function () {
       if (!t) return;
       var ini = typeof e.tStartMs==='number' && Number.isFinite(e.tStartMs) && e.tStartMs>=0 ? e.tStartMs/1000 : null;
       var dur = typeof e.dDurationMs==='number' && Number.isFinite(e.dDurationMs) && e.dDurationMs>=0 ? e.dDurationMs/1000 : null;
-      falas.push({ ini: ini, fim: ini!=null&&dur!=null?ini+dur:null, texto: t });
+      var fim=ini!=null&&dur!=null?ini+dur:null;
+      falas.push({ini:ini,fim:fim,texto:t,tempoConfirmado:intervaloConfirmado(ini,fim)});
     });
     return falas;
   }
@@ -4980,6 +4999,10 @@ var Legendas = (function () {
 
   function lerXml(texto) {
     var falas = [], re = /<p\b([^>]*)>([\s\S]*?)<\/p>/gi, m;
+    // Tempo relativo a pai, sequências ou base não-media não pode ser
+    // convertido em tempo do vídeo por este leitor simples de TTML.
+    var contextoIncerto=/<(?!p(?:\s|>))[^!?/][^>]*\b(?:begin|end|dur)\s*=/i.test(texto)||
+      /\btimeContainer\s*=\s*["'](?!par["'])/i.test(texto)||/\btimeBase\s*=\s*["'](?!media["'])/i.test(texto);
     while ((m = re.exec(texto))) {
       var attrs = m[1];
       var a = /\bbegin\s*=\s*"([^"]*)"/i.exec(attrs);
@@ -4988,7 +5011,8 @@ var Legendas = (function () {
       var ini = a ? seg(a[1]) : null;
       var fim = b ? seg(b[1]) : (d && ini != null ? ini + (seg(d[1]) || 0) : null);
       var t = limparTags(m[2].replace(/<br\s*\/?>/gi, ' ').replace(/<[^>]+>/g, ''));
-      if (t) falas.push({ ini: ini, fim: fim, texto: t });
+      if(t)falas.push({ini:ini,fim:fim,texto:t,tempoConfirmado:!contextoIncerto&&!!a&&segConfirmado(a[1])&&
+        (b?segConfirmado(b[1]):!!d&&segConfirmado(d[1]))&&intervaloConfirmado(ini,fim)});
     }
     return falas.length ? falas : null;
   }
@@ -5084,16 +5108,20 @@ var LimparFala = (function () {
   function palavras(t) { return String(t || '').trim().split(/\s+/).filter(Boolean); }
   function chave(p) { return p.toLowerCase().replace(/[^0-9a-zà-ÿ]/gi, ''); }
 
+  function blocoFala(f,novas){
+    var ok=f.tempoConfirmado===true&&Number.isFinite(f.ini)&&f.ini>=0&&Number.isFinite(f.fim)&&f.fim>f.ini&&f.fim*1000<=Number.MAX_SAFE_INTEGER;
+    return {ini:f.ini,fim:f.fim,palavras:novas,tempoOrigem:ok?{ini:f.ini,fim:f.fim}:null};
+  }
   function juntarSemRepetir(falas,temporal) {
     var saida = [];
     falas.forEach(function (f) {
       var novas = palavras(f.texto);
       if (!novas.length) return;
-      if (!saida.length) { saida.push({ ini: f.ini, fim: f.fim, palavras: novas }); return; }
+      if (!saida.length) { saida.push(blocoFala(f,novas)); return; }
 
       var anterior=saida[saida.length-1];
       if(temporal && !(anterior.fim!=null&&f.ini!=null&&f.ini<anterior.fim)){
-        saida.push({ini:f.ini,fim:f.fim,palavras:novas});return;
+        saida.push(blocoFala(f,novas));return;
       }
       var ant = anterior.palavras;
       var max = Math.min(ant.length, novas.length);
@@ -5111,7 +5139,7 @@ var LimparFala = (function () {
         saida[saida.length - 1].fim = f.fim;
         return;
       }
-      saida.push({ ini: f.ini, fim: f.fim, palavras: resto });
+      saida.push(blocoFala(f,resto));
     });
     return saida;
   }
@@ -5126,21 +5154,31 @@ var LimparFala = (function () {
   var MAX_PALAVRAS = 110; // teto de segurança quando não há tempos
 
   function emParagrafos(blocos) {
-    var paras = [], atual = [], marca = null, ultimoFim = null;
+    var paras=[],atual=[],marca=null,ultimoFim=null,tempoIni=null,tempoFim=null,tempoUltimo=null,tempoOk=true;
+    function guardar(){
+      paras.push({ini:marca,texto:atual.join(" "),tempoOrigem:tempoOk&&tempoIni!==null?{ini:tempoIni,fim:tempoFim}:null});
+      atual=[];marca=null;tempoIni=null;tempoFim=null;tempoUltimo=null;tempoOk=true;
+    }
 
-    blocos.forEach(function (b) {
-      var pausou = ultimoFim != null && b.ini != null && (b.ini - ultimoFim) >= PAUSA;
-      var cheio = atual.length >= MAX_PALAVRAS;
-      if (atual.length && (pausou || cheio)) {
-        paras.push({ ini: marca, texto: atual.join(' ') });
-        atual = []; marca = null;
+    blocos.forEach(function(b){
+      var pausou=ultimoFim!=null&&b.ini!=null&&(b.ini-ultimoFim)>=PAUSA;
+      var cheio=atual.length>=MAX_PALAVRAS;
+      if(atual.length&&(pausou||cheio))guardar();
+      if(marca==null)marca=b.ini;
+      atual=atual.concat(b.palavras);
+      if(b.palavras.length){
+        var t=b.tempoOrigem;
+        if(!t||(tempoUltimo!==null&&t.ini<tempoUltimo))tempoOk=false;
+        else{
+          if(tempoIni===null)tempoIni=t.ini;
+          tempoFim=tempoFim===null?t.fim:Math.max(tempoFim,t.fim);
+          tempoUltimo=t.ini;
+        }
       }
-      if (marca == null) marca = b.ini;
-      atual = atual.concat(b.palavras);
-      if (b.fim != null) ultimoFim = b.fim;
-      else if (b.ini != null) ultimoFim = b.ini;
+      if(b.fim!=null)ultimoFim=b.fim;
+      else if(b.ini!=null)ultimoFim=b.ini;
     });
-    if (atual.length) paras.push({ ini: marca, texto: atual.join(' ') });
+    if(atual.length)guardar();
     return paras;
   }
 
@@ -5357,7 +5395,7 @@ var LimparFala = (function () {
     var nivelMuleta = opts.muletas == null ? 2 : opts.muletas;
 
     var blocos = opts.sobreposicao === false ? falas.map(function (f) {
-      return { ini: f.ini, fim: f.fim, palavras: palavras(f.texto) };
+      return blocoFala(f,palavras(f.texto));
     }) : juntarSemRepetir(falas,opts.sobreposicao==='temporal');
 
     var palavrasBrutas = falas.reduce(function (n, f) { return n + contarPalavras(f.texto); }, 0);
@@ -5377,7 +5415,7 @@ var LimparFala = (function () {
         t = m.texto; tirouMuletas += m.tirou;
       }
       t = opts.fiel?t.trim():fecharParagrafo(t);
-      return { ini: p.ini, texto: t };
+      return {ini:p.ini,texto:t,tempoOrigem:p.tempoOrigem};
     }).filter(function (p) { return p.texto && contarPalavras(p.texto) >= (opts.fiel?1:2); });
 
     return {
@@ -5867,13 +5905,42 @@ var Tubo = (function () {
     return url + (url.indexOf('?') >= 0 ? '&' : '?') + 't=' + t + 's';
   }
 
+  function montador(sep){
+    var lista=[],len=0,doc=MapaPaginas.novo();
+    function push(){
+      var ini=len;
+      for(var i=0;i<arguments.length;i++){
+        var t=String(arguments[i]),a=len+(lista.length?sep.length:0);
+        lista.push(t);ini=a;len=a+t.length;
+      }
+      return ini;
+    }
+    function paragrafos(paras,prefixo,corpo){
+      var blocos=[],pontos=[],n=0;
+      paras.forEach(function(p,i){
+        var pre=prefixo(p),t=corpo(p),a=n+(i?2:0)+pre.length;
+        blocos.push(pre+t);n=a+t.length;pontos.push({p:p,ini:a,fim:n});
+      });
+      var base=push(blocos.join("\n\n"));
+      pontos.forEach(function(x){MapaPaginas.marcarTempo(doc,x.p,base+x.ini,base+x.fim);});
+    }
+    function final(re,sub){
+      doc.texto=lista.join(sep);
+      MapaPaginas.substituir(doc,re,sub);
+      MapaPaginas.substituir(doc,/^\s+|\s+$/g,"");
+      doc.texto+="\n";
+      return doc;
+    }
+    return {push:push,paragrafos:paragrafos,final:final};
+  }
+
   /* meta: {titulo, url, videoId, playlist, fonte, duracao}
      limpo: saída de LimparFala.processar
      tags:  saída de Pescaria.etiquetar
      opts:  {marcarTempo, auditoria, seccoes, frontMatter} */
-  function markdown(meta, limpo, tags, opts, P) {
+  function markdownDetalhado(meta, limpo, tags, opts, P) {
     opts = opts || {};
-    var partes = [];
+    var partes = montador("\n\n");
 
     if (opts.frontMatter !== false) partes.push(P.frontMatter(meta, tags));
 
@@ -5890,14 +5957,13 @@ var Tubo = (function () {
     if (opts.seccoes !== false) partes.push(P.seccoes(tags));
 
     partes.push('## Transcrição');
-    partes.push(limpo.paragrafos.map(function (p) {
-      if (opts.marcarTempo && p.ini != null) {
-        var marca = '[' + hms(p.ini) + ']';
-        var l = tempoLink(fonteLink, p.ini);
-        return (l ? '**[' + hms(p.ini) + '](' + l + ')** ' : '**' + marca + '** ') + MarkdownLiteral.text(p.texto);
+    partes.paragrafos(limpo.paragrafos,function(p){
+      if(opts.marcarTempo&&p.ini!=null){
+        var marca="["+hms(p.ini)+"]",l=tempoLink(fonteLink,p.ini);
+        return l?"**["+hms(p.ini)+"]("+l+")** ":"**"+marca+"** ";
       }
-      return MarkdownLiteral.text(p.texto);
-    }).join('\n\n'));
+      return "";
+    },function(p){return MarkdownLiteral.text(p.texto);});
 
     if (opts.auditoria) {
       var r = limpo.relatorio;
@@ -5926,15 +5992,15 @@ var Tubo = (function () {
       partes.push(aud.join('\n'));
     }
 
-    return partes.join('\n\n').replace(/\n{4,}/g, '\n\n\n').trim() + '\n';
+    return partes.final(/\n{4,}/g,"\n\n\n");
   }
 
   /* Texto puro. Serve quando o destino é uma IA e cada token conta: sem YAML,
      sem cabeçalhos, sem links de markdown — só o que se lê. As etiquetas, se
      ligadas, vão numa linha compacta em vez de seis secções. */
-  function texto(meta, limpo, tags, opts, P) {
+  function textoDetalhado(meta, limpo, tags, opts, P) {
     opts = opts || {};
-    var l = [];
+    var l=montador("\n");
     if (meta.titulo) l.push(meta.titulo);
     var cab = [];
     if (meta.canal) cab.push(meta.canal);
@@ -5955,9 +6021,8 @@ var Tubo = (function () {
       if (linhas.length) l.push('', linhas.join('\n'));
     }
 
-    l.push('', limpo.paragrafos.map(function (p) {
-      return (opts.marcarTempo && p.ini != null ? '[' + hms(p.ini) + '] ' : '') + p.texto;
-    }).join('\n\n'));
+    l.push("");
+    l.paragrafos(limpo.paragrafos,function(p){return opts.marcarTempo&&p.ini!=null?"["+hms(p.ini)+"] ":"";},function(p){return p.texto;});
 
     if (opts.auditoria) {
       var r = limpo.relatorio;
@@ -5968,7 +6033,7 @@ var Tubo = (function () {
         'frases de canal/patrocínio: ' + r.ctaRemovidas.length,
         'palavras no texto final: ' + r.palavrasFinais);
     }
-    return l.join('\n').replace(/\n{3,}/g, '\n\n').trim() + '\n';
+    return l.final(/\n{3,}/g,"\n\n");
   }
 
   function hms(s) {
@@ -5991,7 +6056,9 @@ var Tubo = (function () {
     idDoVideo: idDoVideo, idDaLista: idDaLista, ehPlaylist: ehPlaylist,
     urlDoVideo: urlDoVideo, urlDaLista: urlDaLista, acharEnderecos: acharEnderecos,
     repetidor: repetidor, guardarRepetidor: guardarRepetidor, viaRepetidor: viaRepetidor,
-    buscar: buscar, markdown: markdown, texto: texto, nomeArquivo: nomeArquivo, hms: hms
+    buscar:buscar,markdown:function(meta,limpo,tags,opts,P){return markdownDetalhado(meta,limpo,tags,opts,P).texto;},
+    texto:function(meta,limpo,tags,opts,P){return textoDetalhado(meta,limpo,tags,opts,P).texto;},
+    markdownDetalhado:markdownDetalhado,textoDetalhado:textoDetalhado,nomeArquivo:nomeArquivo,hms:hms
   };
 })();
 </script>
@@ -6390,7 +6457,7 @@ var Tubo = (function () {
     }catch(e){ return false; }
   }
 
-  function anexarBuscaResultado(card,text,mapaOrigem){
+  function anexarBuscaResultado(card,text,mapaOrigem,tipoOrigem){
     if(!text||!text.length)return;
     var detalhes=document.createElement("details");detalhes.className="busca-resultado";
     var summary=document.createElement("summary");summary.textContent="Buscar no texto completo";detalhes.appendChild(summary);
@@ -6437,9 +6504,17 @@ var Tubo = (function () {
       trecho.appendChild(document.createTextNode(t.depois+(t.omitidoDepois?"…":"")));
       trecho.hidden=false;trecho.scrollTop=0;
       anterior.disabled=idx===0;proxima.disabled=idx===n-1;
+      var info="";
+      if(mapaOrigem!==undefined){
+        if(tipoOrigem==="tempo"){
+          if(pagina&&Number.isFinite(pagina.tempoIni)&&Number.isFinite(pagina.tempoFim)){
+            function tempo(s){var ms=Math.round(s*1000),f=ms%1000;return Tubo.hms(Math.floor(ms/1000))+(f?","+String(f).padStart(3,"0"):"");}
+            info=" Intervalo do parágrafo na legenda: "+tempo(pagina.tempoIni)+"–"+tempo(pagina.tempoFim)+" (não é o tempo exato da ocorrência).";
+          }else info=" Tempo de origem não atribuído (sem intervalo confirmado ou trecho fora de um parágrafo).";
+        }else info=pagina?" Página de origem: "+pagina.n+(pagina.ocr?" (página contém OCR; confira o original)":"")+(pagina.parcial?" (leitura parcial)":"")+".":" Página de origem não atribuída (marca, nota ou trecho entre páginas).";
+      }
       status.textContent="Ocorrência "+fmtNum(idx+1)+" de "+fmtNum(n)+(par.limitada?" ou mais. Refine a busca.":".")+
-        (t.longo?" Trecho abreviado; use o arquivo inteiro para copiar.":"")+(par.complexo?" Sequências Unicode muito longas podem limitar a busca.":"")+
-        (mapaOrigem!==undefined?(pagina?" Página de origem: "+pagina.n+(pagina.ocr?" (página contém OCR; confira o original)":"")+(pagina.parcial?" (leitura parcial)":"")+".":" Página de origem não atribuída (marca, nota ou trecho entre páginas)."):"");
+        (t.longo?" Trecho abreviado; use o arquivo inteiro para copiar.":"")+(par.complexo?" Sequências Unicode muito longas podem limitar a busca.":"")+info;
     }
     function editou(){limpar(input.value.trim()?"Consulta alterada. Escolha Buscar.":"Digite a palavra ou frase.");}
     input.addEventListener("input",editou);acentos.addEventListener("change",editou);
@@ -8146,10 +8221,10 @@ var Tubo = (function () {
       seccoes: op.perfil==='pesca'&&pro.proSeccoes, frontMatter: op.perfil==='pesca'&&pro.proFront
     };
     var ehTxt = op.formato === 'txt';
-    var md = ehTxt ? Tubo.texto(meta, limpo, tags, saidaOp, Pescaria)
-                   : Tubo.markdown(meta, limpo, tags, saidaOp, Pescaria);
+    var gerado=ehTxt?Tubo.textoDetalhado(meta,limpo,tags,saidaOp,Pescaria)
+                    :Tubo.markdownDetalhado(meta,limpo,tags,saidaOp,Pescaria);
 
-    return { md: md, meta: meta, tags: tags, relatorio: limpo.relatorio,
+    return {md:gerado.texto,mapaTempo:gerado.intervalos,meta:meta,tags:tags,relatorio:limpo.relatorio,
              ext: ehTxt ? '.txt' : '.md',
              nome: Tubo.nomeArquivo(meta, ehTxt ? '.txt' : '.md'), formato: lido.formato };
   }
@@ -8209,7 +8284,7 @@ var Tubo = (function () {
       el.appendChild(pre); el.appendChild(mais);
     } else { pre.textContent = r.md; el.appendChild(pre); }
 
-    anexarBuscaResultado(el,r.md);
+    anexarBuscaResultado(el,r.md,r.mapaTempo,"tempo");
 
     var actions = document.createElement('div'); actions.className = 'actions';
     var base = r.nome.replace(/\.(md|txt)$/, '');

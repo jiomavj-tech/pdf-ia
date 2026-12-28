@@ -12,7 +12,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: node --check sw.js && node tests/cache.mjs && node tests/zip.mjs && node tests/legendas.mjs && node tests/layout.mjs && node tests/pdf-falhas.mjs && node tests/busca.mjs && node tests/mapa-paginas.mjs
+      - run: node --check sw.js && node tests/cache.mjs && node tests/zip.mjs && node tests/legendas.mjs && node tests/layout.mjs && node tests/pdf-falhas.mjs && node tests/busca.mjs && node tests/mapa-paginas.mjs && node tests/mapa-tempos.mjs
       - run: npm install --no-save --no-package-lock playwright@1.51.1 axe-core@4.10.3 markdown-it@14.1.0
       - run: node tests/markdown-seguro.mjs
       - run: npx playwright install --with-deps chromium
