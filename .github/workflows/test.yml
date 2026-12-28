@@ -4,9 +4,15 @@ on:
   pull_request:
 permissions:
   contents: read
+# Commits intermediários de uma mesma branch de trabalho são obsoletos.
+# PR, master/main e tags usam run_id exclusivo; não cancelam outras validações.
+concurrency:
+  group: ${{ github.workflow }}-${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/master' && github.ref != 'refs/heads/main') && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/master' && github.ref != 'refs/heads/main' }}
 jobs:
   regression:
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
