@@ -1157,7 +1157,13 @@ const root=path.resolve(__dirname,'..');
     await p.evaluate(()=>{Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:()=>Promise.reject(Error('bloqueada'))}});document.execCommand=()=>false;window.getSelection().removeAllRanges();});
     await grande.getByRole('button',{name:'Copiar texto'}).click();
     await grande.getByRole('button',{name:'Baixe o arquivo completo'}).waitFor();assert.equal(await p.evaluate(()=>window.getSelection().toString()),'');
-    await grande.getByRole('button',{name:'Recolher texto'}).click();assert((await grande.locator('pre').textContent()).length<3100);
+    await p.setViewportSize({width:320,height:720});
+    assert(await p.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1));
+    await p.addScriptTag({path:require.resolve('axe-core/axe.min.js')});
+    const prevAxe=await p.evaluate(async()=>{const a=await axe.run(document,{runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa']}});return a.violations.map(v=>v.id);});assert.deepEqual(prevAxe,[]);
+    await p.setViewportSize({width:390,height:844});
+    console.log('PREVIA_GRANDE',JSON.stringify({unidades:completo.length,partes:partes.length,maior:Math.max(...partes.map(t=>t.length)),busca:true,copiaIntegral:true,downloadIgual:true,bloqueioSeguro:true,reflow320:true,axe:true}));
+    await grande.getByRole('button',{name:'Recolher texto'}).click();await grande.locator('.previa-paginada').waitFor({state:'hidden'});assert((await grande.locator('pre').textContent()).length<3100);
     await p.locator('#ytLimparLote').click();
     await p.evaluate(()=>{delete navigator.clipboard;});
     // UTF-16 com BOM, UTF-8 BOM e arquivos inválidos coexistem sem apagar os bons.
