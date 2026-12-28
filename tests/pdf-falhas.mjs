@@ -170,3 +170,33 @@ assert.equal(H.unir('ar-','condicionado',linhaA,{...linhaB,fonte:null},'conserva
 assert.equal(H.unir('ar-','condicionado',linhaA,linhaB,'original'),null);
 assert.equal(H.unir('10-','20',linhaA,linhaB,'heuristico'),null);
 console.log('Hífens: compostos, suave/não separável, opção original byte a byte, números, fonte/tamanho/coluna e página aprovados.');
+
+// PDF 32000-1 Annex D.2: declared simple encodings, no guessed Unicode.
+const {encodedPDF}=await import('./cmap-fixture.cjs').then(r=>r.default);
+for(const [fixture,wanted,missing] of [
+ [encodedPDF('8E8D87DB','/MacRomanEncoding'),'éçá¤',0],
+ [encodedPDF('41CA42AD43','/MacRomanEncoding'),'A\u00A0B�C',1],
+ [encodedPDF('DB','<< /BaseEncoding /MacRomanEncoding /Differences [219 /Euro] >>'),'€',0],
+ [encodedPDF('418E','<< /BaseEncoding /MacRomanEncoding /Differences [65 /B] >>'),'Bé',0],
+ [encodedPDF('27AEAF','/StandardEncoding'),'’ﬁﬂ',0],
+ [encodedPDF('27AEAF'),'’ﬁﬂ',0],
+ [encodedPDF('4127','<< /Differences [65 /B] >>'),'B’',0],
+ [encodedPDF('41A042AD4381','/WinAnsiEncoding'),'A\u00A0B\u00ADC•',0],
+ [encodedPDF('41','/MacExpertEncoding'),'�',1],
+ [encodedPDF('41','/UnknownEncoding'),'�',1],
+ [encodedPDF('41','<< /BaseEncoding /WinAnsiEncoding /Differences [65 /UnknownGlyph] >>'),'�',1],
+ [encodedPDF('41','<< /BaseEncoding /WinAnsiEncoding /Differences [65 /B 65 /C] >>'),'�',1],
+ [encodedPDF('4142','<< /BaseEncoding /WinAnsiEncoding /Differences [65 /A.alt /f_i] >>'),'Afi',0],
+ [encodedPDF('41','<< /BaseEncoding /WinAnsiEncoding /Differences [-1 /B 256 /C] >>'),'A',0],
+ [encodedPDF('414243','<< /BaseEncoding /WinAnsiEncoding /Differences [65 /B] >>',{unicode:'2 beginbfchar\n<41> <005A>\n<43> <D800>\nendbfchar'}),'ZB�',1],
+ [encodedPDF('41','',{embedded:true}),'�',1],
+ [encodedPDF('41','',{base:'Symbol',flags:4}),'�',1]
+]){
+ const p=(await PDFText.extract(Uint8Array.from(fixture))).pages[0];
+ assert.equal(p.lines.map(x=>x.text).join('\n'),wanted);
+ if(missing)assert.match(p.falhas.join(' '),new RegExp(missing+' código\\(s\\) de fonte sem mapeamento Unicode confiável'));
+ else assert.equal(p.falhas.length,0);
+}
+assert.equal(PDFText._glyph('uni00A0'),'\u00A0');
+assert.equal(PDFText._glyph('A_UnknownGlyph'),'');
+console.log('Encodings MacRoman/Standard/WinAnsi, diferenças, ToUnicode prioritário e fontes desconhecidas aprovados.');

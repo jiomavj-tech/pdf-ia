@@ -51,3 +51,17 @@ function fontPDF({ambiguous=false,remap=false,missing=false}={}){
  ]);
 }
 module.exports={cmapPDF,simplePDF,fontPDF,esperado:'Açã😀fifjOBA😁ÿĀ'};
+
+function encodedPDF(raw,encoding='',{base='Helvetica',flags,embedded=false,unicode}={}){
+ const fontDesc=flags!==undefined||embedded;
+ const descriptor='<< /Type /FontDescriptor /FontName /'+base+' /Flags '+(flags??32)+' /FontBBox [0 -200 500 800] /ItalicAngle 0 /Ascent 800 /Descent -200 /CapHeight 600 /StemV 80 '+(embedded?'/FontFile 7 0 R ':'')+'>>';
+ const cmap=inicio+'/CMapName /FixtureSimple def\n/CMapType 2 def\n/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n1 begincodespacerange\n<00> <FF>\nendcodespacerange\n'+(unicode||'')+'\n'+fim;
+ return pdf([
+  '<< /Type /Catalog /Pages 2 0 R >>','<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+  '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>',
+  stream('BT /F1 12 Tf 40 720 Td <'+raw+'> Tj ET'),
+  '<< /Type /Font /Subtype /Type1 /BaseFont /'+base+' '+(encoding?'/Encoding '+encoding:'')+' '+(fontDesc?'/FontDescriptor 6 0 R':'')+' '+(unicode?'/ToUnicode 8 0 R':'')+' >>',
+  descriptor,stream('% Synthetic placeholder, deliberately unsupported'),stream(cmap)
+ ]);
+}
+module.exports.encodedPDF=encodedPDF;
