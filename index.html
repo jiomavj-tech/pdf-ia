@@ -222,6 +222,8 @@
   .busca-opcao input{width:18px;height:18px;accent-color:var(--ink);flex:none}
   .busca-botoes{display:flex;flex-wrap:wrap;gap:8px}
   .busca-botoes button{min-height:44px}
+  .previa-paginada{padding:8px 18px;align-items:center;min-width:0}
+  .previa-paginada[hidden]{display:none}
   .busca-botoes button[disabled]{opacity:.45;cursor:default}
   .busca-status{font-size:13px;color:var(--muted);margin:0;min-height:1.5em;overflow-wrap:anywhere}
   .busca-lote{margin-top:12px;background:var(--sheet);border:1px solid var(--line);border-radius:2px}
@@ -941,7 +943,7 @@
       <p>PDFs protegidos só são convertidos se a abertura por usuário e a permissão geral de extração estiverem confirmadas; OCR não contorna restrições. Só a árvore de páginas da referência cruzada atual é lida. Alguns casos de ocultação explícita, camadas opcionais, CropBox, recorte de texto (Tr 7) e extensão declarada fora de BBox de formulário levam à omissão da página com nota. <b>Não é um verificador de anonimização ou da aparência visível.</b> Use uma cópia autorizada com apenas o conteúdo visível incorporado e conferido quando houver material sigiloso ou ocultado. Confira a conversão no original.</p>
     </details>
     <p class="direitos">© 2026 Jeovani · Todos os direitos reservados. Usar é livre; copiar, redistribuir, hospedar ou vender exige autorização.
-      <span class="versao">versão <b id="versaoApp">76</b><span id="versaoEstado"></span></span></p>
+      <span class="versao">versão <b id="versaoApp">77</b><span id="versaoEstado"></span></span></p>
   </footer>
 
   <div class="avisos" id="avisos" role="status" aria-live="polite" aria-atomic="false"></div>
@@ -7328,6 +7330,7 @@ var Tubo = (function () {
   function copyText(text){
     return new Promise(function(resolve,reject){
       function legacy(){
+        if(text.length>MAX_PREVIA_INTEGRAL){reject(new Error('cópia manual grande'));return;}
         try{
           var ta=document.createElement('textarea');
           ta.value=text;
@@ -7345,6 +7348,73 @@ var Tubo = (function () {
         navigator.clipboard.writeText(text).then(resolve, legacy);
       } else legacy();
     });
+  }
+
+  var MAX_PREVIA_INTEGRAL=200000, TAM_PARTE_PREVIA=12000;
+  function limCortePrevia(texto,inicio,fim){
+    fim=Math.min(fim,texto.length);
+    if(fim>inicio&&fim<texto.length){
+      var a=texto.charCodeAt(fim-1),b=texto.charCodeAt(fim);
+      if((a>=0xD800&&a<=0xDBFF&&b>=0xDC00&&b<=0xDFFF)||(a===13&&b===10))fim--;
+    }
+    return fim;
+  }
+  function previaResultado(el,nome,texto,vazio,rotuloInteiro){
+    var pre=document.createElement('pre');pre.className='preview';pre.tabIndex=0;
+    pre.setAttribute('aria-label','Prévia de '+nome);el.appendChild(pre);
+    var curto=limCortePrevia(texto,0,3000);
+    if(texto.length<=3000){pre.textContent=texto||vazio;return {pre:pre,mais:null,paginada:false};}
+    pre.textContent=texto.slice(0,curto)+'\n\n…';
+    var mais=document.createElement('button');mais.className='ghost';mais.type='button';
+    var paginada=texto.length>MAX_PREVIA_INTEGRAL;
+    var rotuloMais=(paginada?'Ver texto em partes':rotuloInteiro)+' ('+fmtNum(texto.length)+' caracteres)';
+    mais.textContent=rotuloMais;mais.setAttribute('aria-expanded','false');el.appendChild(mais);
+    var painel=null,atual=0,limites=[0],mostrar=null;
+    if(paginada){
+      // Só índices numéricos, sem cópia integral do conteúdo no DOM.
+      while(limites[limites.length-1]<texto.length){
+        var ini=limites[limites.length-1],fim=limCortePrevia(texto,ini,ini+TAM_PARTE_PREVIA);
+        limites.push(fim);
+      }
+      painel=document.createElement('div');painel.className='busca-botoes previa-paginada';painel.hidden=true;
+      var ant=document.createElement('button'),prox=document.createElement('button'),fimBtn=document.createElement('button');
+      for(var b of [ant,prox,fimBtn]){b.type='button';b.className='ghost';}
+      ant.textContent='Parte anterior';prox.textContent='Próxima parte';fimBtn.textContent='Última parte';
+      var status=document.createElement('span');status.className='busca-status';status.setAttribute('role','status');
+      mostrar=function(){
+        pre.textContent=texto.slice(limites[atual],limites[atual+1]);pre.scrollTop=0;
+        status.textContent='Parte '+(atual+1)+' de '+(limites.length-1)+' · prévia, não altera o arquivo';
+        ant.disabled=atual===0;prox.disabled=fimBtn.disabled=atual===limites.length-2;
+        if(document.activeElement===ant&&ant.disabled)prox.focus();
+        else if((document.activeElement===prox||document.activeElement===fimBtn)&&prox.disabled)ant.focus();
+      };
+      ant.addEventListener('click',function(){if(atual>0){atual--;mostrar();}});
+      prox.addEventListener('click',function(){if(atual<limites.length-2){atual++;mostrar();}});
+      fimBtn.addEventListener('click',function(){atual=limites.length-2;mostrar();});
+      painel.append(ant,prox,fimBtn,status);el.appendChild(painel);
+    }
+    mais.addEventListener('click',function(){
+      var aberta=mais.getAttribute('aria-expanded')==='true';
+      if(aberta){pre.textContent=texto.slice(0,curto)+'\n\n…';if(painel)painel.hidden=true;}
+      else if(painel){atual=0;painel.hidden=false;mostrar();}
+      else pre.textContent=texto;
+      mais.textContent=aberta?rotuloMais:'Recolher texto';
+      mais.setAttribute('aria-expanded',String(!aberta));
+    });
+    return {pre:pre,mais:mais,paginada:paginada};
+  }
+  function copiarManualResultado(v,botao,rotulo){
+    if(v.paginada){
+      botao.textContent='Baixe o arquivo completo';
+      aviso('Cópia integral não confirmada','O navegador bloqueou a cópia. Baixe o arquivo completo; a prévia mostra partes, não o documento inteiro.',true);
+      setTimeout(function(){botao.textContent=rotulo;},4000);return false;
+    }
+    if(v.mais&&v.mais.getAttribute('aria-expanded')==='false')v.mais.click();
+    var deu=selectPreview(v.pre);
+    botao.textContent=deu?'Selecionado — copie pelo menu ou Ctrl+C':'O navegador bloqueou a cópia';
+    setTimeout(function(){botao.textContent=rotulo;},4000);
+    aviso(deu?'Texto selecionado para copiar':'A cópia foi bloqueada',deu?'Use o menu de cópia do celular ou Ctrl+C':'Selecione o texto da pré-visualização e copie à mão',!deu);
+    return deu;
   }
 
   // Último recurso: seleciona a pré-visualização para o utilizador copiar à mão.
@@ -7686,24 +7756,7 @@ var Tubo = (function () {
       '<div class="stat savings"><b>'+saved+'%</b><em>menor que o PDF</em></div>';
     el.appendChild(stats);
 
-    var pre=document.createElement('pre'); pre.className='preview';pre.tabIndex=0;pre.setAttribute('aria-label','Prévia de '+name);
-    var LIMITE=3000;
-    if(text.length>LIMITE){
-      pre.textContent=text.slice(0,LIMITE)+'\n\n…';
-      var mais=document.createElement('button');
-      mais.className='ghost'; mais.type='button';
-      var rotuloMais='Ver o texto inteiro ('+fmtNum(text.length)+' caracteres)';
-      mais.textContent=rotuloMais;mais.setAttribute('aria-expanded','false');
-      mais.addEventListener('click',function(){
-        var aberta=mais.getAttribute('aria-expanded')==='true';
-        pre.textContent=aberta?text.slice(0,LIMITE)+'\n\n…':text;
-        mais.textContent=aberta?rotuloMais:'Recolher texto';
-        mais.setAttribute('aria-expanded',String(!aberta));
-      });
-      el.appendChild(pre); el.appendChild(mais);
-    }else{
-      pre.textContent=text||'(vazio)'; el.appendChild(pre);
-    }
+    var previa=previaResultado(el,name,text,'(vazio)','Ver o texto inteiro');
 
     anexarBuscaResultado(el,text,mapaOrigem);
 
@@ -7735,13 +7788,7 @@ var Tubo = (function () {
         setTimeout(function(){cp.textContent='Copiar texto';},1600);
         aviso('Texto copiado: '+name, fmtNum(text.length)+' caracteres na área de transferência');
       },function(){
-        if(mais&&mais.getAttribute('aria-expanded')==='false') mais.click();
-        var deu=selectPreview(pre);
-        cp.textContent = deu ? 'Selecionado — copie pelo menu ou Ctrl+C' : 'O navegador bloqueou a cópia';
-        setTimeout(function(){cp.textContent='Copiar texto';},4000);
-        aviso(deu?'Texto selecionado para copiar':'A cópia foi bloqueada',
-              deu?'Use o menu de cópia do celular ou Ctrl+C'
-                 :'Selecione o texto da pré-visualização e copie à mão', !deu);
+        copiarManualResultado(previa,cp,'Copiar texto');
       });
     });
     actions.appendChild(dl); actions.appendChild(cp); el.appendChild(actions);
@@ -9275,22 +9322,7 @@ var Tubo = (function () {
       el.appendChild(a);
     }
 
-    var pre = document.createElement('pre'); pre.className = 'preview';pre.tabIndex=0;pre.setAttribute('aria-label','Prévia de '+r.nome);
-    var LIMITE = 3000;
-    if (r.md.length > LIMITE) {
-      pre.textContent = r.md.slice(0, LIMITE) + '\n\n…';
-      var mais = document.createElement('button');
-      mais.className = 'ghost'; mais.type = 'button';
-      var rotuloMais='Ver o arquivo inteiro ('+fmtNum(chars)+' caracteres)';
-      mais.textContent=rotuloMais;mais.setAttribute('aria-expanded','false');
-      mais.addEventListener('click',function(){
-        var aberta=mais.getAttribute('aria-expanded')==='true';
-        pre.textContent=aberta?r.md.slice(0,LIMITE)+'\n\n…':r.md;
-        mais.textContent=aberta?rotuloMais:'Recolher texto';
-        mais.setAttribute('aria-expanded',String(!aberta));
-      });
-      el.appendChild(pre); el.appendChild(mais);
-    } else { pre.textContent = r.md; el.appendChild(pre); }
+    var previa=previaResultado(el,r.nome,r.md,'','Ver o arquivo inteiro');
 
     anexarBuscaResultado(el,r.md,r.mapaTempo,"tempo");
 
@@ -9321,10 +9353,7 @@ var Tubo = (function () {
         setTimeout(function () { cp.textContent = rotuloCopiar; }, 1600);
         aviso('Copiado: ' + r.nome, fmtNum(r.md.length) + ' caracteres');
       }, function () {
-        if(mais&&mais.getAttribute('aria-expanded')==='false') mais.click();
-        var deu = selectPreview(pre);
-        cp.textContent = deu ? 'Selecionado — copie pelo menu ou Ctrl+C' : 'O navegador bloqueou a cópia';
-        setTimeout(function () { cp.textContent = rotuloCopiar; }, 4000);
+        copiarManualResultado(previa,cp,rotuloCopiar);
       });
     });
 

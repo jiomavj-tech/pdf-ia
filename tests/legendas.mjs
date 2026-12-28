@@ -187,3 +187,14 @@ for(const [raw,wanted] of [[jsonPair,'A😀B'],[jsonLiteralEscape,'A\\ud800B'],[
  assert.deepEqual(Buffer.from(L.ler(raw).falas[0].texto,'utf8'),Buffer.from(wanted,'utf8'));
 }
 console.log('JSON3 Unicode decodificado: surrogate/NUL/pares partidos/chave escapada rejeitados; emoji válido, barra literal e U+FFFD informado preservados byte a byte.');
+
+// Preview slicing must not split a surrogate pair or CRLF and never changes source bytes.
+const previaCtx=vm.createContext({});
+vm.runInContext(html.slice(html.indexOf('  function limCortePrevia('),html.indexOf('  function previaResultado(')),previaCtx);
+const corte=previaCtx.limCortePrevia;
+for(const texto of ['A'.repeat(11999)+'😀'+ 'B'.repeat(11999)+'\r\nFINAL','A'.repeat(11999)+'\r\n'+'B'.repeat(11999)+'😀FINAL']){
+  let i=0,partes=[];while(i<texto.length){const f=corte(texto,i,i+12000);assert(f>i&&f-i<=12000);partes.push(texto.slice(i,f));i=f;}
+  assert.equal(partes.join(''),texto);for(let j=0;j<partes.length-1;j++){assert(!/[\uD800-\uDBFF]$/.test(partes[j]));assert(!/^[\uDC00-\uDFFF]/.test(partes[j+1]));assert(!(partes[j].endsWith('\r')&&partes[j+1].startsWith('\n')));}
+}
+assert.equal(corte('a'.repeat(2999)+'😀b',0,3000),2999);
+console.log('Prévia: limites exatos 3k/12k, pares surrogate e CRLF preservados, reconstrução integral.');
