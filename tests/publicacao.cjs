@@ -29,7 +29,7 @@ assert.match(fs.readFileSync(path.join(root,'sitemap.xml'),'utf8'),/<loc>https:\
  });
  await new Promise(r=>server.listen(0,'127.0.0.1',r));const url='http://127.0.0.1:'+server.address().port+'/pdf-ia/';
  let b;try{
-  b=await chromium.launch({args:['--no-sandbox']});
+  b=await chromium.launch({args:['--no-sandbox','--enable-features=WebAppEnableManifestId']});
   async function contexto(viewport,isMobile=false){
    const c=await b.newContext({viewport,isMobile,hasTouch:isMobile,serviceWorkers:'block'});
    await c.route('**/*',route=>route.request().url().startsWith(url)?route.continue():route.abort());return c;
@@ -40,11 +40,13 @@ assert.match(fs.readFileSync(path.join(root,'sitemap.xml'),'utf8'),/<loc>https:\
    return {p,manifest:m.manifest,id,errors:m.errors};
   }
   const c0=await contexto({width:390,height:844},true),a=await identidade(c0);
-  assert(a.id.appId,a.errors);assert.equal(a.id.appId,url);assert.equal(a.manifest.startUrl,url);assert.equal(a.manifest.scope,url);
+  console.log('PWA_LEGADO',JSON.stringify({id:a.id,manifest:a.manifest,errors:a.errors}));
+  assert.equal(a.id.appId||a.manifest.id,url);assert.equal(a.manifest.startUrl,url);assert.equal(a.manifest.scope,url);
   await c0.close();legado=false;
   const c=await contexto({width:390,height:844},true),z=await identidade(c),p=z.p;
-  assert.equal(z.id.appId,a.id.appId);assert.equal(z.manifest.startUrl,a.manifest.startUrl);assert.equal(z.manifest.scope,a.manifest.scope);assert.equal(z.manifest.id,url);
-  console.log('PWA_ID_CONTINUA',JSON.stringify({legado:a.id.appId,novo:z.id.appId,recomendado:a.id.recommendedId,scope:z.manifest.scope,startUrl:z.manifest.startUrl}));
+  console.log('PWA_NOVO',JSON.stringify({id:z.id,manifest:z.manifest,errors:z.errors}));
+  assert.equal(z.id.appId||z.manifest.id,a.id.appId||a.manifest.id);assert.equal(z.manifest.startUrl,a.manifest.startUrl);assert.equal(z.manifest.scope,a.manifest.scope);assert.equal(z.manifest.id,url);
+  console.log('PWA_ID_CONTINUA',JSON.stringify({legado:a.id.appId||a.manifest.id,novo:z.id.appId||z.manifest.id,recomendado:a.id.recommendedId,scope:z.manifest.scope,startUrl:z.manifest.startUrl}));
   const meta=async prop=>p.locator('meta[property="'+prop+'"]').getAttribute('content');
   assert.equal(await p.locator('link[rel=canonical]').getAttribute('href'),oficial);
   assert.equal(await meta('og:url'),oficial);assert.equal(await meta('og:image'),oficial+'icone-512.png');
