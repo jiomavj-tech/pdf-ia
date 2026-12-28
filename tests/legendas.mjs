@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
 const ctx=vm.createContext({console,URL});
-vm.runInContext(html.slice(html.indexOf('var Legendas ='),html.indexOf('/* pescaria.js')),ctx);
+vm.runInContext(html.slice(html.indexOf('var LegendasEntrada='),html.indexOf('/* pescaria.js')),ctx);
 const {Legendas:L,LimparFala:C}=ctx;
 const exemplos=[
  ['srt','1\n00:00:01,500 --> 00:00:03,250\nUma fala.\n',1.5,3.25],
@@ -163,3 +163,27 @@ assert.equal(S.obter(sample),third);assert.equal(parses,beforeDefine);
 S.invalidar(sample);assert.notEqual(S.obter(sample),third);assert.equal(parses,beforeDefine+1);
 L.ler=originalLer;
 console.log('Resumo efêmero benchmark: 20 legendas /',benchItems.reduce((n,i)=>n+i.legenda.length,0),'chars / 20 redraws; antes 400 parses',Math.round(baselineMs),'ms, cache 20 parses',Math.round(cacheMs),'ms; contagem/formato iguais, invalidação/sem texto cacheado aprovados.');
+
+// JSON escape decoding can introduce invalid Unicode although the raw bytes are ASCII.
+const jsonBadSur=String.raw`{"events":[{"tStartMs":0,"dDurationMs":1000,"segs":[{"utf8":"A\ud800B"}]}]}`;
+const jsonBadLow=String.raw`{"events":[{"tStartMs":0,"dDurationMs":1000,"segs":[{"utf8":"A\udc00B"}]}]}`;
+const jsonBadNul=String.raw`{"events":[{"tStartMs":0,"dDurationMs":1000,"segs":[{"utf8":"A\u0000B"}]}]}`;
+const splitPair=String.raw`{"events":[{"tStartMs":0,"dDurationMs":1000,"segs":[{"utf8":"\ud83d"},{"utf8":"\ude00"}]}]}`;
+const escapedKey=String.raw`{"\u0065vents":[{"tStartMs":0,"dDurationMs":1000,"segs":[{"utf8":"A\ud800B"}]}]}`;
+for(const bad of [jsonBadSur,jsonBadLow,jsonBadNul,splitPair,escapedKey]){
+ assert.doesNotThrow(()=>E.validarTexto(bad)); // raw ASCII alone does not prove validity
+ assert.throws(()=>E.admitir(0,0,bad),/JSON3.*(?:Unicode inválido|NUL)/);
+ assert.throws(()=>E.validarLote(['válido',bad]),/JSON3.*(?:Unicode inválido|NUL)/);
+ assert.throws(()=>L.ler(bad),/JSON3.*(?:Unicode inválido|NUL)/);
+}
+const jsonPair=String.raw`{"events":[{"tStartMs":0,"dDurationMs":1000,"segs":[{"utf8":"A\ud83d\ude00B"}]}]}`;
+const jsonLiteralEscape=String.raw`{"events":[{"tStartMs":0,"dDurationMs":1000,"segs":[{"utf8":"A\\ud800B"}]}]}`;
+const jsonLiteralReplacement=String.raw`{"events":[{"tStartMs":0,"dDurationMs":1000,"segs":[{"utf8":"A\ufffdB"}]}]}`;
+for(const [raw,wanted] of [[jsonPair,'A😀B'],[jsonLiteralEscape,'A\\ud800B'],[jsonLiteralReplacement,'A�B']]){
+ assert.equal(E.admitir(0,0,raw),raw);
+ assert.equal(E.validarLote([raw]),raw.length);
+ assert.equal(L.ler(raw).falas[0].texto,wanted);
+ assert.equal(L.lerJson3Dados(JSON.parse(raw))[0].texto,wanted);
+ assert.deepEqual(Buffer.from(L.ler(raw).falas[0].texto,'utf8'),Buffer.from(wanted,'utf8'));
+}
+console.log('JSON3 Unicode decodificado: surrogate/NUL/pares partidos/chave escapada rejeitados; emoji válido, barra literal e U+FFFD informado preservados byte a byte.');

@@ -8,7 +8,7 @@ export function contexto(html=fs.readFileSync(new URL('../index.html',import.met
  vm.runInContext(html.slice(html.indexOf('var MarkdownLiteral='),html.indexOf('var ToMarkdown =')),ctx);
  vm.runInContext(html.slice(html.indexOf('var BuscaResultado='),html.indexOf('var Nomes =')),ctx);
  vm.runInContext(html.slice(html.indexOf('var Nomes ='),html.indexOf('var MakeZip =')),ctx);
- vm.runInContext(html.slice(html.indexOf('var Legendas ='),html.indexOf('/* pescaria.js')),ctx);
+ vm.runInContext(html.slice(html.indexOf('var LegendasEntrada='),html.indexOf('/* pescaria.js')),ctx);
  vm.runInContext(html.slice(html.indexOf('var Pescaria ='),html.indexOf('</script>',html.indexOf('var Tubo ='))),ctx);
  return ctx;
 }
