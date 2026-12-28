@@ -12,9 +12,11 @@ for(const [fmt,b64] of Object.entries(protegidos)){
  });
 }
 const trunc=Uint8Array.from(Buffer.from('%PDF-1.4\ntruncado'));
-await assert.rejects(PDFText.extract(trunc),/Nenhuma página legível/);
+await assert.rejects(PDFText.extract(trunc),e=>e.code==='pdf-xref-unconfirmed');
 const invalidStream='not-a-deflate-block';
-const bad='%PDF-1.4\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] /Contents 4 0 R >> endobj\n4 0 obj << /Length '+invalidStream.length+' /Filter /FlateDecode >> stream\n'+invalidStream+'\nendstream endobj\n%%EOF';
+let bad='%PDF-1.4\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] /Contents 4 0 R >> endobj\n4 0 obj << /Length '+invalidStream.length+' /Filter /FlateDecode >> stream\n'+invalidStream+'\nendstream endobj\n';
+const badOffsets=Array.from({length:4},(_,i)=>bad.indexOf((i+1)+' 0 obj'));const badXref=bad.length;
+bad+='xref\n0 5\n0000000000 65535 f \n'+badOffsets.map(n=>String(n).padStart(10,'0')+' 00000 n \n').join('')+'trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n'+badXref+'\n%%EOF\n';
 const corrompido=await PDFText.extract(Uint8Array.from(Buffer.from(bad)));
 assert.equal(corrompido.pages.length,1);
 assert.match(corrompido.pages[0].falhas[0],/corrompido ou ilegível/);
@@ -264,3 +266,27 @@ assert.match(info.nota,/Páginas processadas pelo extrator: 2 \(1 de 2/);
 assert(!info.nota.includes('Páginas sem texto extraído: 1'));
 assert.match(info.nota,/não verifica anonimização nem detecta todas as tarjas/);
 console.log('Redact explícito: 9 formas e fluxos inválidos omitidos antes de texto/OCR; controles sem anotação, seleção e camada OCR invisível preservados.');
+
+// Referência cruzada atual, não varredura de páginas ou revisões antigas.
+const {incremental,orphan,xrefStreamPDF,hybridPDF,embeddedHeaderPDF,incrementalStreamPDF,ambiguousPDF,overlapPDF,linearIndexPDF,current,old}=await import('./xref-fixture.cjs').then(r=>r.default);
+for(const f of [incremental(),incremental('sameRoot'),orphan(),xrefStreamPDF(),hybridPDF(),embeddedHeaderPDF(),incrementalStreamPDF(),linearIndexPDF()]){
+ const b=Uint8Array.from(f),r=await PDFText.extract(b);
+ assert.equal(r.numPages,1);
+ const actual=r.pages[0].lines.map(l=>l.text).join('\n');
+ assert.equal(actual,current);assert(!actual.includes(old));assert.equal(r.pages[0].falhas.length,0);
+ const imgs=await PDFText.openImages(b);assert.equal(imgs.numPages,1);assert.equal((await imgs.page(1)).images.length,0);
+}
+for(const mode of ['freed','generation']){
+ const b=Uint8Array.from(incremental(mode)),r=await PDFText.extract(b);
+ assert.equal(r.pages[0].lines.length,0);assert.match(r.pages[0].falhas.join(' '),/Referência de conteúdo ausente/);
+ const imgs=await PDFText.openImages(b),p=await imgs.page(1);
+ assert(p.ocrBloqueado);assert.equal(p.images.length,0);
+}
+for(const f of [incremental('missingRoot'),incremental('cycle'),orphan('badRoot'),orphan('badKid'),xrefStreamPDF('freeCompressed'),xrefStreamPDF('wrongIndex'),xrefStreamPDF('unknownType'),xrefStreamPDF('truncated'),ambiguousPDF('fakeEOF'),ambiguousPDF('duplicateRoot'),ambiguousPDF('badOffset'),ambiguousPDF('badParent'),overlapPDF()]){
+ const b=Uint8Array.from(f),error=e=>e.code==='pdf-xref-unconfirmed';
+ await assert.rejects(PDFText.extract(b),error);
+ await assert.rejects(PDFText.openImages(b),error);
+}
+await assert.rejects(PDFText.extract(Uint8Array.from(orphan('empty'))),/Nenhuma página legível/);
+await assert.rejects(PDFText.openImages(Uint8Array.from(orphan('empty'))),/Nenhuma página legível/);
+console.log('Xref atual: clássico, stream/ObjStm, híbrido, revisões atuais, objetos livres/geração, raiz/ciclo/EOF ambíguos e páginas órfãs aprovados.');

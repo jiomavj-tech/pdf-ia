@@ -891,9 +891,9 @@
 
   <footer>
     <p>O leitor de PDF e o de legendas estão embutidos neste arquivo: PDFs e transcrições coladas nunca saem do seu computador, e tudo funciona em modo avião. Há duas exceções, ambas opcionais e ambas desligadas de origem: o repetidor do separador profissional, e o leitor de páginas escaneadas, que da primeira vez baixa ~5&nbsp;MB deste mesmo site. Nem um nem outro envia o que você abriu — e enquanto não os ligar, não há requisição de rede nenhuma.</p>
-    <p>No .md, endereços e marcação do texto extraído ficam literais; somente os links da fonte YouTube reconhecida são clicáveis. O .txt mantém o texto extraído. Páginas com anotação explícita de ocultação (/Redact) são omitidas; isso não verifica se um PDF está anonimizado. Renderizadores externos podem interpretar Markdown de outras formas. A estimativa de tokens usa a média de ~4 caracteres por token; linhas Markdown com marcação literal protegida podem gerar blocos acima do alvo. PDFs escaneados não têm texto embutido: para esses, ligue «Ler páginas escaneadas» nas opções.</p>
+    <p>No .md, endereços e marcação do texto extraído ficam literais; somente os links da fonte YouTube reconhecida são clicáveis. O .txt mantém o texto extraído. Só a árvore de páginas da referência cruzada atual é lida; PDFs com índice atual incerto devem ser exportados novamente por quem tem autorização. Páginas com anotação explícita de ocultação (/Redact) são omitidas; isso não verifica se um PDF está anonimizado. Renderizadores externos podem interpretar Markdown de outras formas. A estimativa de tokens usa a média de ~4 caracteres por token; linhas Markdown com marcação literal protegida podem gerar blocos acima do alvo. PDFs escaneados não têm texto embutido: para esses, ligue «Ler páginas escaneadas» nas opções.</p>
     <p class="direitos">© 2026 Jeovani · Todos os direitos reservados. Usar é livre; copiar, redistribuir, hospedar ou vender exige autorização.
-      <span class="versao">versão <b id="versaoApp">43</b><span id="versaoEstado"></span></span></p>
+      <span class="versao">versão <b id="versaoApp">44</b><span id="versaoEstado"></span></span></p>
   </footer>
 
   <div class="avisos" id="avisos" role="status" aria-live="polite" aria-atomic="false"></div>
@@ -1215,14 +1215,16 @@ var PDFText = (function () {
     var t = this.token();
     if (t === null) return null;
     if (t === "<<") {
-      var d = {};
+      var d = Object.create(null);
       for (;;) {
         this.skip();
-        if (this.s[this.p] === undefined) break;
+        if (this.s[this.p] === undefined){if(this.strict)throw new Error("Dicionário PDF truncado.");break;}
         if (this.s[this.p] === ">" && this.s[this.p + 1] === ">") { this.p += 2; break; }
-        if (this.s[this.p] !== "/") { var junk = this.object(); if (junk === null) break; continue; }
+        if (this.s[this.p] !== "/") {if(this.strict)throw new Error("Chave de dicionário PDF inválida.");var junk = this.object(); if (junk === null) break; continue; }
         var key = this.name().__n;
-        var val = this.object();
+        if(this.strict&&Object.prototype.hasOwnProperty.call(d,key))throw new Error("Chave de dicionário PDF repetida.");
+        var pos=this.p,val = this.object();
+        if(this.strict&&(this.p===pos||val&&val.__op!==undefined))throw new Error("Valor de dicionário PDF inválido.");
         d[key] = val;
       }
       return { __d: d };
@@ -1231,10 +1233,11 @@ var PDFText = (function () {
       var a = [];
       for (;;) {
         this.skip();
-        if (this.s[this.p] === undefined) break;
+        if (this.s[this.p] === undefined){if(this.strict)throw new Error("Array PDF truncado.");break;}
         if (this.s[this.p] === "]") { this.p++; break; }
-        var v = this.object();
-        if (v === null) break;
+        var pos=this.p,v = this.object();
+        if(this.strict&&(this.p===pos||v&&v.__op!==undefined))throw new Error("Valor de array PDF inválido.");
+        if (v === null&&!this.strict) break;
         a.push(v);
       }
       return a;
@@ -1264,64 +1267,210 @@ var PDFText = (function () {
   function Doc(bytes) {
     this.bytes = bytes;
     this.s = toLatin1(bytes);
-    this.objs = {};        // "num" -> {val, streamStart, streamLenRaw}
+    this.objs = Object.create(null); // apenas objetos ativos da referência cruzada atual
     this.cache = {};
   }
 
-  Doc.prototype.scan = function () {
-    var re = /(\d{1,10})[ \t\r\n]+(\d{1,5})[ \t\r\n]+obj\b/g, m;
-    while ((m = re.exec(this.s)) !== null) {
-      var before = m.index === 0 ? " " : this.s[m.index - 1];
-      if (/[0-9]/.test(before)) continue;
-      var lex = new Lexer(this.s, m.index + m[0].length);
-      var val;
-      try { val = lex.object(); } catch (e) { continue; }
-      // num/gen são precisos para derivar a chave por objeto quando há cifra.
-      var rec = { val: val, streamStart: -1, dict: isDict(val) ? val.__d : null,
-                  num: parseInt(m[1], 10), gen: parseInt(m[2], 10) };
-      lex.skip();
-      if (this.s.substr(lex.p, 6) === "stream") {
-        var q = lex.p + 6;
-        if (this.s[q] === "\r") q++;
-        if (this.s[q] === "\n") q++;
-        rec.streamStart = q;
-      }
-      this.objs[m[1]] = rec;                    // gerações posteriores sobrescrevem
-      re.lastIndex = m.index + m[0].length;
+  function erroXref(motivo){
+    var e=new Error("Não foi possível confirmar o índice e o catálogo atuais do PDF: "+motivo+". Utilize uma cópia autorizada exportada novamente, sem recuperar revisões anteriores.");
+    e.code="pdf-xref-unconfirmed";return e;
+  }
+  var MAX_XREF_OBJ=1000000,MAX_XREF_SECOES=64;
+  function inteiroXref(v,max){return Number.isSafeInteger(v)&&v>=0&&v<=max;}
+  function tokenXref(lex,max){
+    var t=lex.token(),n=t!==null&&/^\d+$/.test(t)?Number(t):NaN;
+    if(!inteiroXref(n,max))throw erroXref("número de referência cruzada inválido");
+    return n;
+  }
+
+  // A posição exata vem do xref, nunca de procurar "n g obj" no fluxo.
+  Doc.prototype.recordAt=function(pos,id,gen){
+    if(!inteiroXref(pos,this.s.length-1))throw erroXref("posição de objeto inválida");
+    var head=this.s.slice(pos,pos+80).match(/^(\d{1,10})[ \t\r\n]+(\d{1,5})[ \t\r\n]+obj(?=[ \t\r\n\f\0<\[(/%])/);
+    if(!head)throw erroXref("objeto não localizado na posição declarada");
+    var n=Number(head[1]),g=Number(head[2]);
+    if(!inteiroXref(n,MAX_XREF_OBJ)||!inteiroXref(g,65535)||(id!==undefined&&(n!==id||g!==gen)))throw erroXref("número/geração do objeto não coincide com o índice");
+    var lex=new Lexer(this.s,pos+head[0].length);lex.strict=true;
+    var val=lex.object(),rec={val:val,dict:isDict(val)?val.__d:null,streamStart:-1,num:n,gen:g,pos:pos,endPos:null};
+    lex.skip();
+    if(this.s.substr(lex.p,6)==="stream"&&rec.dict){
+      var q=lex.p+6;
+      if(this.s[q]==="\r"){q++;if(this.s[q]==="\n")q++;}
+      else if(this.s[q]==="\n")q++;
+      else throw erroXref("início de fluxo inválido");
+      rec.streamStart=q;
+    }else{
+      if(lex.token()!=="endobj")throw erroXref("fim de objeto não confirmado");
+      rec.endPos=lex.p;
     }
+    return rec;
   };
 
-  Doc.prototype.resolve = function (v) {
-    var guard = 0;
-    while (isRef(v) && guard++ < 32) {
-      var rec = this.objs[String(v.__r)];
-      v = rec ? rec.val : null;
+  Doc.prototype.xrefStream=async function(pos){
+    var rec=this.recordAt(pos),d=rec.dict;
+    if(!d||!isName(d.Type,"XRef")||rec.streamStart<0)throw erroXref("fluxo xref inválido");
+    var size=d.Size,w=d.W,idx=d.Index===undefined?[0,size]:d.Index;
+    if(!inteiroXref(size,MAX_XREF_OBJ+1)||size<1||!Array.isArray(w)||w.length!==3||
+       !w.every(function(x){return inteiroXref(x,8);})||!Array.isArray(idx)||idx.length%2||!idx.length||
+       !inteiroXref(d.Length,this.s.length))
+      throw erroXref("campos do fluxo xref inválidos");
+    if(d.Filter!==undefined){var fs=Array.isArray(d.Filter)?d.Filter:[d.Filter];
+      if(fs.some(function(f){return !isName(f)||isName(f,"Crypt");}))throw erroXref("filtro de xref não permitido");
     }
-    return v;
+    var width=w[0]+w[1]+w[2],count=0,last=0;
+    if(!width)throw erroXref("largura de fluxo xref inválida");
+    for(var j=0;j<idx.length;j+=2){
+      var start=idx[j],len=idx[j+1];
+      if(!inteiroXref(start,size)||!inteiroXref(len,size)||start<last||start+len>size)
+        throw erroXref("intervalo de fluxo xref inválido");
+      count+=len;last=start+len;
+    }
+    var data=await this.stream(rec);
+    if(!data||count*width!==data.length)throw erroXref("fluxo xref incompleto ou ilegível");
+    var p=0,entries=new Map();
+    function read(n,def){
+      if(!n)return def;
+      var v=0;while(n--){v=v*256+data[p++];if(!Number.isSafeInteger(v))throw erroXref("valor de fluxo xref fora do limite");}
+      return v;
+    }
+    for(var i=0;i<idx.length;i+=2)for(var k=0;k<idx[i+1];k++){
+      var id=idx[i]+k,t=read(w[0],1),v=read(w[1],0),g=read(w[2],0);
+      if(t===1){
+        if(!inteiroXref(v,this.s.length-1)||!inteiroXref(g,65535))throw erroXref("posição/geração de xref inválida");
+        entries.set(id,{tipo:1,pos:v,gen:g});
+      }else if(t===2){
+        if(!inteiroXref(v,size-1)||!inteiroXref(g,MAX_XREF_OBJ))throw erroXref("entrada de objeto comprimido inválida");
+        entries.set(id,{tipo:2,stm:v,idx:g,gen:0});
+      }else entries.set(id,{tipo:0}); // livre ou tipo futuro: objeto nulo, nunca procurar historicamente.
+    }
+    return {entries:entries,trailer:d,size:size,endPos:rec.endPos};
+  };
+
+  Doc.prototype.xrefTable=async function(pos){
+    var lex=new Lexer(this.s,pos);lex.strict=true;
+    if(lex.token()!=="xref")throw erroXref("tabela xref inválida");
+    var entries=new Map(),size,trail;
+    while(true){
+      var t=lex.peekToken();
+      if(t==="trailer"){lex.token();trail=lex.object();break;}
+      if(t===null)throw erroXref("tabela xref sem trailer");
+      var start=tokenXref(lex,MAX_XREF_OBJ),len=tokenXref(lex,MAX_XREF_OBJ+1);
+      if(start+len>MAX_XREF_OBJ+1||entries.size+len>MAX_XREF_OBJ+1)throw erroXref("limite de objetos xref");
+      for(var k=0;k<len;k++){
+        var off=tokenXref(lex,Number.MAX_SAFE_INTEGER),gen=tokenXref(lex,65535),tipo=lex.token(),id=start+k;
+        if(entries.has(id)||!(tipo==="n"||tipo==="f"))throw erroXref("entrada xref duplicada ou inválida");
+        if(tipo==="n"&&!inteiroXref(off,this.s.length-1))throw erroXref("posição xref inválida");
+        entries.set(id,tipo==="n"?{tipo:1,pos:off,gen:gen}:{tipo:0});
+      }
+    }
+    if(!isDict(trail)||!inteiroXref(trail.__d.Size,MAX_XREF_OBJ+1)||trail.__d.Size<1)throw erroXref("trailer xref inválido");
+    size=trail.__d.Size;
+    entries.forEach(function(e,id){if(id>=size)throw erroXref("objeto acima de Size");});
+    // Híbrido: as entradas da tabela atual prevalecem; consultar o fluxo
+    // suplementar somente para as ausentes, antes de seguir Prev (§7.5.8.4).
+    if(trail.__d.XRefStm!==undefined){
+      var x=trail.__d.XRefStm;
+      if(!inteiroXref(x,this.s.length-1)||x===pos)throw erroXref("xref híbrido inválido");
+      var suplemento=await this.xrefStream(x);
+      if(suplemento.size>size)throw erroXref("Size de xref híbrido incompatível");
+      suplemento.entries.forEach(function(e,id){if(!entries.has(id))entries.set(id,e);});
+    }
+    return {entries:entries,trailer:trail.__d,size:size,endPos:lex.p};
+  };
+
+  Doc.prototype.indexCurrent=async function(){
+    var eof=this.s.lastIndexOf("%%EOF"),sx=eof>=0?this.s.lastIndexOf("startxref",eof):-1;
+    if(sx<0||!/^[\s\0]*$/.test(this.s.slice(eof+5)))throw erroXref("marcador final inexistente ou ambíguo");
+    var tail=this.s.slice(sx,eof).match(/^startxref[ \t\r\n]+(\d+)[ \t\r\n]*$/);
+    if(!tail)throw erroXref("startxref final inválido");
+    var pos=Number(tail[1]),visited=new Set(),entries=new Map(),current=null,total=0,finalVinculado=false,linear=false;
+    function terminaNoMarcador(sec,s){
+      if(!inteiroXref(sec.endPos,sx))return false;
+      var l=new Lexer(s,sec.endPos);l.skip();return l.p===sx;
+    }
+    function linearizacaoConfirmada(doc){
+      try{
+        var l=new Lexer(doc.s,0);l.skip();
+        var d=doc.recordAt(l.p).dict;
+        return !!d&&typeof d.Linearized==="number"&&d.Linearized>0&&d.L===doc.bytes.length&&inteiroXref(d.T,doc.s.length-1);
+      }catch(_){return false;}
+    }
+    for(var sec=0;;sec++){
+      if(sec>=MAX_XREF_SECOES||!inteiroXref(pos,this.s.length-1)||visited.has(pos))throw erroXref("cadeia de referências cruzadas inválida ou cíclica");
+      visited.add(pos);
+      var section;
+      try{section=this.s.substr(pos,4)==="xref"?await this.xrefTable(pos):await this.xrefStream(pos);}
+      catch(e){if(e&&e.code==="pdf-xref-unconfirmed")throw e;throw erroXref("estrutura da referência cruzada não confirmada");}
+      if(!current){
+        current=section;
+        if(!isRef(current.trailer.Root))throw erroXref("Root não declarado no trailer atual");
+        if(!terminaNoMarcador(section,this.s)){
+          linear=linearizacaoConfirmada(this);
+          if(!linear)throw erroXref("xref atual não vinculado ao marcador final");
+        }
+      }else if(section.size>current.size)throw erroXref("Size de revisão incompatível");
+      if(terminaNoMarcador(section,this.s))finalVinculado=true;
+      if(section.trailer.Encrypt!==undefined&&current.trailer.Encrypt===undefined)throw erroXref("proteção de revisão não confirmada");
+      total+=section.entries.size;
+      if(total>MAX_XREF_OBJ*2)throw erroXref("limite de entradas xref acumuladas");
+      section.entries.forEach(function(e,id){if(id<current.size&&!entries.has(id))entries.set(id,e);});
+      if(section.trailer.Prev===undefined)break;
+      if(section.trailer.Prev>pos&&!linear)throw erroXref("Prev aponta adiante sem linearização confirmada");
+      pos=section.trailer.Prev;
+    }
+    if(!finalVinculado)throw erroXref("nenhum xref da cadeia termina no marcador atual");
+    this.xref=entries;this.currentTrailer=current.trailer;
+    var self=this;
+    var offsets=[];
+    entries.forEach(function(e,id){
+      if(e.tipo!==1||id===0)return;
+      offsets.push(e.pos);
+      // Objeto atual inválido permanece ausente; nunca procurar cópia anterior.
+      try{self.objs[String(id)]=self.recordAt(e.pos,id,e.gen);}catch(_){}
+    });
+    offsets.sort(function(a,b){return a-b;});
+    for(var i=1;i<offsets.length;i++)if(offsets[i]===offsets[i-1])throw erroXref("objetos atuais compartilham posição");
+    this.activeOffsets=offsets;
+    this.validateIndexLayout();
+  };
+  Doc.prototype.nextOffset=function(pos){
+    var a=this.activeOffsets||[],lo=0,hi=a.length;
+    while(lo<hi){var m=(lo+hi)>>1;if(a[m]<=pos)lo=m+1;else hi=m;}
+    return lo<a.length?a[lo]:this.s.length;
+  };
+  Doc.prototype.validateIndexLayout=function(){
+    var self=this;
+    Object.keys(this.objs).forEach(function(id){
+      var r=self.objs[id];if(!inteiroXref(r.pos,self.s.length-1))return;
+      var next=self.nextOffset(r.pos),len=r.streamStart>=0&&self.get(r.dict,"Length");
+      if(r.endPos!==null&&r.endPos>next||r.streamStart>=0&&(r.streamStart>next||inteiroXref(len,self.s.length-r.streamStart)&&r.streamStart+len>next))
+        throw erroXref("posições de objetos ativos se sobrepõem");
+    });
+  };
+
+  Doc.prototype.record=function(ref){
+    if(!isRef(ref))return null;
+    var rec=this.objs[String(ref.__r)];
+    return rec&&rec.gen===ref.__g?rec:null;
+  };
+  Doc.prototype.resolve = function (v) {
+    var guard=0;
+    while(isRef(v)&&guard++<32){var rec=this.record(v);v=rec?rec.val:null;}
+    return isRef(v)?null:v;
   };
   Doc.prototype.get = function (dict, key) {
     if (!dict) return undefined;
     return this.resolve(dict[key]);
   };
 
-  /* Prepara a decifra. Chamar depois de scan(): precisa dos objetos indexados
+  /* Prepara a decifra. Chamar depois de indexCurrent(): precisa dos objetos indexados
      para encontrar o dicionário /Encrypt. Sem cifra, não faz nada. */
   Doc.prototype.setupCrypto = async function () {
     this.cripto = null;
 
-    var ref = this.s.match(/\/Encrypt\s+(\d+)\s+(\d+)\s+R/);
-    var edict = null;
-    if (ref) {
-      var rec = this.objs[ref[1]];
-      if (rec && rec.dict) edict = rec.dict;
-    }
-    if (!edict) {
-      if(ref)throw erroCifra("Referência de cifra do PDF está incompleta.");
-      if (!/\/Encrypt\s*<</.test(this.s)) return;      // documento não cifrado
-      var inl = new Lexer(this.s, this.s.search(/\/Encrypt\s*<</) + this.s.match(/\/Encrypt\s*/)[0].length);
-      var v = inl.object();
-      if (isDict(v)) edict = v.__d;
-    }
+    var encRef=this.currentTrailer.Encrypt;
+    if(encRef===undefined)return;
+    var enc=this.resolve(encRef),edict=isDict(enc)?enc.__d:null;
     if (!edict) throw erroCifra("Este PDF está cifrado e o cabeçalho de cifra não foi reconhecido.");
 
     var filtro = this.get(edict, "Filter");
@@ -1366,14 +1515,9 @@ var PDFText = (function () {
     }
 
     // primeiro elemento do /ID do trailer
-    var id0 = new Uint8Array(0);
-    var idm = this.s.match(/\/ID\s*\[\s*<([0-9A-Fa-f\s]*)>/);
-    if (idm) {
-      var hex = idm[1].replace(/\s+/g, "");
-      if (hex.length % 2) hex += "0";
-      id0 = new Uint8Array(hex.length / 2);
-      for (var h = 0; h < id0.length; h++) id0[h] = parseInt(hex.substr(h * 2, 2), 16);
-    }
+    var ida=this.currentTrailer.ID;
+    if(!Array.isArray(ida)||!ida[0]||ida[0].__s===undefined)throw erroCifra("Identificador de cifra do trailer atual não confirmado.");
+    var id0=fromLatin1(ida[0].__s);
 
     // Algoritmo 2: chave a partir da palavra-passe de utilizador vazia
     var n = (R === 2) ? 5 : Math.max(5, Math.min(16, bits >> 3));
@@ -1445,19 +1589,15 @@ var PDFText = (function () {
   };
 
   Doc.prototype.rawStream = function (rec) {
-    if (rec.streamStart < 0) return null;
-    var len = this.get(rec.dict, "Length");
-    var start = rec.streamStart, end = -1;
-    if (typeof len === "number" && len >= 0 && start + len <= this.s.length) {
-      var tail = this.s.substr(start + len, 20);
-      if (/^\s*endstream/.test(tail)) end = start + len;
-    }
-    if (end < 0) {
-      end = this.s.indexOf("endstream", start);
-      if (end < 0) return null;
-      while (end > start && (this.s[end - 1] === "\n" || this.s[end - 1] === "\r")) end--;
-    }
-    return this.bytes.subarray(start, end);
+    if(rec.streamStart<0)return null;
+    var len=this.get(rec.dict,"Length"),start=rec.streamStart;
+    if(!inteiroXref(len,this.s.length-start))return null;
+    var end=start+len,tail=this.s.slice(end,end+64);
+    if(!/^[ \t\r\n\f\0]*endstream(?=[ \t\r\n\f\0%])/.test(tail))return null;
+    var lex=new Lexer(this.s,end);
+    if(lex.token()!=="endstream"||lex.token()!=="endobj"||lex.p>this.nextOffset(rec.pos))return null;
+    rec.endPos=lex.p;
+    return this.bytes.subarray(start,end);
   };
 
   Doc.prototype.stream = async function (rec) {
@@ -1565,7 +1705,7 @@ var PDFText = (function () {
           var globais = null;
           var gref = pd.JBIG2Globals;
           if (gref !== undefined) {
-            var grec = isRef(gref) ? this.objs[String(gref.__r)] : null;
+            var grec = this.record(gref);
             if (grec) { try { globais = await this.stream(grec); } catch (e) { globais = null; } }
           }
           return { data: data, kind: "jbig2", parms: { globals: globais } };
@@ -1620,7 +1760,7 @@ var PDFText = (function () {
         if(e.inseguro){falha("OCR não aplicado: visibilidade/recorte/transparência não pôde ser confirmada.");break;}
         var ref=isDict(xo)?xo.__d[e.nome]:null,alvo=self.resolve(ref);
         if(!isDict(alvo)){falha("OCR não aplicado: XObject invocado não localizado.");break;}
-        var sub=self.get(alvo.__d,"Subtype"),rec=isRef(ref)?self.objs[String(ref.__r)]:null;
+        var sub=self.get(alvo.__d,"Subtype"),rec=self.record(ref);
         if(!rec){falha("OCR não aplicado: fluxo de XObject invocado ausente.");break;}
         if(alvo.__d.OC!==undefined){falha("OCR não aplicado: camada opcional de XObject sem visibilidade confirmada.");break;}
         if(isName(sub,"Image")){
@@ -1691,12 +1831,12 @@ var PDFText = (function () {
     var contents=this.get(pg.dict,"Contents"),recs=[];
     if(Array.isArray(contents)){
       for(var i=0;i<contents.length;i++){
-        var r=isRef(contents[i])?this.objs[String(contents[i].__r)]:null;
+        var r=this.record(contents[i]);
         if(!r)return {erro:"OCR não aplicado: referência de conteúdo da página ausente."};
         recs.push(r);
       }
     }else if(pg.dict.Contents!==undefined){
-      var rr=isRef(pg.dict.Contents)?this.objs[String(pg.dict.Contents.__r)]:null;
+      var rr=this.record(pg.dict.Contents);
       if(!rr)return {erro:"OCR não aplicado: fluxo de conteúdo da página ausente."};
       recs.push(rr);
     }
@@ -1711,74 +1851,74 @@ var PDFText = (function () {
   };
 
   // Expande objetos guardados dentro de /ObjStm (PDF 1.5+)
-  Doc.prototype.expandObjStreams = async function () {
-    var keys = Object.keys(this.objs);
-    for (var i = 0; i < keys.length; i++) {
-      var rec = this.objs[keys[i]];
-      if (!rec.dict || !isName(this.get(rec.dict, "Type"), "ObjStm")) continue;
-      var data = await this.stream(rec);
-      if (!data) continue;
-      var str = toLatin1(data);
-      var n = num(this.get(rec.dict, "N"), 0), first = num(this.get(rec.dict, "First"), 0);
-      var head = new Lexer(str, 0), pairs = [];
-      for (var j = 0; j < n; j++) {
-        var a = head.token(), b = head.token();
-        if (a === null || b === null) break;
-        pairs.push([a, parseInt(b, 10)]);
+  Doc.prototype.expandObjStreams=async function(){
+    var grupos=new Map(),self=this;
+    this.xref.forEach(function(e,id){
+      if(e.tipo!==2)return;if(!grupos.has(e.stm))grupos.set(e.stm,[]);
+      grupos.get(e.stm).push([id,e.idx]);
+    });
+    for(var [stm,needed] of grupos){
+      var rec=this.objs[String(stm)];
+      if(!rec||rec.gen!==0||!rec.dict||!isName(this.get(rec.dict,"Type"),"ObjStm"))continue;
+      var data=await this.stream(rec);if(!data)continue;
+      var n=this.get(rec.dict,"N"),first=this.get(rec.dict,"First");
+      if(!inteiroXref(n,MAX_XREF_OBJ)||!inteiroXref(first,data.length))continue;
+      var str=toLatin1(data),head=new Lexer(str.slice(0,first),0),pares=[],last=-1,ids=new Set(),ok=true;
+      try{
+        for(var i=0;i<n;i++){
+          var id=tokenXref(head,MAX_XREF_OBJ),off=tokenXref(head,data.length-first);
+          if(ids.has(id)||off<=last){ok=false;break;}
+          ids.add(id);last=off;pares.push([id,off]);
+        }
+        head.skip();if(head.p!==first)ok=false;
+      }catch(_){ok=false;}
+      if(!ok)continue;
+      for(var [obj,idx] of needed){
+        if(idx>=pares.length||pares[idx][0]!==obj)continue;
+        var begin=first+pares[idx][1],end=idx+1<pares.length?first+pares[idx+1][1]:str.length;
+        var lx=new Lexer(str.slice(begin,end),0);lx.strict=true;
+        try{
+          var val=lx.object();lx.skip();
+          if(lx.p!==lx.s.length||val&&val.__op!==undefined)continue;
+          self.objs[String(obj)]={val:val,dict:isDict(val)?val.__d:null,streamStart:-1,num:obj,gen:0};
+        }catch(_){}
       }
-      for (var k = 0; k < pairs.length; k++) {
-        var id = pairs[k][0];
-        if (this.objs[id] && this.objs[id].streamStart >= 0) continue;   // já existe com stream
-        if (this.objs[id] && this.objs[id].__fromScan) continue;
-        var lx = new Lexer(str, first + pairs[k][1]);
-        var val;
-        try { val = lx.object(); } catch (e) { continue; }
-        this.objs[id] = { val: val, streamStart: -1, dict: isDict(val) ? val.__d : null };
-      }
+      rec.__data=null;
     }
+    this.validateIndexLayout();
   };
 
   /* ============ páginas ============ */
 
-  Doc.prototype.pageList = function () {
-    var self = this, pages = [], seen = {};
-    var catalog = null, keys = Object.keys(this.objs);
-    for (var i = 0; i < keys.length; i++) {
-      var d = this.objs[keys[i]].dict;
-      if (d && isName(this.get(d, "Type"), "Catalog")) { catalog = d; break; }
-    }
-    function walk(node, inherited, depth) {
-      if (!node || depth > 64) return;
-      var d = isDict(node) ? node.__d : null;
-      if (!d) return;
-      var inh = {
-        Resources: d.Resources !== undefined ? d.Resources : inherited.Resources,
-        MediaBox: d.MediaBox !== undefined ? d.MediaBox : inherited.MediaBox,
+  Doc.prototype.pageList=function(){
+    var self=this,pages=[],seen=new Set(),root=this.resolve(this.currentTrailer.Root);
+    if(!isDict(root)||!isName(this.get(root.__d,"Type"),"Catalog")||!isRef(root.__d.Pages))throw erroXref("catálogo atual ausente ou inválido");
+    var top=this.resolve(root.__d.Pages);
+    if(!isDict(top)||!isName(this.get(top.__d,"Type"),"Pages"))throw erroXref("raiz Pages atual inválida");
+    function walk(ref,inherited,depth,parent){
+      if(!isRef(ref)||depth>64)throw erroXref("referência da árvore de páginas inválida");
+      var key=ref.__r+":"+ref.__g;
+      if(seen.has(key)||seen.size>=MAX_XREF_OBJ)throw erroXref("árvore de páginas cíclica ou repetida");
+      seen.add(key);
+      var node=self.resolve(ref),d=isDict(node)?node.__d:null;
+      if(!d)throw erroXref("página ou nó atual ausente");
+      if(parent&&(!isRef(d.Parent)||d.Parent.__r!==parent.__r||d.Parent.__g!==parent.__g))throw erroXref("Parent não coincide com a árvore atual");
+      var inh={
+        Resources:d.Resources!==undefined?d.Resources:inherited.Resources,
+        MediaBox:d.MediaBox!==undefined?d.MediaBox:inherited.MediaBox,
         CropBox:d.CropBox!==undefined?d.CropBox:inherited.CropBox,
         Rotate:d.Rotate!==undefined?d.Rotate:inherited.Rotate
       };
-      var type = self.get(d, "Type");
-      var kids = self.get(d, "Kids");
-      if (isName(type, "Page") || (!kids && d.Contents !== undefined)) {
-        pages.push({ dict: d, inh: inh });
-        return;
-      }
-      if (Array.isArray(kids)) {
-        for (var j = 0; j < kids.length; j++) {
-          var key = isRef(kids[j]) ? String(kids[j].__r) : null;
-          if (key) { if (seen[key]) continue; seen[key] = 1; }
-          walk(self.resolve(kids[j]), inh, depth + 1);
-        }
-      }
+      var type=self.get(d,"Type");
+      if(isName(type,"Page")){if(d.Kids!==undefined)throw erroXref("página com árvore ambígua");pages.push({dict:d,inh:inh});return 1;}
+      var kids=self.get(d,"Kids"),count=self.get(d,"Count");
+      if(!isName(type,"Pages")||!Array.isArray(kids)||!inteiroXref(count,MAX_XREF_OBJ))throw erroXref("nó Pages atual inválido");
+      var total=0;
+      for(var j=0;j<kids.length;j++)total+=walk(kids[j],inh,depth+1,ref);
+      if(total!==count)throw erroXref("contagem de páginas incompatível com a árvore atual");
+      return total;
     }
-    if (catalog) walk(this.get(catalog, "Pages"), {}, 0);
-    if (!pages.length) {                          // sem catálogo utilizável: varre tudo
-      var nums = keys.map(Number).sort(function (a, b) { return a - b; });
-      for (var q = 0; q < nums.length; q++) {
-        var dd = this.objs[String(nums[q])].dict;
-        if (dd && isName(this.get(dd, "Type"), "Page")) pages.push({ dict: dd, inh: {} });
-      }
-    }
+    walk(root.__d.Pages,{},0);
     return pages;
   };
 
@@ -2096,7 +2236,7 @@ var PDFText = (function () {
     for(var i=0;i<keys.length;i++){
       var d=this.objs[keys[i]].dict;
       if(!d||d.FontFile2===undefined)continue;
-      var ref=d.FontFile2,rec=isRef(ref)?this.objs[String(ref.__r)]:null;
+      var ref=d.FontFile2,rec=this.record(ref);
       if(!rec||rec.__gidmap)continue;
       var data=await this.stream(rec);
       if(data)rec.__gidmap=parseTTFCmap(data);
@@ -2111,7 +2251,7 @@ var PDFText = (function () {
     f.base = isName(base) ? base.__n : "";
     var isType0 = isName(sub, "Type0");f.tipo0=isType0;
 
-    var tu = fdict.ToUnicode !== undefined ? this.objs[isRef(fdict.ToUnicode) ? String(fdict.ToUnicode.__r) : ""] : null;
+    var tu = this.record(fdict.ToUnicode);
     if (tu) {
       var data = await this.stream(tu);
       if (data) {
@@ -2140,7 +2280,7 @@ var PDFText = (function () {
         if(!f.map&&!f.unicodeDireto&&isName(enc)&&/^(Identity-H|Identity-V)$/.test(enc.__n)&&isName(this.get(dd,"Subtype"),"CIDFontType2")){
           var fdesc=this.get(dd,"FontDescriptor"),own=null;
           if(isDict(fdesc)){
-            var ffref=fdesc.__d.FontFile2,frec=isRef(ffref)?this.objs[String(ffref.__r)]:null;
+            var ffref=fdesc.__d.FontFile2,frec=this.record(ffref);
             if(frec&&frec.__gidmap)own=frec.__gidmap;
           }
           // Identity-H/V identifica códigos CID, não necessariamente o GID.
@@ -2149,7 +2289,7 @@ var PDFText = (function () {
             var cidmap=dd.CIDToGIDMap;
             if(cidmap===undefined||isName(cidmap,"Identity"))f.gid=own;
             else if(isRef(cidmap)){
-              var crec=this.objs[String(cidmap.__r)],cd=crec?await this.stream(crec):null;
+              var crec=this.record(cidmap),cd=crec?await this.stream(crec):null;
               if(cd){f.gid=own;f.cidToGid=cd;}
             }
           }
@@ -2489,7 +2629,7 @@ var PDFText = (function () {
       var sub=doc.get(alvo.__d,"Subtype");
       if(isName(sub,"Image"))return; // imagem não é fluxo textual
       if(!isName(sub,"Form")){falha("XObject de subtipo não suportado; não foi interpretado.");return;}
-      var rec=isRef(ref)?doc.objs[String(ref.__r)]:null;
+      var rec=doc.record(ref);
       if(!rec){falha("Fluxo de formulário XObject ausente.");return;}
       if(budget.ativos.has(rec)){falha("Ciclo de formulário XObject interrompido.");return;}
       if(depth>=12){falha("Limite de profundidade de 12 formulários XObject atingido.");return;}
@@ -2812,7 +2952,7 @@ var PDFText = (function () {
   async function extract(bytes, opts) {
     opts = opts || {};
     var doc = new Doc(bytes);
-    doc.scan();
+    await doc.indexCurrent();
     await doc.setupCrypto();          // lança se pedir palavra-passe a sério
     await doc.expandObjStreams();
     await doc.harvestGlyphMaps();
@@ -2837,11 +2977,11 @@ var PDFText = (function () {
       var recs = [], falhas=[];
       if (Array.isArray(contents)) {
         for (var i = 0; i < contents.length; i++) {
-          var r = isRef(contents[i]) ? doc.objs[String(contents[i].__r)] : null;
+          var r = doc.record(contents[i]);
           if (r) recs.push(r);else falhas.push("Referência de conteúdo ausente.");
         }
       } else if (pg.dict.Contents !== undefined && isRef(pg.dict.Contents)) {
-        var rr = doc.objs[String(pg.dict.Contents.__r)];
+        var rr = doc.record(pg.dict.Contents);
         if (rr) recs.push(rr);else falhas.push("Referência de conteúdo ausente.");
       }
       var buf = "";
@@ -2884,10 +3024,11 @@ var PDFText = (function () {
      chama pede uma página, trata dela e deixa-a ir. */
   async function openImages(bytes) {
     var doc = new Doc(bytes);
-    doc.scan();
+    await doc.indexCurrent();
     await doc.setupCrypto();
     await doc.expandObjStreams();
     var pages = doc.pageList();
+    if(!pages.length)throw new Error("Nenhuma página legível foi encontrada. O PDF pode estar truncado ou corrompido.");
 
     function medida(pg){
       var mb=doc.resolve(pg.dict.MediaBox!==undefined?pg.dict.MediaBox:pg.inh.MediaBox),caixa=[0,0,612,792];
