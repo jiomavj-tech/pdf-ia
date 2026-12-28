@@ -132,3 +132,36 @@ function linearIndexPDF(){
  return Buffer.from(s,'latin1');
 }
 module.exports.linearIndexPDF=linearIndexPDF;
+
+// Lotes moderados inteiramente fictícios: exercitam responsividade sem PDFs reais.
+function manyObjectsPDF(count=8000){
+ const objs=[[1,catalog(2)],[2,pages(['3 0 R'])],[3,page(2,4)],[4,text(current)],[5,font]];
+ for(let i=0;i<count;i++)objs.push([i+6,'<< /Dummy '+i+' >>']);
+ return Buffer.from(build(objs).s,'latin1');
+}
+function manyCompressedPDF(count=3000){
+ let s='%PDF-1.7\n',offs={};const add=(id,obj)=>{offs[id]=s.length;s+=id+' 0 obj\n'+obj+'\nendobj\n';};
+ const packed=[[1,catalog(2)],[2,pages(['3 0 R'])],[3,page(2,4)],[5,font]];
+ for(let i=0;i<count;i++)packed.push([10+i,'<< /Dummy '+i+' >>']);
+ add(4,text(current));add(6,objStream(packed));
+ const xref=s.length;offs[7]=xref;
+ const map=new Map(packed.map(([id],i)=>[id,i])),size=count+10,rows=[];
+ for(let id=0;id<size;id++){
+  if(map.has(id))rows.push(row(2,6,map.get(id)));
+  else if(offs[id]!==undefined)rows.push(row(1,offs[id],0));
+  else rows.push(row(0,0,id===0?65535:0));
+ }
+ add(7,stream(zlib.deflateSync(Buffer.concat(rows)).toString('latin1'),'/Type /XRef /Size '+size+' /Root 1 0 R /W [1 4 2] /Filter /FlateDecode'));
+ s+='startxref\n'+xref+'\n%%EOF\n';return Buffer.from(s,'latin1');
+}
+function manyPagesPDF(count=700){
+ const kids=Array.from({length:count},(_,i)=>(i+6)+' 0 R');
+ const objs=[[1,catalog(2)],[2,pages(kids)],[4,text(current)],[5,font]];
+ for(let i=0;i<count;i++)objs.push([i+6,page(2,4)]);
+ return Buffer.from(build(objs).s,'latin1');
+}
+function paddedPDF(){
+ const objs=[[1,catalog(2)],[2,pages(['3 0 R'])],[3,page(2,4)],[4,text(current)],[5,font],[6,stream(' '.repeat(2*1024*1024+1024))]];
+ return Buffer.from(build(objs).s,'latin1');
+}
+module.exports.manyObjectsPDF=manyObjectsPDF;module.exports.manyCompressedPDF=manyCompressedPDF;module.exports.manyPagesPDF=manyPagesPDF;module.exports.paddedPDF=paddedPDF;

@@ -94,8 +94,8 @@ for(const kind of ['count','bytes']){
  assert.deepEqual(Array.from(lim.pages[0].lines,l=>l.text),['Antes do limite','Depois do limite']);
  assert.match(lim.pages[0].falhas.join(' '),kind==='count'?/2048 invocações/:/32 MB de fluxos/);
 }
-let chamadas=0;
-const stopped=await PDFText.extract(Uint8Array.from(formsPDF()),{cancelado:()=>++chamadas>=4});
+let chamadas=-1,pronto=false;
+const stopped=await PDFText.extract(Uint8Array.from(formsPDF()),{onPreparacao:etapa=>{if(etapa==="Preparação concluída")pronto=true;},cancelado:()=>pronto&&++chamadas>=4});
 assert(stopped.cancelado);
 assert(stopped.pages[0].lines.some(l=>l.text==='Cabecalho A'));
 assert(!stopped.pages[0].lines.some(l=>l.text==='Rodape A'));
@@ -313,3 +313,42 @@ for(const name of ['flags_invalidas','sem_p','p_fora_limite']){
 const imageAllowed=await PDFText.openImages(pdfPerm('imagem_permitida'));
 const imagePg=await imageAllowed.page(1);assert.equal(imagePg.images.length,1);assert.equal(imagePg.images[0].width,250);
 console.log('Permissões PDF: RC4 R2/R3, AES R4, P assinado/sem sinal, bit 5 separado de bit 10, imagem e P inválido; extração/OCR recusados quando proibidos/incertos.');
+
+// Preparação cooperativa: timer real deve rodar no estágio ainda em curso,
+// nenhuma página/exportação antes de xref e árvore integralmente validados.
+const {manyObjectsPDF,manyCompressedPDF,manyPagesPDF,paddedPDF}=await import('./xref-fixture.cjs').then(r=>r.default);
+const many=Uint8Array.from(manyObjectsPDF()),compressedMany=Uint8Array.from(manyCompressedPDF()),treeMany=Uint8Array.from(manyPagesPDF()),padded=Uint8Array.from(paddedPDF());
+assert(many.length<1e6&&compressedMany.length<1e6&&treeMany.length<1e6&&padded.length<3e6);
+async function cancelarEtapa(f,etapa,min,open=false){
+ let requested=false,fired=false,pages=0;
+ const opts={cancelado:()=>fired,onPage:()=>pages++,onPreparacao:(e,n)=>{
+  if(e===etapa&&n>=min&&!requested){requested=true;setTimeout(()=>{fired=true;},0);}
+ }};
+ const promise=open?PDFText.openImages(f,opts):PDFText.extract(f,opts);
+ await assert.rejects(promise,e=>e.code==='pdf-preparation-canceled');
+ assert(requested&&fired,etapa);assert.equal(pages,0,etapa);
+}
+for(const [f,e,min] of [
+ [padded,'Preparando arquivo',2*1024*1024],
+ [many,'Lendo referência cruzada',512],
+ [compressedMany,'Lendo referência cruzada',512],
+ [many,'Indexando objetos atuais',512],
+ [many,'Validando posições',1024],
+ [compressedMany,'Agrupando objetos comprimidos',1024],
+ [compressedMany,'Lendo índice de objetos comprimidos',512],
+ [compressedMany,'Expandindo objetos comprimidos',512],
+ [treeMany,'Validando árvore de páginas',256],
+ [many,'Lendo mapas de fontes',512]
+])await cancelarEtapa(f,e,min);
+await cancelarEtapa(many,'Indexando objetos atuais',512,true);
+let early=false,earlyPages=0;setTimeout(()=>{early=true;},0);
+await assert.rejects(PDFText.extract(many,{cancelado:()=>early,onPage:()=>earlyPages++}),e=>e.code==='pdf-preparation-canceled');
+assert(early);assert.equal(earlyPages,0);
+const stages=[];
+const resume=await PDFText.extract(many,{onPreparacao:(e,n,total)=>stages.push([e,n,total])});
+assert.equal(resume.pages[0].lines.map(l=>l.text).join('\n'),current);
+assert(stages.some(([e,n])=>e==='Indexando objetos atuais'&&n>=512));assert.equal(stages.at(-1)[0],'Preparação concluída');
+const compResume=await PDFText.extract(compressedMany);assert.equal(compResume.pages[0].lines.map(l=>l.text).join('\n'),current);
+const treeResume=await PDFText.extract(treeMany,{pages:new Set([1,700])});assert.equal(treeResume.numPages,700);assert.deepEqual(Array.from(treeResume.pages,p=>p.n),[1,700]);
+await assert.rejects(PDFText.extract({length:512*1024*1024+1}),/limite de 512 MB/);
+console.log('Preparação responsiva: 11 etapas/API OCR canceladas por timer real, sem página parcial; nova leitura normal, árvore completa selecionada e limite sem alocar arquivo gigante.');
