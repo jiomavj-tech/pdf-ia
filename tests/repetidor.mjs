@@ -77,3 +77,20 @@ for(const invalid of [
 }
 assert.equal(calls.length,callsBefore);
 console.log('Repetidor não fez nenhuma chamada para ID, host ou parâmetros ambíguos, antes da rede.');
+
+// Raw and wrapped JSON3 both reject decoded invalid Unicode before response acceptance.
+const badDecoded=String.raw`{"events":[{"tStartMs":0,"dDurationMs":1000,"segs":[{"utf8":"A\ud800B"}]}]}`;
+const badNulDecoded=String.raw`{"events":[{"tStartMs":0,"dDurationMs":1000,"segs":[{"utf8":"A\u0000B"}]}]}`;
+const goodDecoded=String.raw`{"events":[{"tStartMs":0,"dDurationMs":1000,"segs":[{"utf8":"A\ud83d\ude00B"}]}]}`;
+for(const invalid of [badDecoded,badNulDecoded]){
+ for(const payload of [invalid,JSON.stringify({tipo:'video',legenda:invalid})]){
+   handler=()=>response(payload,{headers:{'content-type':'application/json'}});
+   await assert.rejects(T.buscar(url,'pt'),e=>e.codigo==='resposta-estranha'&&/JSON3.*(?:Unicode inválido|NUL)/.test(e.message));
+ }
+}
+for(const payload of [goodDecoded,JSON.stringify({tipo:'video',legenda:goodDecoded})]){
+ handler=()=>response(payload,{headers:{'content-type':'application/json'}});
+ assert.equal((await T.buscar(url,'pt')).legenda,goodDecoded);
+ assert.equal(ctx.Legendas.ler(goodDecoded).falas[0].texto,'A😀B');
+}
+console.log('Repetidor stub: JSON3 raw/wrapper com Unicode decodificado inválido rejeitado, par válido intacto, sem rede.');

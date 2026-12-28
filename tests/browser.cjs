@@ -38,13 +38,13 @@ const root=path.resolve(__dirname,'..');
     await p.goto(url+'/pdf-ia/');await p.evaluate(()=>navigator.serviceWorker.ready);
     await p.waitForFunction(()=>navigator.serviceWorker.controller!==null);
     assert((await p.evaluate(()=>caches.keys())).includes('outro-app-v1'));
-    assert.equal(await p.locator('#versaoApp').textContent(),'65');
+    assert.equal(await p.locator('#versaoApp').textContent(),'66');
     assert(await p.locator('#batch').isHidden());assert(await p.locator('#ytBatch').isHidden());
     assert(await p.evaluate(async()=>{const cache=await caches.open('pdf-ia-ocr-r1');return (await(await cache.match('/pdf-ia/ocr/worker.min.js')).text())==='motor anterior' && !(await cache.match('/pdf-ia/ocr/private-file.pdf'));}));
     assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
     await c.setOffline(true);await p.goto(url+'/pdf-ia/?offline=1');
     assert.equal(await p.evaluate(()=>fetch('ocr/worker.min.js').then(r=>r.text())),'motor anterior');
-    assert.equal(await p.locator('#versaoApp').textContent(),'65');
+    assert.equal(await p.locator('#versaoApp').textContent(),'66');
     assert(await p.locator('#batch').isHidden());assert(await p.locator('#ytBatch').isHidden());
     await p.locator('#file').setInputFiles({name:'teste.pdf',mimeType:'application/pdf',buffer:pdf});
     await p.locator('#pages').fill('0');await p.locator('#btnConverter').click();
@@ -1263,7 +1263,7 @@ const root=path.resolve(__dirname,'..');
     draft=p.locator('#ytLista textarea');await draft.fill(badDraft);await draft.press('Tab');
     assert.equal(await draft.inputValue(),badDraft);
     await p.evaluate(()=>{LegendasEntrada.admitir=window.__admitirOriginal;Legendas.ler=window.__lerOriginal;});
-    await p.reload();assert.equal(await p.locator('#versaoApp').textContent(),'65');
+    await p.reload();assert.equal(await p.locator('#versaoApp').textContent(),'66');
     assert.equal(await p.locator('#ytLista .yt-item').count(),0);assert.equal(await p.locator('#ytCola').inputValue(),'');
     assert(!JSON.stringify(await p.evaluate(()=>({...localStorage}))).includes('MARCADOR_INVALIDO'));
     console.log('Colagem local: limite/Unicode antes de parser, rascunho intacto em redraw, exclusão de conversão, correção, preflight preserva resultados e reload sem persistência.');
@@ -1331,6 +1331,65 @@ const root=path.resolve(__dirname,'..');
     assert.deepEqual(await zipBytes('#ytZip'),framingZip);
     await p.locator('#ytLimparLote').click();
     console.log('Origem temporal estrita browser: negativo/TTML duplicado/pseudo sem tempo, VTT settings confirmado, busca global e individual, preview/ZIP intactos.');
+    // JSON3 decoded Unicode validation across main paste, draft, file bundle and response.
+    const badEscaped=String.raw`{"events":[{"tStartMs":0,"dDurationMs":1000,"segs":[{"utf8":"A\ud800B"}]}]}`;
+    const badEscapedNul=String.raw`{"events":[{"tStartMs":0,"dDurationMs":1000,"segs":[{"utf8":"A\u0000B"}]}]}`;
+    const goodEscaped=String.raw`{"events":[{"tStartMs":0,"dDurationMs":1000,"segs":[{"utf8":"A\ud83d\ude00B"}]}]}`;
+    if(!(await p.locator('#ytCola').isVisible()))await p.locator('.yt-outras > summary').click();
+    await p.locator('#ytCola').fill(badEscaped);await p.locator('#ytUsarCola').click();
+    assert.equal(await p.locator('#ytCola').inputValue(),badEscaped);assert.equal(await p.locator('#ytLista .yt-item').count(),0);
+    await p.locator('#ytCola').fill(goodEscaped);await p.locator('#ytUsarCola').click();
+    await p.locator('#ytConverter').click();await p.waitForFunction(()=>document.querySelector('#ytProgress').hidden&&document.querySelector('#ytResults pre'));
+    const goodUnicodeBefore=await p.locator('#ytResults pre').textContent();
+    assert(goodUnicodeBefore.includes('A😀B'));assert(!goodUnicodeBefore.includes('�'));
+    await p.locator('#ytCola').fill(badEscapedNul);await p.locator('#ytUsarCola').click();
+    assert.equal(await p.locator('#ytCola').inputValue(),badEscapedNul);assert.equal(await p.locator('#ytLista .yt-item.pronto').count(),1);
+    assert.equal(await p.locator('#ytResults pre').textContent(),goodUnicodeBefore);
+    if(!(await p.locator('#ytUrl2').isVisible()))await p.locator('.yt-outras > summary').click();
+    await p.locator('#ytUrl2').fill('https://youtu.be/abcdefghijk');await p.locator('#ytAdd').click();
+    let unicodeDraft=p.locator('#ytLista textarea');await unicodeDraft.fill(badEscaped);await unicodeDraft.press('Tab');
+    assert.equal(await unicodeDraft.inputValue(),badEscaped);assert.equal(await unicodeDraft.getAttribute('aria-invalid'),'true');
+    assert.match(await p.locator('#ytLista .yt-item-erro:visible').textContent(),/JSON3.*Unicode inválido/);
+    const uFmt=await p.locator('input[name=ytFmt][value=txt]').isChecked()?'md':'txt';
+    await p.locator('input[name=ytFmt][value='+uFmt+']').check();
+    unicodeDraft=p.locator('#ytLista textarea');assert.equal(await unicodeDraft.inputValue(),badEscaped);
+    await unicodeDraft.fill(goodEscaped);await unicodeDraft.press('Tab');
+    assert.equal(await p.locator('#ytLista .yt-item.pronto').count(),2);
+    await p.locator('#ytConverter').click();await p.waitForFunction(()=>document.querySelector('#ytProgress').hidden&&document.querySelectorAll('#ytResults article pre').length===2);
+    assert((await p.locator('#ytResults article pre').allTextContents()).every(t=>t.includes('A😀B')&&!t.includes('�')));
+    await p.locator('#ytLimparLote').click();await p.locator('#ytLimparCola').click();
+    const unicodeBundle=JSON.stringify({tipo:'lote',videos:[
+      {videoId:'abcdefghijk',titulo:'Inválido sintético',legenda:badEscaped},
+      {videoId:'lmnopqrstuv',titulo:'Válido sintético',legenda:goodEscaped}]});
+    await p.locator('#ytFile').setInputFiles([
+      {name:'unicode-lote.lote.json',mimeType:'application/json',buffer:Buffer.from(unicodeBundle)},
+      {name:'unicode-nul.json3',mimeType:'application/json',buffer:Buffer.from(badEscapedNul)}
+    ]);
+    await p.waitForFunction(()=>document.querySelector('#ytProgress').hidden&&document.querySelectorAll('#ytLista .yt-item').length===1&&document.querySelector('#ytResults').textContent.includes('Avisos ao importar legendas'));
+    assert.match(await p.locator('#ytResults').textContent(),/Unicode inválido/);assert.match(await p.locator('#ytResults').textContent(),/NUL/);
+    await p.locator('#ytConverter').click();await p.waitForFunction(()=>document.querySelector('#ytProgress').hidden&&document.querySelector('#ytResults pre'));
+    assert((await p.locator('#ytResults pre').textContent()).includes('A😀B'));assert(!(await p.locator('#ytResults pre').textContent()).includes('�'));
+    await p.locator('#ytLimparLote').click();
+    await p.evaluate(({bad,good})=>{
+      window.__fetchUnicode=window.fetch;window.__unicodeCount=0;
+      const replies=[bad,JSON.stringify({tipo:'video',legenda:bad}),good];
+      window.fetch=async(u,o)=>{if(new URL(u).hostname!=='repetidor.invalid')throw Error('unexpected non-stub fetch');
+        return new Response(replies[window.__unicodeCount++],{headers:{'content-type':'application/json'}});};
+    },{bad:badEscaped,good:goodEscaped});
+    await p.locator('#aba-pro').click();await p.locator('#proRepetidor').fill('https://repetidor.invalid/?url={url}');await p.locator('#proGuardar').click();await p.locator('#aba-yt').click();
+    if(!(await p.locator('#ytUrl2').isVisible()))await p.locator('.yt-outras > summary').click();
+    await p.locator('#ytUrl2').fill('https://youtu.be/abcdefghijk');await p.locator('#ytAdd').click();
+    for(let i=0;i<2;i++){
+      await p.getByRole('button',{name:'Buscar pelo repetidor',exact:true}).click();await p.waitForFunction(()=>document.querySelector('#ytProgress').hidden);
+      assert.equal(await p.locator('#ytLista .yt-item.pronto').count(),0);assert.equal(await p.locator('#ytLista textarea').inputValue(),'');
+    }
+    await p.getByRole('button',{name:'Buscar pelo repetidor',exact:true}).click();await p.waitForFunction(()=>document.querySelector('#ytProgress').hidden);
+    assert.equal(await p.locator('#ytLista .yt-item.pronto').count(),1);assert.equal(await p.evaluate(()=>window.__unicodeCount),3);
+    await p.locator('#ytConverter').click();await p.waitForFunction(()=>document.querySelector('#ytProgress').hidden&&document.querySelector('#ytResults pre'));
+    assert((await p.locator('#ytResults pre').textContent()).includes('A😀B'));assert(!(await p.locator('#ytResults pre').textContent()).includes('�'));
+    await p.locator('#ytLimparLote').click();await p.locator('#aba-pro').click();await p.locator('#proApagar').click();
+    await p.evaluate(()=>{window.fetch=window.__fetchUnicode;delete window.__fetchUnicode;delete window.__unicodeCount;});
+    console.log('Unicode JSON3 browser: escapes inválidos não entram em colagem/draft/arquivo/lote/raw/wrapper, resultados prévios mantidos, par emoji intacto, stubs sem rede.');
     assert.deepEqual(errors,[]);
     console.log('Repetidor: somente clique, URL canônica, cancelou segundo de três sem terceiro pedido, HTTP e playlist inválidos sem mutação, dedup e conversão offline, stub sem rede.');
     console.log('Chromium 390px: app irmão preservado, reabertura offline, PDF e transcrição sintéticos aprovados.');

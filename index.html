@@ -930,7 +930,7 @@
     <p>O leitor de PDF e o de legendas estão embutidos neste arquivo: PDFs e transcrições coladas nunca saem do seu computador, e tudo funciona em modo avião. Há duas exceções, ambas opcionais e ambas desligadas de origem: o repetidor do separador profissional, e o leitor de páginas escaneadas, que da primeira vez baixa ~5&nbsp;MB deste mesmo site. Nem um nem outro envia o que você abriu — e enquanto não os ligar, não há requisição de rede nenhuma.</p>
     <p>No .md, endereços e marcação do texto extraído ficam literais; somente os links da fonte YouTube reconhecida são clicáveis. O .txt mantém o texto extraído. PDFs protegidos só são convertidos se a abertura por usuário e a permissão geral de extração estiverem confirmadas; OCR não contorna restrições. Só a árvore de páginas da referência cruzada atual é lida; PDFs com índice atual incerto devem ser exportados novamente por quem tem autorização. Páginas com anotação explícita de ocultação (/Redact), uso de camada opcional, CropBox reduzido ou texto usado como recorte (Tr 7) com visibilidade não confirmada são omitidas; isso não verifica se um PDF está anonimizado. Renderizadores externos podem interpretar Markdown de outras formas. A estimativa de tokens usa a média de ~4 caracteres por token; linhas Markdown com marcação literal protegida podem gerar blocos acima do alvo. PDFs escaneados não têm texto embutido: para esses, ligue «Ler páginas escaneadas» nas opções.</p>
     <p class="direitos">© 2026 Jeovani · Todos os direitos reservados. Usar é livre; copiar, redistribuir, hospedar ou vender exige autorização.
-      <span class="versao">versão <b id="versaoApp">65</b><span id="versaoEstado"></span></span></p>
+      <span class="versao">versão <b id="versaoApp">66</b><span id="versaoEstado"></span></span></p>
   </footer>
 
   <div class="avisos" id="avisos" role="status" aria-live="polite" aria-atomic="false"></div>
@@ -5475,6 +5475,32 @@ var LegendasEntrada=(function(){
     if(typeof t!=='string'||!t.trim())throw new Error('arquivo vazio ou entrada sem legenda de texto');
     validarUnicode(t);return t;
   }
+  // Raw JSON is valid UTF-8 even when escapes decode to a lone surrogate
+  // or NUL. Validate the actual JSON3 strings consumed by the reader too.
+  function validarJson3Dados(dados){
+    var ev=dados&&dados.events;
+    if(!Array.isArray(ev))return;
+    for(var i=0;i<ev.length;i++){
+      var segs=ev[i]&&ev[i].segs;
+      if(!Array.isArray(segs))continue;
+      for(var j=0;j<segs.length;j++){
+        var item=segs[j];
+        if(item&&typeof item.utf8==='string'){
+          try{validarUnicode(item.utf8);}
+          catch(e){throw new Error('JSON3 (evento '+(i+1)+', segmento '+(j+1)+'): '+e.message);}
+        }
+      }
+    }
+  }
+  function validarConteudo(t){
+    validarTexto(t);
+    if(/^\s*\{/.test(t)){
+      var dados;
+      try{dados=JSON.parse(t);}catch(e){return t;} // literal/other text is unchanged
+      validarJson3Dados(dados);
+    }
+    return t;
+  }
   function decodificar(bytes){
     var enc='utf-8';
     if(bytes.length>=4&&((bytes[0]===0xFF&&bytes[1]===0xFE&&bytes[2]===0&&bytes[3]===0)||(bytes[0]===0&&bytes[1]===0&&bytes[2]===0xFE&&bytes[3]===0xFF)))
@@ -5492,7 +5518,7 @@ var LegendasEntrada=(function(){
   }
   function admitir(itens,caracteres,novo){
     if(typeof novo!=='string')return validarTexto(novo);
-    checarLote(itens,caracteres,novo);return validarTexto(novo);
+    checarLote(itens,caracteres,novo);return validarConteudo(novo);
   }
   function validarLote(entradas){
     if(!Array.isArray(entradas))throw new Error('Seleção inválida.');
@@ -5500,7 +5526,8 @@ var LegendasEntrada=(function(){
     for(var i=0;i<entradas.length;i++){var t=admitir(i,n,entradas[i]);n+=t.length;}
     return n;
   }
-  return {decodificar:decodificar,validarTexto:validarTexto,validarUnicode:validarUnicode,checarLote:checarLote,admitir:admitir,validarLote:validarLote,MAX_ARQUIVO:MAX_ARQUIVO,MAX_ITENS:MAX_ITENS,MAX_CARACTERES:MAX_CARACTERES};
+  return {decodificar:decodificar,validarTexto:validarTexto,validarUnicode:validarUnicode,validarConteudo:validarConteudo,validarJson3Dados:validarJson3Dados,
+    checarLote:checarLote,admitir:admitir,validarLote:validarLote,MAX_ARQUIVO:MAX_ARQUIVO,MAX_ITENS:MAX_ITENS,MAX_CARACTERES:MAX_CARACTERES};
 })();
 
 var Legendas = (function () {
@@ -5602,10 +5629,14 @@ var Legendas = (function () {
 
   function lerJson3(texto) {
     var dados;
-    try { dados = JSON.parse(texto); } catch (e) { return null; }
-    var ev = dados && dados.events;
-    if (!Array.isArray(ev)) return null;
-    var falas = [];
+    try { dados=JSON.parse(texto); } catch(e){return null;}
+    return lerJson3Dados(dados);
+  }
+  function lerJson3Dados(dados){
+    var ev=dados&&dados.events;
+    if(!Array.isArray(ev))return null;
+    LegendasEntrada.validarJson3Dados(dados); // before building any spoken text
+    var falas=[];
     ev.forEach(function (e) {
       if (!e||!Array.isArray(e.segs)) return;
       var t = limparTags(e.segs.map(function (s) { return s&&typeof s.utf8==='string'?s.utf8:''; }).join(''));
@@ -5730,7 +5761,7 @@ var Legendas = (function () {
     return { formato: c.achouTempo ? 'colagem' : 'texto', falas: c.falas };
   }
 
-  return { ler: ler, hms: hms, seg: seg, limparTags: limparTags };
+  return { ler: ler, lerJson3Dados:lerJson3Dados, hms: hms, seg: seg, limparTags: limparTags };
 })();
 
 
@@ -6562,14 +6593,22 @@ var Tubo = (function () {
     }
     if((dados&&dados.tipo==='playlist')||dados&&dados.videoId!=null&&dados.videoId!==fonte.videoId)
       throw falha('A resposta não corresponde ao vídeo pedido.','resposta-estranha');
-    var legenda=texto;
+    var legenda=texto,json3Bruto=false;
     if(dados){
-      if(Array.isArray(dados.events)){if(!Legendas.ler(texto).falas.length)throw falha('JSON3 sem falas reconhecidas.','resposta-estranha');legenda=texto;}
-      else if((!dados.tipo||dados.tipo==='video')&&typeof dados.legenda==='string')legenda=dados.legenda;
+      if(Array.isArray(dados.events)){
+        var falas;
+        try{falas=Legendas.lerJson3Dados(dados);}
+        catch(e){throw falha(e.message||'JSON3 inválido.','resposta-estranha');}
+        if(!falas||!falas.length)throw falha('JSON3 sem falas reconhecidas.','resposta-estranha');
+        json3Bruto=true;
+      }else if((!dados.tipo||dados.tipo==='video')&&typeof dados.legenda==='string')legenda=dados.legenda;
       else throw falha('Formato de legenda não reconhecido.','resposta-estranha');
     }
     if(/text\/html/i.test(contentType)||/^\s*(?:<!doctype\s+html|<html\b)/i.test(legenda))throw falha('O repetidor devolveu uma página HTML, não uma legenda.','resposta-estranha');
-    LegendasEntrada.validarTexto(legenda);
+    try{
+      // Raw JSON3 was already validated from the parsed response above.
+      if(json3Bruto)LegendasEntrada.validarTexto(legenda);else LegendasEntrada.validarConteudo(legenda);
+    }catch(e){throw falha(e.message||'Texto de legenda inválido.','resposta-estranha');}
     return Object.assign({tipo:'video',videoId:fonte.videoId,legenda:legenda},metadados(dados||{}));
   }
   async function buscar(url,lang,sinal){
@@ -8907,11 +8946,6 @@ var Tubo = (function () {
           }
 
           try{
-            if(json&&Array.isArray(json.events))json.events.forEach(function(ev){
-              if(ev&&Array.isArray(ev.segs))ev.segs.forEach(function(seg){
-                if(seg&&typeof seg.utf8==='string')LegendasEntrada.validarUnicode(seg.utf8);
-              });
-            });
             admitir(texto);
             var base=f.name.replace(/\.[^.]+$/,'');
             var id=Tubo.idDoVideo(base)||(base.match(/\[([A-Za-z0-9_-]{11})\]/)||[])[1]||null;
