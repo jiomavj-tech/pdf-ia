@@ -61,3 +61,14 @@ assert.throws(()=>E.checarLote(E.MAX_ITENS,0,'a'),/500 itens/);
 assert.throws(()=>E.checarLote(0,E.MAX_CARACTERES,'a'),/milhões/);
 assert.doesNotThrow(()=>E.checarLote(E.MAX_ITENS-1,E.MAX_CARACTERES-1,'a'));
 console.log('UTF-8/UTF-16 BOM byte a byte, entradas inválidas, surrogate e limites de lote aprovados.');
+
+// Metadata caps omit malformed Unicode; never introduce a replacement character.
+assert.equal(N.meta('abc\uD800xyz'),'');
+assert.equal(N.meta('abc\uDC00xyz'),'');
+assert.equal(N.meta('a'.repeat(499)+'😀resto'),'a'.repeat(499));
+assert.equal(N.meta('a'.repeat(498)+'😀resto'),'a'.repeat(498)+'😀');
+assert.equal(N.meta('a'.repeat(499)+'e\u0301resto'),'a'.repeat(499));
+assert.equal(N.meta('a'.repeat(497)+'👩‍💻resto'),'a'.repeat(497));
+assert.equal(N.meta('dados válidos � e 😀'),'dados válidos � e 😀');
+assert.equal(N.cortar('x'.repeat(61)+'😀final',62,Infinity),'x'.repeat(61));
+console.log('Metadado e título abreviados em grafemas/Unicode válido; alternativa malformada omitida sem inventar valor.');

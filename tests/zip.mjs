@@ -228,3 +228,37 @@ assert.match(nota,/2 fonte\(s\) escolhida\(s\) não inspecionada\(s\)/);
 assert(!/relatorio|aé\.pdf|Pasta\//.test(nota));
 assert.equal(ResumoImportacao.vazio().zipSemCatalogo,0);
 console.log('Proveniência importação: recusados, limites, cancelados, nomes indeterminados, catálogo desconhecido e fontes não inspecionadas separados sem caminhos.');
+
+// Portable UTF-8 component names, explicit partial/block/collision suffixes and dotted directories.
+const longPartial='a'.repeat(180)+'-parcial.txt',longBlock='測'.repeat(176)+'-parcial-bloco-007.md';
+const longEmoji='a'.repeat(175)+'😀.txt',longCJK='測'.repeat(176)+'.txt';
+const safeNames=[longPartial,longBlock,longEmoji,longCJK,'a'.repeat(174)+'👩‍💻.txt','x\uD800.txt','Literal�.txt','pasta.v1/README','pasta.v1/README','Café.txt','Cafe\u0301.txt',longPartial,longBlock];
+const extra=MakeZip._nomes(safeNames.map((name,i)=>({name,text:'Texto 😀 '+i+'\r\n'})));
+for(const [i,e] of extra.entries()){
+ for(const component of e.name.split('/')){
+   assert(component.length<=180,JSON.stringify(e.name));
+   assert(Buffer.byteLength(component,'utf8')<=240,JSON.stringify(e.name));
+   assert.equal(new TextDecoder('utf-8',{fatal:true}).decode(enc.encode(component)),component);
+ }
+ assert.equal(e.text,'Texto 😀 '+i+'\r\n');
+}
+assert.match(extra[0].name,/-parcial\.txt$/);
+assert.match(extra[1].name,/-parcial-bloco-007\.md$/);
+assert.match(extra[11].name,/-parcial \(2\)\.txt$/);
+assert.match(extra[12].name,/-parcial-bloco-007 \(2\)\.md$/);
+assert.equal(extra[2].name,'a'.repeat(175)+'.txt');
+assert.equal(extra[4].name,'a'.repeat(174)+'.txt');
+assert.equal(extra[5].name,'x-.txt');
+assert.equal(extra[6].name,'Literal�.txt');
+assert.equal(extra[7].name,'pasta.v1/README');
+assert.equal(extra[8].name,'pasta.v1/README (2)');
+assert.equal(extra[9].name,'Café.txt');
+assert.equal(extra[10].name,'Cafe\u0301 (2).txt');
+assert.equal(new Set(extra.map(x=>x.name.normalize('NFC').toLowerCase())).size,extra.length);
+const extraZip=new Uint8Array(await(await MakeZip.makeZip(safeNames.map((name,i)=>({name,text:'Texto 😀 '+i+'\r\n'})))).arrayBuffer());
+const extraList=ReadZip.listar(extraZip);
+for(let i=0;i<extraList.length;i++){
+ assert.equal(extraList[i].nome,extra[i].name);
+ assert.equal(new TextDecoder().decode(await ReadZip.extrair(extraZip,extraList[i])),'Texto 😀 '+i+'\r\n');
+}
+console.log('Nomes ZIP longos/emoji/CJK, NFC sem reescrever nome, extensão/parcial/bloco/colisão, diretório pontuado, corpos UTF-8 byte a byte aprovados.');
