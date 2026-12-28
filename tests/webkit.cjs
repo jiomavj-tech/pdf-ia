@@ -38,11 +38,10 @@ function compressedPDF(){
   console.log('WEBKIT_CAPABILITIES',JSON.stringify(capabilities));
   assert.equal(capabilities.decompression,'function');
   assert(capabilities.raw,'Deflate raw disponível');
-  await p.evaluate(()=>navigator.serviceWorker.ready);
-  await p.waitForFunction(()=>navigator.serviceWorker.controller!==null);
+  await p.waitForFunction(()=>navigator.serviceWorker.controller!==null,undefined,{timeout:20000});
   await c.setOffline(true);
   await p.goto(url+'/pdf-ia/?offline=webkit');
-  assert(await p.locator('#btnConverter').isVisible()||await p.locator('#file').isVisible());
+  assert(await p.locator('h1').isVisible());assert.equal(await p.locator('#versaoApp').textContent(),'75');
   await p.locator('#file').setInputFiles({name:'webkit-sintetico.pdf',mimeType:'application/pdf',buffer:compressedPDF()});
   await p.locator('#btnConverter').click();await p.waitForFunction(()=>document.querySelector('#progress').hidden&&document.querySelector('#results article'));
   const preview=p.locator('#results article pre');assert.equal(await preview.count(),1,await p.locator('#results').innerText());
