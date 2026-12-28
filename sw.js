@@ -19,7 +19,7 @@
 
 // Ao incrementar, atualizar também o número mostrado no rodapé do index.html
 // (elemento #versaoApp): é por ele que se vê qual a versão a correr.
-const VERSAO = 'pdf-ia-v42';
+const VERSAO = 'pdf-ia-v43';
 const PREFIXO = 'pdf-ia-v';
 // Incrementar somente se algum recurso OCR mudar; o código da app pode atualizar sem perder o modelo.
 const CACHE_OCR = 'pdf-ia-ocr-r1';

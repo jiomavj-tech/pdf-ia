@@ -891,9 +891,9 @@
 
   <footer>
     <p>O leitor de PDF e o de legendas estão embutidos neste arquivo: PDFs e transcrições coladas nunca saem do seu computador, e tudo funciona em modo avião. Há duas exceções, ambas opcionais e ambas desligadas de origem: o repetidor do separador profissional, e o leitor de páginas escaneadas, que da primeira vez baixa ~5&nbsp;MB deste mesmo site. Nem um nem outro envia o que você abriu — e enquanto não os ligar, não há requisição de rede nenhuma.</p>
-    <p>No .md, endereços e marcação do texto extraído ficam literais; somente os links da fonte YouTube reconhecida são clicáveis. O .txt mantém o texto. Renderizadores externos podem interpretar Markdown de outras formas. A estimativa de tokens usa a média de ~4 caracteres por token; linhas Markdown com marcação literal protegida podem gerar blocos acima do alvo. PDFs escaneados não têm texto embutido: para esses, ligue «Ler páginas escaneadas» nas opções.</p>
+    <p>No .md, endereços e marcação do texto extraído ficam literais; somente os links da fonte YouTube reconhecida são clicáveis. O .txt mantém o texto extraído. Páginas com anotação explícita de ocultação (/Redact) são omitidas; isso não verifica se um PDF está anonimizado. Renderizadores externos podem interpretar Markdown de outras formas. A estimativa de tokens usa a média de ~4 caracteres por token; linhas Markdown com marcação literal protegida podem gerar blocos acima do alvo. PDFs escaneados não têm texto embutido: para esses, ligue «Ler páginas escaneadas» nas opções.</p>
     <p class="direitos">© 2026 Jeovani · Todos os direitos reservados. Usar é livre; copiar, redistribuir, hospedar ou vender exige autorização.
-      <span class="versao">versão <b id="versaoApp">42</b><span id="versaoEstado"></span></span></p>
+      <span class="versao">versão <b id="versaoApp">43</b><span id="versaoEstado"></span></span></p>
   </footer>
 
   <div class="avisos" id="avisos" role="status" aria-live="polite" aria-atomic="false"></div>
@@ -1575,6 +1575,19 @@ var PDFText = (function () {
       } catch (e) { return null; }
     }
     return { data: data, kind: "raw" };
+  };
+
+  // PDF 32000-1 §12.5.6.23: /Redact marca conteúdo a remover e pode
+  // existir antes da remoção efetiva. Omitir a página inteira, não tentar
+  // determinar/recuperar o conteúdo por baixo da anotação.
+  var REDACAO_AVISO="Página omitida: anotação/tarja de ocultação (/Redact) explícita. Texto e OCR não extraídos. Utilize uma cópia com ocultação já aplicada e conferida.";
+  Doc.prototype.pageRedaction=function(pg){
+    var ann=this.get(pg.dict,"Annots"),entries=Array.isArray(ann)?ann:(isDict(ann)?[ann]:[]);
+    for(var i=0;i<entries.length;i++){
+      var ad=this.resolve(entries[i]);
+      if(isDict(ad)&&isName(this.get(ad.__d,"Subtype"),"Redact"))return true;
+    }
+    return false;
   };
 
   /* Percorre /Resources /XObject à procura das imagens desenhadas na página.
@@ -2814,6 +2827,12 @@ var PDFText = (function () {
       var n = pi + 1;
       if (wanted && !wanted.has(n)) continue;
       var pg = pages[pi];
+      if(doc.pageRedaction(pg)){
+        out.push({n:n,lines:[],falhas:[REDACAO_AVISO],redacaoBloqueada:true,glifosRecuperados:0,codigosUnicodeDiretos:0});
+        if(opts.onPage)opts.onPage(out.length,wanted?wanted.size:pages.length,n);
+        if(opts.cancelado)await new Promise(function(r){setTimeout(r,0);});
+        continue;
+      }
       var contents = doc.get(pg.dict, "Contents");
       var recs = [], falhas=[];
       if (Array.isArray(contents)) {
@@ -2893,6 +2912,7 @@ var PDFText = (function () {
         opcoes=opcoes||{};
         var pg = pages[n - 1];
         if (!pg) return null;
+        if(doc.pageRedaction(pg))return {n:n,images:[],ocrBloqueado:true,redacaoBloqueada:true,avisos:[REDACAO_AVISO]};
         var m = medida(pg);
         if(m.erro||!(m.width>0&&m.height>0))return {n:n,images:[],ocrBloqueado:true,avisos:["OCR não aplicado: "+(m.erro||"área visível da página inválida.")]};
         var achado=await doc.pageImages(pg,64,m),achadas=achado.achadas;
@@ -5995,7 +6015,8 @@ var Tubo = (function () {
   }
   function provenienciaPDF(res,ocrInfo,wanted,avisosLeitura,hifens,md){
     function literalNota(v){v=Nomes.meta(v);return md?MarkdownLiteral.text(v):v;}
-    var linhas=[], nums=res.pages.map(function(p){return p.n;}), parcial=!!res.cancelado||avisosLeitura.length>0;
+    var omitidas=res.pages.filter(function(p){return p.redacaoBloqueada;}).map(function(p){return p.n;});
+    var linhas=[], nums=res.pages.filter(function(p){return !p.redacaoBloqueada;}).map(function(p){return p.n;}), parcial=!!res.cancelado||avisosLeitura.length>0||omitidas.length>0;
     if(wanted){
       linhas.push('Páginas solicitadas: '+paginasEmFaixas(Array.from(wanted))+'; documento com '+res.numPages+' página(s).');
       var fora=Array.from(wanted).filter(function(n){return n>res.numPages;});
@@ -6005,9 +6026,10 @@ var Tubo = (function () {
       'Conversão interrompida durante OCR; o reconhecimento de imagens não foi concluído.':
       'Conversão interrompida antes de processar todas as páginas previstas.');
     if(res.cancelado||wanted)linhas.push('Páginas processadas pelo extrator: '+paginasEmFaixas(nums)+' ('+nums.length+' de '+res.numPages+' no documento).');
+    if(omitidas.length)linhas.push('Páginas omitidas integralmente por anotação de ocultação (/Redact) explícita: '+paginasEmFaixas(omitidas)+'. Não foi extraído texto nem aplicado OCR nessas páginas. Utilize uma cópia com ocultação já aplicada e conferida. Este conversor não verifica anonimização nem detecta todas as tarjas.');
     var ocr=res.pages.filter(function(p){return p.ocr;}).map(function(p){return p.n;});
     var mistas=res.pages.filter(function(p){return p.ocrMista;}).map(function(p){return p.n;});
-    var sem=res.pages.filter(function(p){return !p.lines.some(function(l){return l.text.trim();});}).map(function(p){return p.n;});
+    var sem=res.pages.filter(function(p){return !p.redacaoBloqueada&&!p.lines.some(function(l){return l.text.trim();});}).map(function(p){return p.n;});
     if(ocr.length)linhas.push('OCR aplicado nas páginas: '+paginasEmFaixas(ocr)+'. O reconhecimento pode conter erros; confira o original.');
     if(mistas.length)linhas.push('Páginas mistas (texto nativo preservado, linhas OCR não idênticas acrescentadas): '+paginasEmFaixas(mistas)+'. Confira a ordem de leitura e possíveis duplicações; apenas linhas OCR equivalentes ao texto nativo após normalizar espaços e maiúsculas/minúsculas são suprimidas.');
     var extras=res.pages.filter(function(p){return p.ocrMistoExtra;}).map(function(p){return p.n;});
@@ -6046,7 +6068,8 @@ var Tubo = (function () {
     var semTexto=!text.trim()||!res.pages.some(function(p){return p.lines.some(function(l){return l.text.trim();});});
     var avisosLeitura=res.pages.filter(function(p){return p.falhas&&p.falhas.length;}).map(function(p){return "Página "+p.n+": "+Array.from(new Set(p.falhas)).join(" ");});
     var caracteresExtraidos=semTexto?0:text.length,palavrasExtraidas=semTexto?0:text.trim().split(/\s+/).length;
-    if(semTexto) text=avisosLeitura.length?'Nenhum texto pôde ser extraído. Existem falhas de leitura; confira o arquivo original.':'Nenhum texto pôde ser extraído deste PDF. Confira se é uma página escaneada; tente a opção OCR local e revise o resultado.';
+    if(semTexto&&res.pages.some(function(p){return p.redacaoBloqueada;}))text='Nenhum texto disponível para exportação. Páginas com anotação de ocultação explícita foram omitidas; confira as notas.';
+    else if(semTexto) text=avisosLeitura.length?'Nenhum texto pôde ser extraído. Existem falhas de leitura; confira o arquivo original.':'Nenhum texto pôde ser extraído deste PDF. Confira se é uma página escaneada; tente a opção OCR local e revise o resultado.';
     var origem=provenienciaPDF(res,ocrInfo,wanted,avisosLeitura,hifenStatsUltimo,op.formato==='md');
     if(origem.nota)text+='\n\n'+origem.nota;
     var limpas=bordasRemovidas;          // build() acabou de o calcular
@@ -6060,7 +6083,8 @@ var Tubo = (function () {
     var head=document.createElement('div'); head.className='card-head';
     var h2=document.createElement('h2'); h2.className='fname'; h2.textContent=name;
     var meta=document.createElement('span'); meta.className='meta';
-    meta.textContent=res.pages.length+' de '+res.numPages+' página'+(res.numPages>1?'s':'')+' · '+fmtBytes(file.size);
+    var omitidas=res.pages.filter(function(p){return p.redacaoBloqueada;}).length;
+    meta.textContent=(res.pages.length-omitidas)+' de '+res.numPages+' página'+(res.numPages>1?'s':'')+(omitidas?' · '+omitidas+' omitida(s)':'')+' · '+fmtBytes(file.size);
     head.appendChild(h2); head.appendChild(meta); el.appendChild(head);
     if(res.cancelado){
       var interrompido=document.createElement('p');interrompido.className='flag';
@@ -6335,6 +6359,7 @@ var Tubo = (function () {
   function paginasSemTexto(res){
     var fora=[];
     for(var i=0;i<res.pages.length;i++){
+      if(res.pages[i].redacaoBloqueada)continue;
       var soma=0, ls=res.pages[i].lines;
       for(var j=0;j<ls.length;j++) soma+=ls[j].text.length;
       if(soma<MIN_TEXTO_PAGINA) fora.push(i);
@@ -6345,7 +6370,7 @@ var Tubo = (function () {
   // Substitui, nas páginas sem texto, as linhas vazias pelo que o OCR conseguir ler.
   async function passarOcr(bytes,res,file,op){
     var baixos=new Set(paginasSemTexto(res)),misto=!!op.ocrMisto;
-    var alvo=misto?res.pages.map(function(p,i){return i;}):Array.from(baixos);
+    var alvo=misto?res.pages.map(function(p,i){return p.redacaoBloqueada?-1:i;}).filter(function(i){return i>=0;}):Array.from(baixos);
     var total=baixos.size,extras=0,inspecionadas=0;
     alvo.forEach(function(idx){res.pages[idx].ocrEstado=baixos.has(idx)?'pendente':'inspecao-pendente';});
     if(!alvo.length)return {feitas:0,total:0,erro:null,misto:misto,extras:0,inspecionadas:0};
@@ -6368,6 +6393,12 @@ var Tubo = (function () {
         var pg=await doc.page(n,{somenteImagemGrande:extra});
         if(cancelar)break;
         if(extra)inspecionadas++;
+        if(pg&&pg.redacaoBloqueada){
+          res.pages[idx].lines=[];res.pages[idx].redacaoBloqueada=true;delete res.pages[idx].ocrEstado;
+          (pg.avisos||[]).forEach(function(a){res.pages[idx].falhas.push(a);});
+          if(!extra)total--;
+          continue;
+        }
         if(pg&&pg.ocrBloqueado){
           if(extra)total++;
           res.pages[idx].ocrEstado='erro';

@@ -77,3 +77,23 @@ function mixedCandidatePDF(mode='large'){
  ]);
 }
 module.exports={imagesPDF,paintedScanPDF,mixedCandidatePDF};
+
+function redactPDF(mode='ref',single=false){
+ const annotation='<< /Type /Annot /Subtype '+(mode==='escapedName'?'/R#65dact':mode==='subtypeRef'?'11 0 R':mode==='otherAnnot'?'/Text':'/Redact')+' /Rect '+(mode==='invalidRect'?'[0 0]':'[20 20 120 120]')+' /Contents (Observacao ficticia) >>';
+ let ann='/Annots [9 0 R]';
+ if(mode==='direct')ann='/Annots ['+annotation+']';
+ if(mode==='arrayRef')ann='/Annots 10 0 R';
+ if(mode==='singular')ann='/Annots '+annotation;
+ if(mode==='unreferenced'||mode==='invisible')ann='';
+ const content='BT /F1 12 Tf '+(mode==='invisible'?'3 Tr ':'')+'40 350 Td (MARCADOR FICTICIO DA PAGINA DE TESTE) Tj ET\n'+(mode==='noImage'?'':'q 200 0 0 200 20 20 cm /Img Do Q');
+ return pdf([
+  '<< /Type /Catalog /Pages 2 0 R >>',
+  '<< /Type /Pages /Kids ['+(single?'3 0 R':'3 0 R 4 0 R')+'] /Count '+(single?1:2)+' /MediaBox [0 0 400 400] >>',
+  '<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 7 0 R >> /XObject << /Img 8 0 R >> >> /Contents 5 0 R '+ann+' >>',
+  '<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 7 0 R >> >> /Contents 6 0 R >>',
+  (mode==='corruptContent'?stream('/Filter /FlateDecode','fluxo-ficticio-invalido'):stream('',content)),stream('','BT /F1 12 Tf 40 350 Td (Pagina de controle sem anotacao, texto publico ficticio.) Tj ET'),
+  '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
+  raw(30,250,200),annotation,'[9 0 R]','/Redact'
+ ]);
+}
+module.exports.redactPDF=redactPDF;
