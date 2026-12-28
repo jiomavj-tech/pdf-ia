@@ -224,7 +224,10 @@
   .busca-status{font-size:13px;color:var(--muted);margin:0;min-height:1.5em}
   .busca-trecho{font-family:var(--mono);font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:12em;overflow:auto;
     padding:10px;border:1px solid var(--line);background:var(--canvas);color:var(--ink);min-width:0}
-  .busca-trecho[hidden]{display:none}
+  .busca-trecho[hidden],.busca-manual[hidden]{display:none}
+  .busca-manual{width:100%;min-height:84px;padding:8px;border:1px solid var(--line);font-family:var(--mono);
+    font-size:14px;color:var(--ink);background:var(--sheet);resize:vertical}
+  .busca-manual:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
   .busca-trecho mark{background:var(--mark);color:var(--ink);font-weight:600}
   .actions{padding:14px 18px;display:flex;flex-wrap:wrap;gap:10px}
   button{font-family:var(--sans);font-size:14px;font-weight:500;padding:9px 16px;
@@ -910,7 +913,7 @@
     <p>O leitor de PDF e o de legendas estão embutidos neste arquivo: PDFs e transcrições coladas nunca saem do seu computador, e tudo funciona em modo avião. Há duas exceções, ambas opcionais e ambas desligadas de origem: o repetidor do separador profissional, e o leitor de páginas escaneadas, que da primeira vez baixa ~5&nbsp;MB deste mesmo site. Nem um nem outro envia o que você abriu — e enquanto não os ligar, não há requisição de rede nenhuma.</p>
     <p>No .md, endereços e marcação do texto extraído ficam literais; somente os links da fonte YouTube reconhecida são clicáveis. O .txt mantém o texto extraído. PDFs protegidos só são convertidos se a abertura por usuário e a permissão geral de extração estiverem confirmadas; OCR não contorna restrições. Só a árvore de páginas da referência cruzada atual é lida; PDFs com índice atual incerto devem ser exportados novamente por quem tem autorização. Páginas com anotação explícita de ocultação (/Redact) são omitidas; isso não verifica se um PDF está anonimizado. Renderizadores externos podem interpretar Markdown de outras formas. A estimativa de tokens usa a média de ~4 caracteres por token; linhas Markdown com marcação literal protegida podem gerar blocos acima do alvo. PDFs escaneados não têm texto embutido: para esses, ligue «Ler páginas escaneadas» nas opções.</p>
     <p class="direitos">© 2026 Jeovani · Todos os direitos reservados. Usar é livre; copiar, redistribuir, hospedar ou vender exige autorização.
-      <span class="versao">versão <b id="versaoApp">47</b><span id="versaoEstado"></span></span></p>
+      <span class="versao">versão <b id="versaoApp">48</b><span id="versaoEstado"></span></span></p>
   </footer>
 
   <div class="avisos" id="avisos" role="status" aria-live="polite" aria-atomic="false"></div>
@@ -3291,6 +3294,50 @@ var MarkdownLiteral=(function(){
   return {text:text,linkavel:linkavel};
 })();
 
+/* Intervalos efêmeros de geração por página. As substituições globais
+   continuam exatamente as mesmas; só projetamos seus limites no resultado.
+   Se uma substituição atravessa um limite, a zona incerta fica sem página. */
+var MapaPaginas=(function(){
+  function novo(){return {texto:"",intervalos:[]};}
+  function marcar(doc,p,ini,fim){
+    if(p&&!p.redacaoBloqueada&&Number.isSafeInteger(p.n)&&p.n>0&&fim>ini)
+      doc.intervalos.push({n:p.n,ini:ini,fim:fim,ocr:!!p.ocr,parcial:!!(p.falhas&&p.falhas.length)});
+  }
+  function adicionar(doc,t,p){
+    var ini=doc.texto.length;doc.texto+=t;
+    if(p)marcar(doc,p,ini,doc.texto.length);
+    return doc;
+  }
+  // Os padrões não contêm capturas e a substituição é sempre literal.
+  // A memória depende do número de páginas, não de cada caractere.
+  function substituir(doc,re,novoTexto){
+    var pontos=[];
+    doc.intervalos.forEach(function(x){
+      pontos.push({p:x.ini,chave:"ini",ref:x},{p:x.fim,chave:"fim",ref:x});
+    });
+    var i=0,delta=0;
+    doc.texto=doc.texto.replace(re,function(m,offset){
+      var fim=offset+m.length,novoIni=offset+delta,novoFim=novoIni+novoTexto.length;
+      while(i<pontos.length&&pontos[i].p<=offset){var pt=pontos[i++];pt.ref[pt.chave]=pt.p+delta;}
+      while(i<pontos.length&&pontos[i].p<fim){var pt=pontos[i++];pt.ref[pt.chave]=pt.chave==="ini"?novoFim:novoIni;}
+      delta+=novoTexto.length-m.length;
+      while(i<pontos.length&&pontos[i].p===fim){var pt=pontos[i++];pt.ref[pt.chave]=novoFim;}
+      return novoTexto;
+    });
+    while(i<pontos.length){var pt=pontos[i++];pt.ref[pt.chave]=pt.p+delta;}
+    doc.intervalos=doc.intervalos.filter(function(x){return x.fim>x.ini;});
+    return doc;
+  }
+  function origem(intervalos,par){
+    if(!intervalos||!par||par[1]<=par[0])return null;
+    var lo=0,hi=intervalos.length;
+    while(lo<hi){var m=(lo+hi)>>1;if(intervalos[m].ini<=par[0])lo=m+1;else hi=m;}
+    var r=intervalos[lo-1];
+    return r&&par[0]>=r.ini&&par[1]<=r.fim?r:null;
+  }
+  return {novo:novo,marcar:marcar,adicionar:adicionar,substituir:substituir,origem:origem};
+})();
+
 var ToMarkdown = (function () {
   "use strict";
 
@@ -3509,13 +3556,16 @@ var ToMarkdown = (function () {
     return tabela?{text:tabela,fim:j}:null;
   }
 
-  function convert(pages, opts) {
+  function detalhado(pages, opts) {
     opts = opts || {};
     var teto = tetoDoCorpo(pages);
-    var out = [];
+    var out=[],rawLen=0,doc=MapaPaginas.novo();
+    function push(t){var ini=rawLen+(out.length?1:0);out.push(t);rawLen=ini+t.length;return ini;}
 
     pages.forEach(function (page) {
-      if (opts.pageMarks) out.push("<!-- página " + page.n + " -->");
+      if (opts.pageMarks) push("<!-- página " + page.n + " -->");
+      var begin=null;
+      function corpo(t){var ini=push(t);if(begin===null)begin=ini;}
       var lines = page.lines;
       var i = 0;
       while (i < lines.length) {
@@ -3523,7 +3573,7 @@ var ToMarkdown = (function () {
 
         // Caso especial: duas células alinhadas, com valores numéricos suficientes.
         var duas=tabelaDuasCelulas(lines,i);
-        if(duas){out.push(duas.text);i=duas.fim;continue;}
+        if(duas){corpo(duas.text);i=duas.fim;continue;}
         // bloco de tabela: linhas seguidas com várias células alinhadas
         if (l.parts && l.parts.length >= 3) {
           var j = i, rows = [];
@@ -3534,7 +3584,7 @@ var ToMarkdown = (function () {
           }
           if (rows.length >= 2) {
             var tbl = toTable(rows, l.size);
-            if (tbl) { out.push(tbl); i = j; continue; }
+            if (tbl) { corpo(tbl); i = j; continue; }
           }
         }
 
@@ -3542,25 +3592,27 @@ var ToMarkdown = (function () {
         var t = junto.texto;
 
         if (isBullet(t)) {
-          out.push("- " + esc(t.replace(/^[•·▪◦‣›»\u00AD\u2022\u203A]\s*/, "")));
+          corpo("- " + esc(t.replace(/^[•·▪◦‣›»\u00AD\u2022\u203A]\s*/, "")));
           i = junto.fim; continue;
         }
 
         var razao = l.size / teto;
         if (razao > 1.12 && podeSerTitulo(t)) {
-          out.push((razao >= 1.6 ? "# " : razao >= 1.35 ? "## " : "### ") + MarkdownLiteral.text(t));
-        } else out.push(MarkdownLiteral.text(t));
+          corpo((razao >= 1.6 ? "# " : razao >= 1.35 ? "## " : "### ") + MarkdownLiteral.text(t));
+        } else corpo(MarkdownLiteral.text(t));
         i = junto.fim;
       }
-      out.push("");
+      if(begin!==null)MapaPaginas.marcar(doc,page,begin,rawLen);
+      push("");
     });
-
-    return out.join("\n")
-      .replace(/\n{3,}/g, "\n\n")
-      .replace(/^\s+|\s+$/g, "") + "\n";
+    doc.texto=out.join("\n");
+    MapaPaginas.substituir(doc,/\n{3,}/g,"\n\n");
+    MapaPaginas.substituir(doc,/^\s+|\s+$/g,"");
+    doc.texto+="\n";
+    return doc;
   }
 
-  return { convert: convert };
+  return {convert:function(pages,opts){return detalhado(pages,opts).texto;},detalhado:detalhado};
 })();
 
 if (typeof module !== "undefined" && module.exports) module.exports = ToMarkdown;
@@ -3651,12 +3703,13 @@ var BuscaResultado=(function(){
   function fronteiraFim(t,x){
     return x<t.length&&/[\uD800-\uDBFF]/.test(t.charAt(x-1))&&/[\uDC00-\uDFFF]/.test(t.charAt(x))?x+1:x;
   }
-  function trecho(t,par){
-    var a=par[0],b=par[1],l=fronteiraInicio(t,Math.max(0,a-90)),r=fronteiraFim(t,Math.min(t.length,b+90));
+  function trecho(t,par,pagina){
+    var a=par[0],b=par[1],limIni=pagina?pagina.ini:0,limFim=pagina?pagina.fim:t.length;
+    var l=Math.max(limIni,fronteiraInicio(t,Math.max(limIni,a-90))),r=Math.min(limFim,fronteiraFim(t,Math.min(limFim,b+90)));
     var primeiroFim=fronteiraFim(t,a+500),ultimoInicio=fronteiraInicio(t,b-500),longo=b-a>1000&&primeiroFim<ultimoInicio;
     return {antes:t.slice(l,a),alvo:t.slice(a,longo?primeiroFim:b),
       alvoFinal:longo?t.slice(ultimoInicio,b):"",depois:t.slice(b,r),
-      omitidoAntes:l>0,omitidoDepois:r<t.length,longo:longo};
+      omitidoAntes:l>limIni,omitidoDepois:r<limFim,longo:longo,inicio:l,fim:r};
   }
   return {buscar:buscar,trecho:trecho,maxConsulta:MAX_CONSULTA,maxCorrespondencias:MAX_CORRESP};
 })();
@@ -6154,20 +6207,29 @@ var Tubo = (function () {
       // OCR já resolve a ordem das suas colunas; só atuar no texto nativo.
       if(p.ocr)return p;
       var r=PDFText.separarColunas(p.lines);zonasColunas+=r.zonas;
-      return {n:p.n,lines:r.lines};
+      return Object.assign({},p,{lines:r.lines});
     });
     if(op.formato==='md'){
-      var md=ToMarkdown.convert(pagesData,{pageMarks:wantPages,hifens:op.hifens,hifenStats:hifenStatsUltimo});
-      return wantTrim?md.replace(/\n{3,}/g,'\n\n').replace(/^\s+|\s+$/g,''):md;
+      var md=ToMarkdown.detalhado(pagesData,{pageMarks:wantPages,hifens:op.hifens,hifenStats:hifenStatsUltimo});
+      if(wantTrim){MapaPaginas.substituir(md,/\n{3,}/g,'\n\n');MapaPaginas.substituir(md,/^\s+|\s+$/g,'');}
+      return md;
     }
 
-    var text=pagesData.map(function(p){
+    var doc=MapaPaginas.novo();
+    pagesData.forEach(function(p,i){
+      if(i)MapaPaginas.adicionar(doc,'\n\n');
       var body=Hifens.reconstruir(p.lines,op.hifens,hifenStatsUltimo);
       if(wantParas) body=joinParagraphs(body);
-      return wantPages?('[página '+p.n+']\n'+body):body;
-    }).join('\n\n');
-    if(wantTrim) text=trimText(text);
-    return text;
+      if(wantPages)MapaPaginas.adicionar(doc,'[página '+p.n+']\n');
+      MapaPaginas.adicionar(doc,body,p);
+    });
+    if(wantTrim){
+      MapaPaginas.substituir(doc,/[ \t\u00A0]{3,}/g,'  ');
+      MapaPaginas.substituir(doc,/ *\n */g,'\n');
+      MapaPaginas.substituir(doc,/\n{3,}/g,'\n\n');
+      MapaPaginas.substituir(doc,/^\s+|\s+$/g,'');
+    }
+    return doc;
   }
 
   /* ---- divisão em blocos ----
@@ -6328,7 +6390,7 @@ var Tubo = (function () {
     }catch(e){ return false; }
   }
 
-  function anexarBuscaResultado(card,text){
+  function anexarBuscaResultado(card,text,mapaOrigem){
     if(!text||!text.length)return;
     var detalhes=document.createElement("details");detalhes.className="busca-resultado";
     var summary=document.createElement("summary");summary.textContent="Buscar no texto completo";detalhes.appendChild(summary);
@@ -6345,23 +6407,30 @@ var Tubo = (function () {
     var buscar=document.createElement("button");buscar.type="submit";buscar.textContent="Buscar";
     var anterior=document.createElement("button");anterior.type="button";anterior.className="ghost";anterior.textContent="Anterior";anterior.setAttribute("aria-label","Ocorrência anterior");
     var proxima=document.createElement("button");proxima.type="button";proxima.className="ghost";proxima.textContent="Próxima";proxima.setAttribute("aria-label","Próxima ocorrência");
-    anterior.disabled=proxima.disabled=true;botoes.append(buscar,anterior,proxima);form.appendChild(botoes);
+    var copiar=document.createElement("button");copiar.type="button";copiar.className="ghost";copiar.textContent="Copiar trecho";
+    anterior.disabled=proxima.disabled=copiar.disabled=true;botoes.append(buscar,anterior,proxima,copiar);form.appendChild(botoes);
     var status=document.createElement("p");status.className="busca-status";status.setAttribute("role","status");status.setAttribute("aria-live","polite");
     status.textContent="Busca local, sem diferenciar maiúsculas ou minúsculas.";form.appendChild(status);
     var trecho=document.createElement("div");trecho.className="busca-trecho";trecho.hidden=true;trecho.tabIndex=0;
     trecho.setAttribute("role","region");trecho.setAttribute("aria-label","Trecho encontrado");
-    form.appendChild(trecho);detalhes.appendChild(form);card.appendChild(detalhes);
+    form.appendChild(trecho);
+    var manual=document.createElement("textarea");manual.className="busca-manual";manual.readOnly=true;manual.hidden=true;
+    manual.setAttribute("aria-label","Trecho original para copiar manualmente");form.appendChild(manual);
+    detalhes.appendChild(form);card.appendChild(detalhes);
 
-    var sequencia=0,rodando=false,par=null,idx=0;
+    var sequencia=0,rodando=false,par=null,idx=0,trechoAtual=null;
     function limpar(msg){
       sequencia++;rodando=false;par=null;idx=0;
-      buscar.textContent="Buscar";anterior.disabled=proxima.disabled=true;
+      buscar.textContent="Buscar";anterior.disabled=proxima.disabled=copiar.disabled=true;trechoAtual=null;
+      copiar.textContent="Copiar trecho";manual.value="";manual.hidden=true;
       trecho.replaceChildren();trecho.hidden=true;status.textContent=msg;
     }
     function realcar(t){var m=document.createElement("mark");m.textContent=t;trecho.appendChild(m);}
     function mostrar(){
       var lista=par.correspondencias,n=lista.length;
-      var t=BuscaResultado.trecho(text,lista[idx]);
+      var pagina=MapaPaginas.origem(mapaOrigem,lista[idx]);
+      var t=BuscaResultado.trecho(text,lista[idx],pagina);trechoAtual=t;
+      manual.value="";manual.hidden=true;copiar.disabled=t.longo;copiar.textContent="Copiar trecho";
       trecho.replaceChildren();
       trecho.appendChild(document.createTextNode((t.omitidoAntes?"…":"")+t.antes));
       realcar(t.alvo);if(t.longo){trecho.appendChild(document.createTextNode("…"));realcar(t.alvoFinal);}
@@ -6369,12 +6438,27 @@ var Tubo = (function () {
       trecho.hidden=false;trecho.scrollTop=0;
       anterior.disabled=idx===0;proxima.disabled=idx===n-1;
       status.textContent="Ocorrência "+fmtNum(idx+1)+" de "+fmtNum(n)+(par.limitada?" ou mais. Refine a busca.":".")+
-        (t.longo?" Trecho abreviado.":"")+(par.complexo?" Sequências Unicode muito longas podem limitar a busca.":"");
+        (t.longo?" Trecho abreviado; use o arquivo inteiro para copiar.":"")+(par.complexo?" Sequências Unicode muito longas podem limitar a busca.":"")+
+        (mapaOrigem!==undefined?(pagina?" Página de origem: "+pagina.n+(pagina.ocr?" (página contém OCR; confira o original)":"")+(pagina.parcial?" (leitura parcial)":"")+".":" Página de origem não atribuída (marca, nota ou trecho entre páginas)."):"");
     }
     function editou(){limpar(input.value.trim()?"Consulta alterada. Escolha Buscar.":"Digite a palavra ou frase.");}
     input.addEventListener("input",editou);acentos.addEventListener("change",editou);
     anterior.addEventListener("click",function(){if(par&&idx>0){idx--;mostrar();}});
     proxima.addEventListener("click",function(){if(par&&idx+1<par.correspondencias.length){idx++;mostrar();}});
+    copiar.addEventListener("click",function(){
+      if(!trechoAtual||trechoAtual.longo)return;
+      var atual=trechoAtual,seq=sequencia,raw=text.slice(atual.inicio,atual.fim);
+      copyText(raw).then(function(){
+        if(seq!==sequencia||atual!==trechoAtual||!detalhes.isConnected)return;
+        copiar.textContent="Copiado";aviso("Trecho copiado",fmtNum(raw.length)+" caracteres do resultado original");
+        setTimeout(function(){if(atual===trechoAtual)copiar.textContent="Copiar trecho";},1600);
+      },function(){
+        if(seq!==sequencia||atual!==trechoAtual||!detalhes.isConnected)return;
+        manual.value=raw;manual.hidden=false;manual.focus();manual.select();
+        try{manual.setSelectionRange(0,raw.length);}catch(_){}
+        aviso("Cópia automática bloqueada","O trecho original está selecionado; use o menu de cópia.");
+      });
+    });
     detalhes.addEventListener("toggle",function(){if(!detalhes.open&&rodando)limpar("Busca interrompida.");});
     form.addEventListener("submit",async function(e){
       e.preventDefault();
@@ -6470,13 +6554,14 @@ var Tubo = (function () {
   }
 
   function card(file,res,ocrInfo,wanted,op){
-    var text=build(res.pages,op);
+    var gerado=build(res.pages,op),text=gerado.texto,mapaOrigem=gerado.intervalos;
     var semTexto=!text.trim()||!res.pages.some(function(p){return p.lines.some(function(l){return l.text.trim();});});
     var avisosLeitura=res.pages.filter(function(p){return p.falhas&&p.falhas.length;}).map(function(p){return "Página "+p.n+": "+Array.from(new Set(p.falhas)).join(" ");});
     var caracteresExtraidos=semTexto?0:text.length,palavrasExtraidas=semTexto?0:text.trim().split(/\s+/).length;
     if(semTexto&&res.pages.some(function(p){return p.redacaoBloqueada;}))text='Nenhum texto disponível para exportação. Páginas com anotação de ocultação explícita foram omitidas; confira as notas.';
     else if(semTexto) text=avisosLeitura.length?'Nenhum texto pôde ser extraído. Existem falhas de leitura; confira o arquivo original.':'Nenhum texto pôde ser extraído deste PDF. Confira se é uma página escaneada; tente a opção OCR local e revise o resultado.';
     var origem=provenienciaPDF(res,ocrInfo,wanted,avisosLeitura,hifenStatsUltimo,op.formato==='md');
+    if(semTexto)mapaOrigem=[];
     if(origem.nota)text+='\n\n'+origem.nota;
     var limpas=bordasRemovidas;          // build() acabou de o calcular
     var chars=caracteresExtraidos,
@@ -6577,7 +6662,7 @@ var Tubo = (function () {
       pre.textContent=text||'(vazio)'; el.appendChild(pre);
     }
 
-    anexarBuscaResultado(el,text);
+    anexarBuscaResultado(el,text,mapaOrigem);
 
     var actions=document.createElement('div'); actions.className='actions';
 
