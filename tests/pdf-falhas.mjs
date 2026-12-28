@@ -62,3 +62,40 @@ assert.equal(PDFText._glyph('u110000'),'');
 assert.equal(PDFText._glyph('uniD800'),'');
 assert.equal(PDFText._glyph('constructor'),'');
 console.log('CMap sintético 1/2/4 bytes, chaves de mesmo valor, acentos/emoji/ligaturas, CID→GID e fontes independentes/ambíguas aprovados.');
+
+// Form XObjects: escopos, matrizes, repetição e exclusão de recursos não invocados.
+const {formsPDF,cyclePDF,depthPDF,scopePDF,budgetPDF}=await import('./forms-fixture.cjs').then(r=>r.default);
+const forms=await PDFText.extract(Uint8Array.from(formsPDF()));
+const formLines=Array.from(forms.pages[0].lines,l=>[l.text,l.parts[0].x,l.y,l.size]);
+assert.deepEqual(formLines,[
+ ['Cabecalho A',50,750,12],['Texto do formulario B',60,540,24],
+ ['Texto interno C',104,470,20],['Texto do formulario B',220,290,24],
+ ['Texto interno C',264,220,20],['Recurso herdado A',45,160,12],['Rodape A',50,100,12]
+]);
+assert.equal(forms.pages[0].falhas.length,0);
+const cy=await PDFText.extract(Uint8Array.from(cyclePDF()));
+assert.deepEqual(Array.from(cy.pages[0].lines,l=>l.text),['Inicio da pagina','Antes do ciclo','Depois do ciclo','Fim da pagina']);
+assert.match(cy.pages[0].falhas.join(' '),/Ciclo de formulário XObject interrompido/);
+assert.match(cy.pages[0].falhas.join(' '),/Fluxo de formulário XObject ilegível/);
+assert.match(cy.pages[0].falhas.join(' '),/XObject referenciado não pôde ser localizado/);
+const deep=await PDFText.extract(Uint8Array.from(depthPDF()));
+const dtext=Array.from(deep.pages[0].lines,l=>l.text);
+assert.equal(dtext.length,14);assert(dtext.includes('Nivel 12')&&!dtext.includes('Nivel 13'));
+assert.equal(dtext.at(-1),'Fim da cadeia');assert.match(deep.pages[0].falhas.join(' '),/profundidade de 12/);
+const scope=await PDFText.extract(Uint8Array.from(scopePDF()));
+assert.deepEqual(Array.from(scope.pages[0].lines,l=>l.text),['Pagina A','Texto B','Restaurado A','�','Rotado','Final A']);
+const rot=scope.pages[0].lines.find(l=>l.text==='Rotado');assert.equal(rot.parts[0].x,110);assert.equal(rot.y,250);
+assert.match(scope.pages[0].falhas.join(' '),/fonte ausente no escopo/);
+assert.match(scope.pages[0].falhas.join(' '),/Matriz de formulário XObject inválida/);
+for(const kind of ['count','bytes']){
+ const lim=await PDFText.extract(Uint8Array.from(budgetPDF(kind)));
+ assert.deepEqual(Array.from(lim.pages[0].lines,l=>l.text),['Antes do limite','Depois do limite']);
+ assert.match(lim.pages[0].falhas.join(' '),kind==='count'?/2048 invocações/:/32 MB de fluxos/);
+}
+let chamadas=0;
+const stopped=await PDFText.extract(Uint8Array.from(formsPDF()),{cancelado:()=>++chamadas>=4});
+assert(stopped.cancelado);
+assert(stopped.pages[0].lines.some(l=>l.text==='Cabecalho A'));
+assert(!stopped.pages[0].lines.some(l=>l.text==='Rodape A'));
+assert.match(stopped.pages[0].falhas.join(' '),/conteúdo da página não foi processada devido à interrupção/);
+console.log('Form XObjects: texto, coordenadas/escopos, repetição, rotação pontual, ciclo, matriz/recursos, limites e interrupção aprovados.');
