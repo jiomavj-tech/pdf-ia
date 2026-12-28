@@ -424,3 +424,7 @@ A extração confere tamanho declarado, CRC, catálogo e cabeçalhos; arquivos t
 ### Preferências e conversões consistentes (v23)
 
 PDF guarda no aparelho formato, limpeza, marcas e blocos; intervalos, OCR, nomes e conteúdo não são persistidos. O botão Restaurar opções PDF volta aos padrões. A aba YouTube tem divisão em blocos própria. Cada conversão congela formato, opções e texto de entrada do lote; as mudanças valem apenas na próxima conversão e não mudam a extensão, limpeza ou divisão dos arquivos já prontos.
+
+### Páginas mistas (v24)
+
+Quando uma página contém pouco texto embutido e imagens escaneadas, o OCR acrescenta o que reconhece sem substituir o texto embutido. A ordem mista é aproximada e o cartão sinaliza a necessidade de conferir.
