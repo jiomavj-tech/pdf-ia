@@ -154,3 +154,53 @@ vm.runInContext(html.slice(html.indexOf('var Nomes ='),html.indexOf('var ReadZip
 const goldenNames=['a.txt','A (2).txt','A.txt','a.txt','a (3).txt','a (2).txt','a.txt','Árvore.txt'];
 const goldenBlob=await goldenCtx.MakeZip.makeZip(goldenNames.map((name,i)=>({name,text:'á😀'+i})));
 assert.equal(createHash('sha256').update(Buffer.from(await goldenBlob.arrayBuffer())).digest('hex'),'5a98a1e044240be461c5680e71f24d1f161b2b74a2e25e01e8816fabf6dcb67d');
+
+// CP437/UTF-8 EFS and Info-ZIP Unicode Path with independent raw-name CRC.
+const enc=new TextEncoder();
+function extraField(id,data){
+ const e=new Uint8Array(4+data.length),v=new DataView(e.buffer);v.setUint16(0,id,true);v.setUint16(2,data.length,true);e.set(data,4);return e;
+}
+function upath(raw,name,{crc=MakeZip._crc32(raw),version=1}={}){
+ const u=typeof name==='string'?enc.encode(name):name,data=new Uint8Array(5+u.length),v=new DataView(data.buffer);
+ data[0]=version;v.setUint32(1,crc,true);data.set(u,5);return extraField(0x7075,data);
+}
+function concat(...parts){const out=new Uint8Array(parts.reduce((n,p)=>n+p.length,0));let at=0;for(const p of parts){out.set(p,at);at+=p.length;}return out;}
+function nameFixture(raw,{flag=0,centralExtra=new Uint8Array(),localExtra=new Uint8Array()}={}){
+ const body=enc.encode('%PDF-1.4 somente fixture'),crc=MakeZip._crc32(body);
+ const local=new Uint8Array(30),l=new DataView(local.buffer);l.setUint32(0,0x04034b50,true);l.setUint16(4,20,true);l.setUint16(6,flag,true);l.setUint32(14,crc,true);l.setUint32(18,body.length,true);l.setUint32(22,body.length,true);l.setUint16(26,raw.length,true);l.setUint16(28,localExtra.length,true);
+ const cd=new Uint8Array(46),c=new DataView(cd.buffer);c.setUint32(0,0x02014b50,true);c.setUint16(4,20,true);c.setUint16(6,20,true);c.setUint16(8,flag,true);c.setUint32(16,crc,true);c.setUint32(20,body.length,true);c.setUint32(24,body.length,true);c.setUint16(28,raw.length,true);c.setUint16(30,centralExtra.length,true);
+ const end=new Uint8Array(22),e=new DataView(end.buffer);e.setUint32(0,0x06054b50,true);e.setUint16(8,1,true);e.setUint16(10,1,true);e.setUint32(12,cd.length+raw.length+centralExtra.length,true);e.setUint32(16,local.length+raw.length+localExtra.length+body.length,true);
+ return concat(local,raw,localExtra,body,cd,raw,centralExtra,end);
+}
+const rawLegado=concat(enc.encode('Pasta/a'),new Uint8Array([0x82]),enc.encode('.pdf'));
+const legacy=await ReadZip.pdfsDoZip(nameFixture(rawLegado));
+assert.equal(legacy.arquivos[0].name,'aé.pdf');assert.equal(legacy.arquivos[0].origemZip,'Pasta/aé.pdf');
+assert.equal(legacy.problemas.length,0);
+const badUtf8=await ReadZip.pdfsDoZip(nameFixture(rawLegado,{flag:0x800}));
+assert.equal(badUtf8.arquivos.length,0);assert.match(badUtf8.problemas[0],/nome ZIP declarado UTF-8 inválido/);assert(!badUtf8.problemas[0].includes('�'));
+const utfName='Café/資料😀.pdf';const utf=await ReadZip.pdfsDoZip(nameFixture(enc.encode(utfName),{flag:0x800}));assert.equal(utf.arquivos[0].origemZip,utfName);
+const literalReplacement=await ReadZip.pdfsDoZip(nameFixture(enc.encode('Literal�.pdf'),{flag:0x800}));assert.equal(literalReplacement.arquivos[0].name,'Literal�.pdf');
+const bomName=await ReadZip.pdfsDoZip(nameFixture(enc.encode('\uFEFFa.pdf'),{flag:0x800}));assert.equal(bomName.arquivos.length,0);assert.match(bomName.problemas[0],/BOM inesperado/);
+const ctrl=await ReadZip.pdfsDoZip(nameFixture(enc.encode('a\u0000.pdf')));assert.equal(ctrl.arquivos.length,0);assert.match(ctrl.problemas[0],/caracteres de controle/);
+const uni='Pasta/Árvore😀.pdf',validExtra=upath(rawLegado,uni);
+for(const local of [new Uint8Array(),validExtra]){
+ const r=await ReadZip.pdfsDoZip(nameFixture(rawLegado,{centralExtra:validExtra,localExtra:local}));assert.equal(r.arquivos[0].origemZip,uni);assert.equal(r.problemas.length,0);
+}
+for(const e of [upath(rawLegado,uni,{crc:0}),upath(rawLegado,uni,{version:2})]){
+ const r=await ReadZip.pdfsDoZip(nameFixture(rawLegado,{centralExtra:e,localExtra:e}));assert.equal(r.arquivos[0].origemZip,'Pasta/aé.pdf');
+}
+for(const [bad,pattern] of [
+ [nameFixture(rawLegado,{centralExtra:upath(rawLegado,new Uint8Array([0xff]))}),/UTF-8 inválido/],
+ [nameFixture(rawLegado,{centralExtra:concat(validExtra,upath(rawLegado,'Pasta/Outro.pdf'))}),/Unicode Path ZIP divergentes/],
+ [nameFixture(rawLegado,{centralExtra:validExtra,localExtra:upath(rawLegado,'Pasta/Outro.pdf')}),/Unicode Path local e central/],
+ [nameFixture(rawLegado,{centralExtra:upath(rawLegado,'Pasta/Outro.txt')}),/altera tipo ou estrutura/],
+ [nameFixture(rawLegado,{centralExtra:upath(rawLegado,'Outro.pdf')}),/altera tipo ou estrutura/],
+ [nameFixture(enc.encode('base.pdf'),{flag:0x800,centralExtra:upath(enc.encode('base.pdf'),'outro.pdf')}),/UTF-8 e Unicode Path/],
+ [nameFixture(rawLegado,{centralExtra:extraField(8,new Uint8Array([1]))}),/codificação estendida/]
+]){
+ const r=await ReadZip.pdfsDoZip(bad);assert.equal(r.arquivos.length,0);assert.match(r.problemas[0],pattern);
+}
+const cp437All=concat(new Uint8Array(Array.from({length:128},(_,i)=>i+128)),enc.encode('.pdf'));
+const cpName=ReadZip.listar(nameFixture(cp437All))[0].nome;
+assert.equal(cpName,'ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜ¢£¥₧ƒáíóúñÑªº¿⌐¬½¼¡«»░▒▓│┤╡╢╖╕╣║╗╝╜╛┐└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀αßΓπΣσµτΦΘΩδ∞φε∩≡±≥≤⌠⌡÷≈°∙·√ⁿ²■ .pdf');
+console.log('ZIP nomes: 128 bytes CP437, UTF8 estrito, U+FFFD literal, Unicode Path v1/CRC e ambiguidades/refusões aprovados.');
