@@ -209,6 +209,23 @@
   pre.preview{margin:0;padding:18px;font-family:var(--mono);font-size:12.5px;line-height:1.7;
     max-height:320px;overflow:auto;white-space:pre-wrap;word-break:break-word;
     border-bottom:1px solid var(--line)}
+  .busca-resultado{border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:0 18px;min-width:0}
+  .busca-resultado summary{cursor:pointer;font-weight:600;font-size:14px;min-height:44px;padding:12px 0}
+  .busca-resultado summary:focus-visible,.busca-resultado input:focus-visible,.busca-trecho:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+  .busca-form{display:grid;gap:10px;padding:0 0 14px;min-width:0}
+  .busca-campo{display:grid;gap:4px;font-size:14px;font-weight:500;min-width:0}
+  .busca-campo input{min-width:0;width:100%;min-height:44px;font-family:var(--sans);font-size:16px;
+    padding:8px 10px;border:1px solid var(--line);border-radius:2px;background:var(--sheet);color:var(--ink)}
+  .busca-opcao{display:flex;gap:8px;align-items:center;min-height:44px;font-size:14px}
+  .busca-opcao input{width:18px;height:18px;accent-color:var(--ink);flex:none}
+  .busca-botoes{display:flex;flex-wrap:wrap;gap:8px}
+  .busca-botoes button{min-height:44px}
+  .busca-botoes button[disabled]{opacity:.45;cursor:default}
+  .busca-status{font-size:13px;color:var(--muted);margin:0;min-height:1.5em}
+  .busca-trecho{font-family:var(--mono);font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:12em;overflow:auto;
+    padding:10px;border:1px solid var(--line);background:var(--canvas);color:var(--ink);min-width:0}
+  .busca-trecho[hidden]{display:none}
+  .busca-trecho mark{background:var(--mark);color:var(--ink);font-weight:600}
   .actions{padding:14px 18px;display:flex;flex-wrap:wrap;gap:10px}
   button{font-family:var(--sans);font-size:14px;font-weight:500;padding:9px 16px;
     border:1.5px solid var(--ink);background:var(--ink);color:var(--sheet);border-radius:2px;cursor:pointer}
@@ -893,7 +910,7 @@
     <p>O leitor de PDF e o de legendas estão embutidos neste arquivo: PDFs e transcrições coladas nunca saem do seu computador, e tudo funciona em modo avião. Há duas exceções, ambas opcionais e ambas desligadas de origem: o repetidor do separador profissional, e o leitor de páginas escaneadas, que da primeira vez baixa ~5&nbsp;MB deste mesmo site. Nem um nem outro envia o que você abriu — e enquanto não os ligar, não há requisição de rede nenhuma.</p>
     <p>No .md, endereços e marcação do texto extraído ficam literais; somente os links da fonte YouTube reconhecida são clicáveis. O .txt mantém o texto extraído. PDFs protegidos só são convertidos se a abertura por usuário e a permissão geral de extração estiverem confirmadas; OCR não contorna restrições. Só a árvore de páginas da referência cruzada atual é lida; PDFs com índice atual incerto devem ser exportados novamente por quem tem autorização. Páginas com anotação explícita de ocultação (/Redact) são omitidas; isso não verifica se um PDF está anonimizado. Renderizadores externos podem interpretar Markdown de outras formas. A estimativa de tokens usa a média de ~4 caracteres por token; linhas Markdown com marcação literal protegida podem gerar blocos acima do alvo. PDFs escaneados não têm texto embutido: para esses, ligue «Ler páginas escaneadas» nas opções.</p>
     <p class="direitos">© 2026 Jeovani · Todos os direitos reservados. Usar é livre; copiar, redistribuir, hospedar ou vender exige autorização.
-      <span class="versao">versão <b id="versaoApp">46</b><span id="versaoEstado"></span></span></p>
+      <span class="versao">versão <b id="versaoApp">47</b><span id="versaoEstado"></span></span></p>
   </footer>
 
   <div class="avisos" id="avisos" role="status" aria-live="polite" aria-atomic="false"></div>
@@ -3552,6 +3569,98 @@ if (typeof module !== "undefined" && module.exports) module.exports = ToMarkdown
    Usa CompressionStream('deflate-raw'), nativa do navegador e do Node 18+.
    makeZip([{name, text}]) -> Promise<Blob> */
 // Nomes de saída são sempre ficheiros planos, mesmo quando vêm de ZIPs ou metadados.
+/* Busca de resultado: memória temporária por consulta, sem índice persistente.
+   Compara texto literal em blocos e mantém offsets do texto original. */
+var BuscaResultado=(function(){
+  var BLOCO=32768,MAX_CONSULTA=200,MAX_CORRESP=5000;
+  var marcas=/\p{M}/u;
+  function dobra(s,ignorar){
+    var v=s.normalize(ignorar?"NFD":"NFC").toLowerCase();
+    return (ignorar?v.normalize("NFD").replace(/[\u0300-\u036f]/g,""):v.normalize("NFC")).replace(/\u03C2/g,"\u03C3");
+  }
+  function consulta(s,ignorar){
+    s=String(s==null?"":s).trim();
+    if(!s||s.length>MAX_CONSULTA)return "";
+    return s.replace(/\P{M}\p{M}*|\p{M}+/gu,function(c){return dobra(c,ignorar);});
+  }
+  function mapa(s,offset,ignorar){
+    var dobrado="",ini=[],fim=[];
+    // ASCII é comum em manuais/códigos: evitar normalização por caractere.
+    if(/^[\x00-\x7f]*$/.test(s)){
+      dobrado=s.toLowerCase();
+      for(var i=0;i<s.length;i++){ini.push(offset+i);fim.push(offset+i+1);}
+      return {t:dobrado,ini:ini,fim:fim};
+    }
+    var re=/\P{M}\p{M}*|\p{M}+/gu,m;
+    while((m=re.exec(s))!==null){
+      var v=dobra(m[0],ignorar),a=offset+m.index,b=a+m[0].length;
+      dobrado+=v;
+      for(var j=0;j<v.length;j++){ini.push(a);fim.push(b);}
+    }
+    return {t:dobrado,ini:ini,fim:fim};
+  }
+  function fimBloco(t,inicio){
+    var end=Math.min(t.length,inicio+BLOCO),complexo=false;
+    if(end<t.length&&/[\uD800-\uDBFF]/.test(t.charAt(end-1))&&/[\uDC00-\uDFFF]/.test(t.charAt(end)))end++;
+    // Normalmente só 1–2 marcas; não acumular um bloco ilimitado de
+    // combinações Unicode patológicas.
+    var extra=0;
+    while(end<t.length){
+      var c=String.fromCodePoint(t.codePointAt(end));
+      if(!marcas.test(c))break;
+      if(extra++>=256){complexo=true;break;}
+      end+=c.length;
+    }
+    return {end:end,complexo:complexo};
+  }
+  async function buscar(texto,termo,opts){
+    opts=opts||{};
+    var ignorar=opts.ignorarAcentos!==false,q=consulta(termo,ignorar);
+    if(!q)return {correspondencias:[],invalida:true};
+    var encontrados=[],carry={t:"",ini:[],fim:[]},processados=0,proximo=0,complexo=false;
+    for(var i=0;i<texto.length;){
+      if(opts.cancelada&&opts.cancelada())return {correspondencias:[],cancelada:true};
+      var corte=fimBloco(texto,i),chunk=mapa(texto.slice(i,corte.end),i,ignorar);
+      complexo=complexo||corte.complexo;
+      var t=carry.t+chunk.t,ini=carry.ini.concat(chunk.ini),fim=carry.fim.concat(chunk.fim);
+      var base=processados-carry.t.length,pos=Math.max(0,proximo-base),at;
+      while((at=t.indexOf(q,pos))!==-1){
+        var end=at+q.length;
+        // Não repetir ocorrências já integralmente vistas na sobreposição,
+        // nem marcar metade de um caractere/grupo após normalização.
+        var fronteira=(at===0||ini[at-1]!==ini[at])&&(end===t.length||fim[end-1]!==fim[end]);
+        if(end>carry.t.length&&fronteira){
+          encontrados.push([ini[at],fim[end-1]]);
+          if(encontrados.length>=MAX_CORRESP)return {correspondencias:encontrados,limitada:true,complexo:complexo};
+          proximo=base+end;pos=end;
+        }else pos=at+1;
+      }
+      processados+=chunk.t.length;
+      var rest=Math.max(0,t.length-q.length+1);
+      while(rest>0&&rest<t.length&&ini[rest-1]===ini[rest])rest--;
+      carry={t:t.slice(rest),ini:ini.slice(rest),fim:fim.slice(rest)};
+      i=corte.end;
+      if(i<texto.length)await new Promise(function(r){setTimeout(r,0);});
+    }
+    if(opts.cancelada&&opts.cancelada())return {correspondencias:[],cancelada:true};
+    return {correspondencias:encontrados,limitada:false,complexo:complexo};
+  }
+  function fronteiraInicio(t,x){
+    return x>0&&/[\uDC00-\uDFFF]/.test(t.charAt(x))&&/[\uD800-\uDBFF]/.test(t.charAt(x-1))?x-1:x;
+  }
+  function fronteiraFim(t,x){
+    return x<t.length&&/[\uD800-\uDBFF]/.test(t.charAt(x-1))&&/[\uDC00-\uDFFF]/.test(t.charAt(x))?x+1:x;
+  }
+  function trecho(t,par){
+    var a=par[0],b=par[1],l=fronteiraInicio(t,Math.max(0,a-90)),r=fronteiraFim(t,Math.min(t.length,b+90));
+    var primeiroFim=fronteiraFim(t,a+500),ultimoInicio=fronteiraInicio(t,b-500),longo=b-a>1000&&primeiroFim<ultimoInicio;
+    return {antes:t.slice(l,a),alvo:t.slice(a,longo?primeiroFim:b),
+      alvoFinal:longo?t.slice(ultimoInicio,b):"",depois:t.slice(b,r),
+      omitidoAntes:l>0,omitidoDepois:r<t.length,longo:longo};
+  }
+  return {buscar:buscar,trecho:trecho,maxConsulta:MAX_CONSULTA,maxCorrespondencias:MAX_CORRESP};
+})();
+
 var Nomes = (function(){
   function arquivo(nome){
     var n=String(nome||'arquivo').replace(/[<>:"/\\|?*\x00-\x1f\x7f]/g,'-').replace(/^[. ]+|[. ]+$/g,'');
@@ -6219,6 +6328,76 @@ var Tubo = (function () {
     }catch(e){ return false; }
   }
 
+  function anexarBuscaResultado(card,text){
+    if(!text||!text.length)return;
+    var detalhes=document.createElement("details");detalhes.className="busca-resultado";
+    var summary=document.createElement("summary");summary.textContent="Buscar no texto completo";detalhes.appendChild(summary);
+    var form=document.createElement("form");form.className="busca-form";form.autocomplete="off";
+    var campo=document.createElement("label");campo.className="busca-campo";
+    var rotulo=document.createElement("span");rotulo.textContent="Palavra ou frase";
+    var input=document.createElement("input");input.type="search";input.maxLength=BuscaResultado.maxConsulta;input.autocomplete="off";
+    input.spellcheck=false;input.placeholder="Ex.: compressor, capítulo";
+    campo.append(rotulo,input);form.appendChild(campo);
+    var opcao=document.createElement("label");opcao.className="busca-opcao";
+    var acentos=document.createElement("input");acentos.type="checkbox";acentos.checked=true;
+    opcao.append(acentos,document.createTextNode("Ignorar acentos (latinos)"));form.appendChild(opcao);
+    var botoes=document.createElement("div");botoes.className="busca-botoes";
+    var buscar=document.createElement("button");buscar.type="submit";buscar.textContent="Buscar";
+    var anterior=document.createElement("button");anterior.type="button";anterior.className="ghost";anterior.textContent="Anterior";anterior.setAttribute("aria-label","Ocorrência anterior");
+    var proxima=document.createElement("button");proxima.type="button";proxima.className="ghost";proxima.textContent="Próxima";proxima.setAttribute("aria-label","Próxima ocorrência");
+    anterior.disabled=proxima.disabled=true;botoes.append(buscar,anterior,proxima);form.appendChild(botoes);
+    var status=document.createElement("p");status.className="busca-status";status.setAttribute("role","status");status.setAttribute("aria-live","polite");
+    status.textContent="Busca local, sem diferenciar maiúsculas ou minúsculas.";form.appendChild(status);
+    var trecho=document.createElement("div");trecho.className="busca-trecho";trecho.hidden=true;trecho.tabIndex=0;
+    trecho.setAttribute("role","region");trecho.setAttribute("aria-label","Trecho encontrado");
+    form.appendChild(trecho);detalhes.appendChild(form);card.appendChild(detalhes);
+
+    var sequencia=0,rodando=false,par=null,idx=0;
+    function limpar(msg){
+      sequencia++;rodando=false;par=null;idx=0;
+      buscar.textContent="Buscar";anterior.disabled=proxima.disabled=true;
+      trecho.replaceChildren();trecho.hidden=true;status.textContent=msg;
+    }
+    function realcar(t){var m=document.createElement("mark");m.textContent=t;trecho.appendChild(m);}
+    function mostrar(){
+      var lista=par.correspondencias,n=lista.length;
+      var t=BuscaResultado.trecho(text,lista[idx]);
+      trecho.replaceChildren();
+      trecho.appendChild(document.createTextNode((t.omitidoAntes?"…":"")+t.antes));
+      realcar(t.alvo);if(t.longo){trecho.appendChild(document.createTextNode("…"));realcar(t.alvoFinal);}
+      trecho.appendChild(document.createTextNode(t.depois+(t.omitidoDepois?"…":"")));
+      trecho.hidden=false;trecho.scrollTop=0;
+      anterior.disabled=idx===0;proxima.disabled=idx===n-1;
+      status.textContent="Ocorrência "+fmtNum(idx+1)+" de "+fmtNum(n)+(par.limitada?" ou mais. Refine a busca.":".")+
+        (t.longo?" Trecho abreviado.":"")+(par.complexo?" Sequências Unicode muito longas podem limitar a busca.":"");
+    }
+    function editou(){limpar(input.value.trim()?"Consulta alterada. Escolha Buscar.":"Digite a palavra ou frase.");}
+    input.addEventListener("input",editou);acentos.addEventListener("change",editou);
+    anterior.addEventListener("click",function(){if(par&&idx>0){idx--;mostrar();}});
+    proxima.addEventListener("click",function(){if(par&&idx+1<par.correspondencias.length){idx++;mostrar();}});
+    detalhes.addEventListener("toggle",function(){if(!detalhes.open&&rodando)limpar("Busca interrompida.");});
+    form.addEventListener("submit",async function(e){
+      e.preventDefault();
+      if(rodando){limpar("Busca interrompida.");return;}
+      limpar("Buscando no texto completo…");
+      var minha=sequencia;rodando=true;buscar.textContent="Cancelar busca";
+      try{
+        var r=await BuscaResultado.buscar(text,input.value,{ignorarAcentos:acentos.checked,
+          cancelada:function(){return minha!==sequencia||!detalhes.isConnected||!detalhes.open;}});
+        if(minha!==sequencia||!detalhes.isConnected||!detalhes.open)return;
+        rodando=false;buscar.textContent="Buscar";
+        if(r.invalida){status.textContent="Digite uma palavra ou frase pesquisável (até "+BuscaResultado.maxConsulta+" caracteres).";return;}
+        if(r.cancelada){limpar("Busca interrompida.");return;}
+        if(!r.correspondencias.length){
+          status.textContent="Nenhuma ocorrência encontrada."+(r.complexo?" Sequências Unicode muito longas podem limitar a busca.":"");return;
+        }
+        par=r;idx=0;mostrar();
+      }catch(_){
+        if(minha===sequencia)limpar("Não foi possível concluir a busca. Tente uma consulta mais curta.");
+      }
+    });
+  }
+
   function errorCard(name,msg){
     var el=document.createElement('article'); el.className='card';
     var h=document.createElement('div'); h.className='card-head';
@@ -6397,6 +6576,8 @@ var Tubo = (function () {
     }else{
       pre.textContent=text||'(vazio)'; el.appendChild(pre);
     }
+
+    anexarBuscaResultado(el,text);
 
     var actions=document.createElement('div'); actions.className='actions';
 
@@ -7942,6 +8123,8 @@ var Tubo = (function () {
       });
       el.appendChild(pre); el.appendChild(mais);
     } else { pre.textContent = r.md; el.appendChild(pre); }
+
+    anexarBuscaResultado(el,r.md);
 
     var actions = document.createElement('div'); actions.className = 'actions';
     var base = r.nome.replace(/\.(md|txt)$/, '');

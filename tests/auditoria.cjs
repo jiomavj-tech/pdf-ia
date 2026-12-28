@@ -55,6 +55,12 @@ const root=path.resolve(__dirname,'..');
    await p.getByRole('button',{name:'Recolher texto'}).click();
    assert.equal((await p.locator('#results pre').textContent()).length,pre.length);
    assert.equal(await p.evaluate(()=>document.activeElement.textContent),'Ver o texto inteiro ('+completo.length.toLocaleString('pt-BR')+' caracteres)');
+   await p.locator('#results .busca-resultado summary').click();
+   const busca=p.locator('#results').getByRole('searchbox',{name:'Palavra ou frase'});
+   await busca.fill('pagina teste 120');await busca.press('Enter');
+   await p.waitForFunction(()=>document.querySelector('#results .busca-status').textContent.includes('Ocorrência 1 de 1'));
+   assert.match(await p.locator('#results .busca-trecho mark').textContent(),/Página teste 120/);
+   assert.equal((await p.locator('#results pre').textContent()).length,pre.length);
    const axeResult=await p.evaluate(async()=>{const a=await axe.run(document,{runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa']}});return a.violations.map(v=>({id:v.id,nodes:v.nodes.map(n=>n.target)}));});
    console.log('AXE_RESULT',JSON.stringify(axeResult));assert.deepEqual(axeResult,[]);
    await p.locator('#filaLimpar').click();assert.equal(await p.locator('#results article').count(),0);
@@ -63,6 +69,15 @@ const root=path.resolve(__dirname,'..');
    await p.locator('#ytUsarCola').click();await p.locator('#ytConverter').click();
    await p.locator('#ytResults article pre').waitFor();
    assert.match(await p.locator('#ytResults article pre').textContent(),/<img src=x onerror=alert\(1\)>/);
+   assert.equal(await p.locator('#ytResults img').count(),0);
+   await p.locator('#ytResults .busca-resultado summary').click();
+   const buscaMarkup=p.locator('#ytResults').getByRole('searchbox',{name:'Palavra ou frase'});
+   const literalMarkup='<img src=x onerror=alert(1)>';
+   const totalMarkup=(await p.locator('#ytResults pre').textContent()).split(literalMarkup).length-1;
+   assert(totalMarkup>=1); // o título automático também pode repetir o trecho original
+   await buscaMarkup.fill(literalMarkup);await buscaMarkup.press('Enter');
+   await p.waitForFunction(n=>document.querySelector('#ytResults .busca-status').textContent.includes('Ocorrência 1 de '+n+'.'),totalMarkup);
+   assert.equal(await p.locator('#ytResults .busca-trecho mark').textContent(),'<img src=x onerror=alert(1)>');
    assert.equal(await p.locator('#ytResults img').count(),0);
    console.log('Markup de entrada permanece texto literal; nenhum elemento executado.');
  }finally{if(b)await b.close();server.close()}
