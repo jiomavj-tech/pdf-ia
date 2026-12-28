@@ -200,3 +200,34 @@ for(const [fixture,wanted,missing] of [
 assert.equal(PDFText._glyph('uni00A0'),'\u00A0');
 assert.equal(PDFText._glyph('A_UnknownGlyph'),'');
 console.log('Encodings MacRoman/Standard/WinAnsi, diferenças, ToUnicode prioritário e fontes desconhecidas aprovados.');
+
+// PDF 32000-1 §9.7.5.2 Table 118: explicit Unicode codes, never inferred CIDs.
+const {unicodeCMapPDF}=await import('./cmap-fixture.cjs').then(r=>r.default);
+const cmapCases=[
+ ['4E2DD840DC210041','UniCNS-UTF16-H',{},'中𠀡A',0,3],
+ ['0041D840DC210042','UniCNS-UTF16-V',{},'A𠀡B',0,3],
+ ['0041D8400042DC210043FF','UniCNS-UTF16-H',{},'A�B�C�',3,3],
+ ['0041D840DC210042','UniCNS-UCS2-H',{},'A��B',2,2],
+ ['4E2D0041','UniCNS-UCS2-V',{},'中A',0,2],
+ ['4E2D','UniGB-UTF16-H',{ordering:'GB1'},'中',0,1],
+ ['65E5','UniJIS-UCS2-HW-H',{ordering:'Japan1'},'日',0,1],
+ ['D55C','UniKS-UTF16-V',{ordering:'Korea1'},'한',0,1],
+ ['00410042','Untrusted-UCS2-H',{},'��',2,0],
+ ['0041','UniGB-UCS2-H',{},'�',1,0],
+ ['0041','UniCNS-UCS2-H',{registry:'Fixture'},'�',1,0],
+ ['0041','Identity-H',{},'�',1,0],
+ ['0041','GBK-EUC-H',{ordering:'GB1'},'�',1,0],
+ ['0041','UniCNS-UTF16-H-extra',{},'�',1,0],
+ ['0041D840DC210042','UniCNS-UTF16-H',{unicode:'2 begincodespacerange\n<0000> <D7FF>\n<D800DC00> <DBFFDFFF>\nendcodespacerange\n2 beginbfchar\n<0041> <005A>\n<D840DC21> <0043>\nendbfchar'},'ZC�',1,0],
+ ['0041','Untrusted-UCS2-H',{unicode:'1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n1 beginbfchar\n<0041> <0042>\nendbfchar'},'B',0,0]
+];
+for(const [raw,enc,opts,expected,missing,direct] of cmapCases){
+ const p=(await PDFText.extract(Uint8Array.from(unicodeCMapPDF(raw,enc,opts)))).pages[0];
+ assert.equal(p.lines.map(x=>x.text).join('\n'),expected,enc+' '+raw);
+ assert.equal(p.codigosUnicodeDiretos,direct);
+ if(missing)assert.match(p.falhas.join(' '),new RegExp(missing+' código\\(s\\) de fonte sem mapeamento Unicode confiável'));
+ else assert.equal(p.falhas.length,0);
+}
+const unicodeNote=provenance({pages:[pg(1,{codigosUnicodeDiretos:3})],numPages:1},null,null,[]);
+assert.equal(unicodeNote.parcial,false);assert.match(unicodeNote.nota,/encoding Unicode predefinido/);assert.match(unicodeNote.nota,/glifos\/CIDs, avanços e ordem vertical não verificados/);
+console.log('CMap Unicode Type0: nomes Table 118, coleção, UCS-2/UTF-16BE, surrogate inválido, ToUnicode e CIDs não presumidos aprovados.');

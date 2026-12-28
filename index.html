@@ -893,7 +893,7 @@
     <p>O leitor de PDF e o de legendas estão embutidos neste arquivo: PDFs e transcrições coladas nunca saem do seu computador, e tudo funciona em modo avião. Há duas exceções, ambas opcionais e ambas desligadas de origem: o repetidor do separador profissional, e o leitor de páginas escaneadas, que da primeira vez baixa ~5&nbsp;MB deste mesmo site. Nem um nem outro envia o que você abriu — e enquanto não os ligar, não há requisição de rede nenhuma.</p>
     <p>A estimativa de tokens usa a média de ~4 caracteres por token, para comparar tamanhos. PDFs escaneados não têm texto embutido: para esses, ligue «Ler páginas escaneadas» nas opções.</p>
     <p class="direitos">© 2026 Jeovani · Todos os direitos reservados. Usar é livre; copiar, redistribuir, hospedar ou vender exige autorização.
-      <span class="versao">versão <b id="versaoApp">40</b><span id="versaoEstado"></span></span></p>
+      <span class="versao">versão <b id="versaoApp">41</b><span id="versaoEstado"></span></span></p>
   </footer>
 
   <div class="avisos" id="avisos" role="status" aria-live="polite" aria-atomic="false"></div>
@@ -2110,12 +2110,20 @@ var PDFText = (function () {
     if (isType0) {
       f.two = true;
       var enc = this.get(fdict, "Encoding");
-      f.unicodeDireto=isName(enc)&&/UCS2/.test(enc.__n);
-      if (isName(enc) && /^(Identity-H|Identity-V)$/.test(enc.__n) === false && /UCS2|UTF16/.test(enc.__n)) f.two = true;
+      // PDF 32000-1 §9.7.5.2, tabela 118: apenas nomes predefinidos exatos.
+      // Um nome arbitrário contendo UCS2/UTF16 não prova que os códigos são Unicode.
+      var uniEnc=isName(enc)&&enc.__n.match(/^Uni(GB|CNS|JIS|KS)-(UCS2|UTF16)-(H|V)$/);
+      var uniHW=isName(enc)&&enc.__n.match(/^UniJIS-UCS2-HW-(H|V)$/);
       var desc = this.get(fdict, "DescendantFonts");
       var d0 = Array.isArray(desc) ? this.resolve(desc[0]) : null;
       var dd = isDict(d0) ? d0.__d : null;
       if (dd) {
+        var csi=this.get(dd,"CIDSystemInfo"),csiDict=isDict(csi)?csi.__d:null;
+        var reg=this.get(csiDict,"Registry"),ord=this.get(csiDict,"Ordering");
+        var collection=uniEnc?({GB:"GB1",CNS:"CNS1",JIS:"Japan1",KS:"Korea1"})[uniEnc[1]]:uniHW?"Japan1":null;
+        if(collection&&reg&&reg.__s==="Adobe"&&ord&&ord.__s===collection){
+          f.unicodeDireto=uniEnc?uniEnc[2]:"UCS2";
+        }
         if(!f.map&&!f.unicodeDireto&&isName(enc)&&/^(Identity-H|Identity-V)$/.test(enc.__n)&&isName(this.get(dd,"Subtype"),"CIDFontType2")){
           var fdesc=this.get(dd,"FontDescriptor"),own=null;
           if(isDict(fdesc)){
@@ -2197,7 +2205,7 @@ var PDFText = (function () {
   }
 
   function decodeString(font, raw) {              // raw: string latin1 de bytes
-    var out="",codes=[],faltantes=0,recuperados=0,espacos=0,cm=font.cmap;
+    var out="",codes=[],faltantes=0,recuperados=0,diretos=0,espacos=0,cm=font.cmap;
     function lerCodigo(i,len){
       var num=0,key="";
       for(var j=0;j<len;j++){var c=raw.charCodeAt(i+j)&255;num=num*256+c;key+=c.toString(16).padStart(2,"0").toUpperCase();}
@@ -2220,6 +2228,13 @@ var PDFText = (function () {
         }
       }else{
         var len=font.two?2:1;
+        if(font.unicodeDireto==="UTF16"&&i+2<=raw.length){
+          var hi=lerCodigo(i,2).num;
+          if(hi>=0xD800&&hi<=0xDBFF&&i+4<=raw.length){
+            var lo=lerCodigo(i+2,2).num;
+            if(lo>=0xDC00&&lo<=0xDFFF)len=4;
+          }
+        }
         ambiguo=i+len>raw.length;item=lerCodigo(i,Math.min(len,raw.length-i));
       }
       i+=item.len;codes.push(item.num);
@@ -2237,20 +2252,25 @@ var PDFText = (function () {
           if(font.cidToGid){var pos=c*2;gid=pos+1<font.cidToGid.length?font.cidToGid[pos]*256+font.cidToGid[pos+1]:-1;}
           var cp=font.gid[gid];
           if(Number.isInteger(cp)&&cp>=0&&cp<=0x10FFFF&&!(cp>=0xD800&&cp<=0xDFFF)){ch=String.fromCodePoint(cp);recuperados++;}
-        }else if(font.tipo0&&!font.unicodeDireto)ch=null;
-        else if(font.two)ch=c>=32&&!(c>=0xD800&&c<=0xDFFF)?String.fromCharCode(c):null;
+        }else if(font.tipo0&&font.unicodeDireto){
+          // O código de origem é Unicode declarado, não o CID/GID; UTF-16BE
+          // combina apenas pares válidos. Não remover controles ou inventar letras.
+          if(item.len===4&&font.unicodeDireto==="UTF16")ch=utf16Hex(item.key);
+          else if(item.len===2&&c>=32&&!(c>=0xD800&&c<=0xDFFF)&&c!==0xFFFE&&c!==0xFFFF)ch=String.fromCharCode(c);
+          if(ch)diretos++;
+        }else if(font.tipo0)ch=null;
         else ch=null; // fonte/código sem mapeamento confiável
       }
       if(ch===undefined||ch===null||(ch===""&&(cm||font.gid||font.tipo0||font.diff&&font.diff[c]!==undefined))){faltantes++;ch="\uFFFD";}
       out+=ch;
     }
-    return {text:out,codes:codes,espacos:espacos,faltantes:faltantes,recuperados:recuperados};
+    return {text:out,codes:codes,espacos:espacos,faltantes:faltantes,recuperados:recuperados,diretos:diretos};
   }
 
   function widthOf(font, codes) {
     var total = 0;
     for (var i = 0; i < codes.length; i++) {
-      var w = font.widths[codes[i]];
+      var w = font.unicodeDireto&&!font.cmap?undefined:font.widths[codes[i]]; // W é indexado por CID, não Unicode
       total += (typeof w === "number" ? w : font.dw);
     }
     return total / 1000;
@@ -2438,7 +2458,7 @@ var PDFText = (function () {
     var font=initial.font||{two:false,map:null,widths:{},dw:500};
     var size=initial.size===undefined?12:initial.size,leading=initial.leading||0,
       charSp=initial.charSp||0,wordSp=initial.wordSp||0,hscale=initial.hscale===undefined?1:initial.hscale,rise=initial.rise||0;
-    var faltantes=0,recuperados=0,semFonte=0,ultimoItem=null;
+    var faltantes=0,recuperados=0,diretos=0,semFonte=0,ultimoItem=null;
     function estadoGrafico(){return {ctm:ctm.slice(),font:font,size:size,leading:leading,charSp:charSp,wordSp:wordSp,hscale:hscale,rise:rise};}
     function restaurarGrafico(g){ctm=g.ctm;font=g.font;size=g.size;leading=g.leading;charSp=g.charSp;wordSp=g.wordSp;hscale=g.hscale;rise=g.rise;}
     function falha(t){budget.falhas.add(t);}
@@ -2485,7 +2505,7 @@ var PDFText = (function () {
         var ffonts=isDict(own)?await fontesDeRecursos(doc,fres,budget.fontes):fonts;
         var estado=estadoGrafico();estado.ctm=mul(mForm,ctm);
         var r=await runContent(doc,toLatin1(bytes),ffonts,items,fres,budget,estado,depth+1);
-        faltantes+=r.faltantes;recuperados+=r.recuperados;semFonte+=r.semFonte;
+        faltantes+=r.faltantes;recuperados+=r.recuperados;diretos+=r.diretos||0;semFonte+=r.semFonte;
       }catch(e){falha("O processamento de parte de um formulário XObject falhou.");}
       finally{budget.ativos.delete(rec);}
     }
@@ -2511,7 +2531,7 @@ var PDFText = (function () {
       var dec;
       if(font.unknown){semFonte++;dec={text:'�',codes:[0],faltantes:0,recuperados:0,espacos:0};}
       else dec=decodeString(font,rawStr);
-      faltantes+=dec.faltantes;recuperados+=dec.recuperados;
+      faltantes+=dec.faltantes;recuperados+=dec.recuperados;diretos+=dec.diretos||0;
       if (!dec.text) { advance(widthOf(font, dec.codes) * size * hscale + dec.codes.length * charSp * hscale); return; }
       var trm = mul([size * hscale, 0, 0, size, 0, rise], mul(tm, ctm));
       var x = trm[4], y = trm[5];
@@ -2626,7 +2646,7 @@ var PDFText = (function () {
       }
       if (t !== "<<") stack.length = 0;
     }
-    return {faltantes:faltantes,recuperados:recuperados,semFonte:semFonte};
+    return {faltantes:faltantes,recuperados:recuperados,diretos:diretos,semFonte:semFonte};
   }
 
   /* ============ montagem das linhas ============ */
@@ -2818,18 +2838,18 @@ var PDFText = (function () {
         fontes:new Map(),ativos:new Set(),falhas:new Set(),forms:0,bytes:0,passos:0,
         cancelado:opts.cancelado,interrompido:false
       };
-      var fonts=await fontesDeRecursos(doc,resDict,budget.fontes),items=[],glifosRecuperados=0;
+      var fonts=await fontesDeRecursos(doc,resDict,budget.fontes),items=[],glifosRecuperados=0,codigosUnicodeDiretos=0;
       if(buf){
         try{
           var leitura=await runContent(doc,buf,fonts,items,resDict,budget);
-          glifosRecuperados=leitura.recuperados;
+          glifosRecuperados=leitura.recuperados;codigosUnicodeDiretos=leitura.diretos||0;
           if(leitura.faltantes)falhas.push(leitura.faltantes+" código(s) de fonte sem mapeamento Unicode confiável; indicados por �. Confira o PDF original.");
           if(leitura.semFonte)falhas.push(leitura.semFonte+" trecho(s) com fonte ausente no escopo de recursos; indicados por �. Confira o PDF original.");
         }catch(e){falhas.push("O processamento de parte da página falhou.");}
       }
       budget.falhas.forEach(function(f){falhas.push(f);});
       if(budget.interrompido)interrompido=true;
-      out.push({n:n,lines:assemble(items),falhas:falhas,glifosRecuperados:glifosRecuperados});
+      out.push({n:n,lines:assemble(items),falhas:falhas,glifosRecuperados:glifosRecuperados,codigosUnicodeDiretos:codigosUnicodeDiretos});
       if (opts.onPage) opts.onPage(out.length, wanted ? wanted.size : pages.length, n);
       if(interrompido)break;
       // Entrega o controle à interface entre páginas; Cancelar não espera o PDF inteiro.
@@ -5941,6 +5961,8 @@ var Tubo = (function () {
     }
     var glifos=res.pages.filter(function(p){return p.glifosRecuperados>0;}).map(function(p){return p.n;});
     if(glifos.length)linhas.push('Páginas com texto recuperado pelo mapa de glifos da própria fonte, sem ToUnicode: '+paginasEmFaixas(glifos)+'. Confira a correspondência com o original.');
+    var diretos=res.pages.filter(function(p){return p.codigosUnicodeDiretos>0;}).map(function(p){return p.n;});
+    if(diretos.length)linhas.push('Páginas lidas pelo encoding Unicode predefinido da fonte, sem ToUnicode: '+paginasEmFaixas(diretos)+'. Códigos Unicode de origem preservados; cobertura dos glifos/CIDs, avanços e ordem vertical não verificados. Confira o original.');
     if(sem.length)linhas.push('Páginas sem texto extraído: '+paginasEmFaixas(sem)+'. Podem estar vazias ou conter conteúdo não reconhecido.');
     if(avisosLeitura.length){
       linhas.push('Há falhas de leitura; a extração pode estar incompleta:');
