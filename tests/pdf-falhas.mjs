@@ -466,3 +466,45 @@ for(const [content,expected] of [
  assert(!/ALTERNATIVA_NAO_VISUAL|OUTRA_ALTERNATIVA|EXPANSAO_NAO_VISUAL/.test(JSON.stringify(r)));
 }
 console.log('ActualText/Alt/E: alternativas não visuais não são usadas, simples/aninhado/vazio.');
+
+// Table 106: mode 7 only defines clipping outlines, not painted text.
+// The renderer independently confirmed q/Q hidden marker pixels equal control.
+// Type3 is an exception only for structurally confirmed simple codes (Table 112).
+const {clipTextPDF,marker:clipTextHidden,visible:clipTextVisible}=await import('./clip-text-fixture.cjs').then(r=>r.default);
+for(const mode of ['hidden','hiddenImage','paintAfter','TJ','quote','doubleQuote','form','inherited','type3NoProc','type3NoDiff','type3BadDiff','type3BadMatrix','type3Code']){
+ const r=await PDFText.extract(Uint8Array.from(clipTextPDF(mode))),p=r.pages[0];
+ assert(p.textoRecorteBloqueado,JSON.stringify([mode,p.lines,p.falhas]));
+ assert.equal(p.lines.length,0);assert.equal(p.glifosRecuperados,0);assert.equal(p.codigosUnicodeDiretos,0);
+ const note=provenance(r,null,null,[]);assert(note.parcial);assert.match(note.nota,/Páginas omitidas por texto usado como recorte \(Tr 7\).*: 1/);
+ assert(!JSON.stringify(r).includes(clipTextHidden));assert(!note.nota.includes(clipTextHidden));assert(!note.nota.includes('Páginas sem texto extraído: 1'));
+}
+for(const mode of ['mode0','mode1','mode2','mode3','mode4','mode5','mode6']){
+ const p=(await PDFText.extract(Uint8Array.from(clipTextPDF(mode)))).pages[0];
+ assert(!p.textoRecorteBloqueado,mode);assert.deepEqual(Array.from(p.lines,l=>l.text),[clipTextHidden,clipTextVisible],mode);
+}
+for(const mode of ['unused','empty','unusedForm','literal','type3','type3Mode0','type3Image']){
+ const p=(await PDFText.extract(Uint8Array.from(clipTextPDF(mode)))).pages[0];
+ assert(!p.textoRecorteBloqueado,JSON.stringify([mode,p.falhas]));
+ const expected=mode.startsWith('type3')?'A':mode==='literal'?'TEXTO 7 Tr LITERAL':clipTextVisible;
+ assert.equal(p.lines.map(l=>l.text).join('\n'),expected,mode);
+}
+const clipTwo=await PDFText.extract(Uint8Array.from(clipTextPDF('twoPages')));
+assert(clipTwo.pages[0].textoRecorteBloqueado);assert.equal(clipTwo.pages[1].lines[0].text,clipTextVisible);
+const clipRange=await PDFText.extract(Uint8Array.from(clipTextPDF('twoPages')),{pages:new Set([2])});
+assert.equal(clipRange.pages[0].n,2);assert.equal(clipRange.pages[0].lines[0].text,clipTextVisible);
+for(const mode of ['hiddenImage','form','TJ','quote','doubleQuote','type3NoProc','type3NoDiff','type3BadDiff','type3BadMatrix','type3Code']){
+ const im=await(await PDFText.openImages(Uint8Array.from(clipTextPDF(mode)))).page(1);
+ assert(im.ocrBloqueado,JSON.stringify([mode,im.avisos]));assert.equal(im.images.length,0);
+ assert(im.textoRecorteBloqueado,JSON.stringify([mode,im.avisos]));
+}
+const inheritedImg=await(await PDFText.openImages(Uint8Array.from(clipTextPDF('inherited')))).page(1);assert(inheritedImg.ocrBloqueado);assert.equal(inheritedImg.images.length,0);
+const type3Img=await(await PDFText.openImages(Uint8Array.from(clipTextPDF('type3Image')))).page(1);
+assert(!type3Img.textoRecorteBloqueado);assert.equal(type3Img.images.length,1);
+// The synthetic marker never reaches the Unicode decoder for clipping-only modes.
+const clipCtx=vm.createContext({TextEncoder,TextDecoder,Uint8Array,Uint16Array,Uint32Array,Int32Array,DataView,Blob,Response,DecompressionStream,CompressionStream,crypto,atob,btoa,setTimeout,console,markerDecodes:0});
+const clipJs=html.slice(html.indexOf('var PDFText ='),html.indexOf('/* tomd.js')).replace('function decodeString(font, raw) {','function decodeString(font, raw) { if(raw.includes('+JSON.stringify(clipTextHidden)+'))markerDecodes++;');
+vm.runInContext(clipJs,clipCtx);
+for(const mode of ['hidden','hiddenImage','paintAfter','TJ','quote','doubleQuote','form','inherited'])await clipCtx.PDFText.extract(Uint8Array.from(clipTextPDF(mode)));
+assert.equal(clipCtx.markerDecodes,0);
+await clipCtx.PDFText.extract(Uint8Array.from(clipTextPDF('mode0')));assert.equal(clipCtx.markerDecodes,1);
+console.log('Tr7: recorte sem pintura/visibilidade incerta omitido antes de decoder e OCR; Type3 estrutural mapeado, Tr3 legítimo, modos 0–6, vazio/não usado, Form e seleção preservados.');
