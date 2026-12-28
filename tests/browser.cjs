@@ -224,6 +224,7 @@ const root=path.resolve(__dirname,'..');
       arquivo('03-utf8.txt',Buffer.concat([Buffer.from([0xef,0xbb,0xbf]),Buffer.from(phrase)])),
       arquivo('04-codificacao.txt',Buffer.from([0xe7,0xe3,0x6f])),
       arquivo('05-sem-bom.srt',raw),
+      arquivo('05-ascii-sem-bom.txt',Buffer.from('Texto com NUL','utf16le')),
       arquivo('06.lote.json',Buffer.from('{"tipo":"lote",')),
       arquivo('07.lote.json',Buffer.from('{"tipo":"lote","videos":[]}')),
       arquivo('08.json',Buffer.from('{"qualquer":1}')),
