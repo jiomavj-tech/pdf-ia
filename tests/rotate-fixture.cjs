@@ -27,7 +27,11 @@ function rotationPDF(giro=0,opts={}){
   add(5,'<< /Type /Font /Subtype /Type0 /BaseFont /Synthetic /Encoding /Identity-V /DescendantFonts [6 0 R] /ToUnicode 7 0 R >>');
   add(6,'<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Synthetic /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /DW 1000 >>');
   add(7,stream('1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n2 beginbfchar\n<0041> <0041>\n<0042> <0042>\nendbfchar'));
- }else add(5,'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>');
+ }else{
+  // CropBox fixture now declares the metrics required for confirmed geometry.
+  add(5,'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding '+(crop?'/FirstChar 32 /LastChar 90 /Widths ['+Array(59).fill(500).join(' ')+'] /FontDescriptor 9 0 R':'')+' >>');
+  if(crop)add(9,'<< /Type /FontDescriptor /FontName /Helvetica /Flags 32 /FontBBox [-100 -200 700 700] /Ascent 700 /Descent -200 /CapHeight 700 /StemV 80 /ItalicAngle 0 >>');
+ }
  let s='%PDF-1.4\n',off=new Map();
  for(const [i,obj] of [...objects].sort((a,b)=>a[0]-b[0])){off.set(i,s.length);s+=i+' 0 obj\n'+obj+'\nendobj\n';}
  const start=s.length,max=Math.max(...off.keys());s+='xref\n0 '+(max+1)+'\n0000000000 65535 f \n';
