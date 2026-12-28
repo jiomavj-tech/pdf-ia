@@ -72,8 +72,11 @@ const root=path.resolve(__dirname,'..');
    assert.equal(await p.locator('#ytResults img').count(),0);
    await p.locator('#ytResults .busca-resultado summary').click();
    const buscaMarkup=p.locator('#ytResults').getByRole('searchbox',{name:'Palavra ou frase'});
-   await buscaMarkup.fill('<img src=x onerror=alert(1)>');await buscaMarkup.press('Enter');
-   await p.waitForFunction(()=>document.querySelector('#ytResults .busca-status').textContent.includes('Ocorrência 1 de 1'));
+   const literalMarkup='<img src=x onerror=alert(1)>';
+   const totalMarkup=(await p.locator('#ytResults pre').textContent()).split(literalMarkup).length-1;
+   assert(totalMarkup>=1); // o título automático também pode repetir o trecho original
+   await buscaMarkup.fill(literalMarkup);await buscaMarkup.press('Enter');
+   await p.waitForFunction(n=>document.querySelector('#ytResults .busca-status').textContent.includes('Ocorrência 1 de '+n+'.'),totalMarkup);
    assert.equal(await p.locator('#ytResults .busca-trecho mark').textContent(),'<img src=x onerror=alert(1)>');
    assert.equal(await p.locator('#ytResults img').count(),0);
    console.log('Markup de entrada permanece texto literal; nenhum elemento executado.');
