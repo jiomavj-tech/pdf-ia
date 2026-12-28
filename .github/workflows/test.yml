@@ -27,6 +27,13 @@ jobs:
       - run: node tests/auditoria.cjs
       - run: node tests/privacidade.cjs
       - run: node tests/reflow.cjs
+      - run: node tests/publicacao.cjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pdf-ia-demo-publicacao
+          path: artifacts-publicacao/*.png
+          if-no-files-found: error
+          retention-days: 7
   webkit-smoke:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
