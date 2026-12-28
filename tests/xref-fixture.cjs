@@ -165,3 +165,18 @@ function paddedPDF(){
  return Buffer.from(build(objs).s,'latin1');
 }
 module.exports.manyObjectsPDF=manyObjectsPDF;module.exports.manyCompressedPDF=manyCompressedPDF;module.exports.manyPagesPDF=manyPagesPDF;module.exports.paddedPDF=paddedPDF;
+
+// Documento de busca com linhas curtas, fisicamente dentro das páginas.
+function searchResultPDF(){
+ const count=24,firstPage=6,firstContent=firstPage+count;
+ const kids=Array.from({length:count},(_,i)=>(firstPage+i)+' 0 R');
+ const objs=[[1,catalog(2)],[2,pages(kids)],[5,font]];
+ for(let i=0;i<count;i++){
+  objs.push([firstPage+i,page(2,firstContent+i)]);
+  const lines=i===count-1?['Café exclusivo e CAFÉ exclusivo <img> fim.']:Array.from({length:8},()=> 'Trecho repetido para busca.');
+  const content='BT /F1 12 Tf 30 350 Td '+lines.map((t,j)=>(j?'0 -18 Td ':'')+'('+t+') Tj').join(' ')+' ET';
+  objs.push([firstContent+i,stream(content)]);
+ }
+ return Buffer.from(build(objs).s,'latin1');
+}
+module.exports.searchResultPDF=searchResultPDF;

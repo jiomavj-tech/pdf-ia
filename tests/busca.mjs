@@ -1,0 +1,54 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
+const ctx=vm.createContext({setTimeout});
+vm.runInContext(html.slice(html.indexOf('var BuscaResultado='),html.indexOf('var Nomes =')),ctx);
+const B=ctx.BuscaResultado;
+async function encontrados(text,q,ignorarAcentos=true){
+ const r=await B.buscar(text,q,{ignorarAcentos});
+ return Array.from(r.correspondencias,([a,b])=>text.slice(a,b));
+}
+const latin='Ação ação Acao ac\u0327a\u0303o';
+assert.deepEqual(await encontrados(latin,'acao'),['Ação','ação','Acao','ac\u0327a\u0303o']);
+assert.deepEqual(await encontrados(latin,'ação',false),['Ação','ação','ac\u0327a\u0303o']);
+assert.deepEqual(await encontrados(latin,'acao',false),['Acao']);
+assert.deepEqual(await encontrados('café cafe\u0301 cafe','café',false),['café','cafe\u0301']);
+assert.deepEqual(await encontrados('é e e\u0301','e',false),['e']);
+assert.deepEqual(await encontrados('İ i I','i',false),['i','I']);
+assert.deepEqual(await encontrados('İ i I','i'),['İ','i','I']);
+assert.deepEqual(await encontrados('😀 𠀡 Σ ς σ','😀'),['😀']);
+assert.deepEqual(await encontrados('😀 𠀡 Σ ς σ','𠀡'),['𠀡']);
+assert.deepEqual(await encontrados('😀 𠀡 Σ ς σ','Σ'),['Σ','ς','σ']);
+assert.deepEqual(await encontrados('banana','ana'),['ana']);
+assert.deepEqual(await encontrados('aaaaa','aa'),['aa','aa']);
+assert.deepEqual(await encontrados('[.*] fixture <img src="x"> [.*]','[.*]'),['[.*]','[.*]']);
+assert.deepEqual(await encontrados('foo <img src="x"> bar','<img src="x">'),['<img src="x">']);
+assert.deepEqual(await encontrados('abc','zzz'),[]);
+for(const term of ['', '   ', '\u0301','x'.repeat(201)])assert((await B.buscar('abc',term)).invalida);
+const boundary='x'.repeat(32767)+'Café 😀𠀡 fim; '+'x'.repeat(32767)+'cafe\u0301';
+assert.deepEqual(await encontrados(boundary,'cafe'),['Café','cafe\u0301']);
+assert.deepEqual(await encontrados('x'.repeat(32767)+'😀𠀡abc','😀𠀡a'),['😀𠀡a']);
+assert.deepEqual(await encontrados('x'.repeat(32766)+'e\u0301 fim','é',false),['e\u0301']);
+assert.deepEqual(await encontrados('x'.repeat(32766)+'ana banana','ana'),['ana','ana']);
+for(let i=32762;i<=32774;i++){
+ const t='x'.repeat(i)+'marca final marca final',r=await B.buscar(t,'marca final');
+ assert.deepEqual(Array.from(r.correspondencias,([a,b])=>[a,b]),[[i,i+11],[i+12,i+23]]);
+}
+const limite=await B.buscar('x'.repeat(10001),'x');
+assert(limite.limitada);assert.equal(limite.correspondencias.length,B.maxCorrespondencias);
+const large=('Ação e café 😀, conteúdo sintético. ').repeat(22000)+' MARCADOR FINAL Café.';
+const time=Date.now(),r=await B.buscar(large,'marcador final cafe');
+assert.equal(r.correspondencias.length,1);
+const pair=r.correspondencias[0],trecho=B.trecho(large,pair);
+assert.equal(trecho.alvo,'MARCADOR FINAL Café');assert(trecho.omitidoAntes);
+assert(!/[\uD800-\uDBFF]$/.test(trecho.antes));
+let canceled=false;setTimeout(()=>{canceled=true;},0);
+const interrompida=await B.buscar(large,'inexistente xyz',{cancelada:()=>canceled});
+assert(interrompida.cancelada);assert.equal(interrompida.correspondencias.length,0);
+const marks='x'.repeat(32767)+'a'+'\u0301'.repeat(600)+'b';
+const weird=await B.buscar(marks,'ab');assert(weird.complexo);assert.equal(weird.correspondencias.length,1);
+const weirdSnippet=B.trecho(marks,weird.correspondencias[0]);assert.equal(weirdSnippet.alvo,'a'+'\u0301'.repeat(600)+'b');
+const longMarks='a'+'\u0301'.repeat(2000)+'b',longRange=await B.buscar(longMarks,'ab');
+assert(B.trecho(longMarks,longRange.correspondencias[0]).longo);
+console.log('Busca literal local: acentos/NFC, maiúsculas, Unicode, limites de bloco, 5 mil ocorrências, cancelamento e trecho original. Texto de',large.length,'caracteres, busca e teste de cancelamento',Date.now()-time,'ms.');
