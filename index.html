@@ -1005,7 +1005,7 @@
       <p>PDFs protegidos só são convertidos se a abertura por usuário e a permissão geral de extração estiverem confirmadas; OCR não contorna restrições. Só a árvore de páginas da referência cruzada atual é lida. Alguns casos de ocultação explícita, camadas opcionais, CropBox, recorte de texto (Tr 7) e extensão declarada fora de BBox de formulário levam à omissão da página com nota. <b>Não é um verificador de anonimização ou da aparência visível.</b> Use uma cópia autorizada com apenas o conteúdo visível incorporado e conferido quando houver material sigiloso ou ocultado. Confira a conversão no original.</p>
     </details>
     <p class="direitos">© 2026 Jeovani · Todos os direitos reservados. Usar é livre; copiar, redistribuir, hospedar ou vender exige autorização.
-      <span class="versao">versão <b id="versaoApp">84</b><span id="versaoEstado"></span></span></p>
+      <span class="versao">versão <b id="versaoApp">85</b><span id="versaoEstado"></span></span></p>
   </footer>
 
   <div class="avisos" id="avisos" role="status" aria-live="polite" aria-atomic="false"></div>
@@ -8220,7 +8220,7 @@ var Tubo = (function () {
   }
 
   function andamentoPreparo(file,etapa,feito,total,ocr){
-    var emBytes=etapa==="Preparando arquivo"||etapa==="Lendo fluxo comprimido";
+    var emBytes=etapa==="Preparando arquivo"||etapa==="Lendo fluxo comprimido"||etapa==="Lendo arquivo";
     var rot=emBytes?fmtBytes(feito):(feito?String(feito):"");
     var alvo=total===null||total===undefined?"":(emBytes?fmtBytes(total):String(total));
     var medida=rot?(alvo?" ("+rot+" / "+alvo+")":" ("+rot+")"):"";
@@ -8297,6 +8297,37 @@ var Tubo = (function () {
     return {feitas:feitas,total:total,erro:erro,misto:misto,extras:extras,inspecionadas:inspecionadas};
   }
 
+  // Lê arquivos grandes em partes para oferecer pontos de parada à interface.
+  // O extrator ainda requer todos os bytes; não é uma redução de memória.
+  async function lerBytesPDF(file,onProgress){
+    var bloco=4*1024*1024;
+    function verificar(){
+      if(cancelar){var e=new Error('Leitura cancelada.');e.code='pdf-read-canceled';throw e;}
+    }
+    verificar();
+    if(file.size<=bloco){
+      var unico;
+      try{unico=new Uint8Array(await file.arrayBuffer());}
+      catch(e){verificar();throw e;}
+      verificar();return unico;
+    }
+    var destino=new Uint8Array(file.size);
+    for(var inicio=0;inicio<file.size;inicio+=bloco){
+      verificar();
+      var fim=Math.min(inicio+bloco,file.size);
+      var parte;
+      try{parte=new Uint8Array(await file.slice(inicio,fim).arrayBuffer());}
+      catch(e){verificar();throw e;}
+      verificar();
+      if(parte.length!==fim-inicio)throw new Error('Leitura incompleta do arquivo.');
+      destino.set(parte,inicio);parte=null;
+      onProgress(fim,file.size);
+      await new Promise(function(r){setTimeout(r,0);});
+      verificar();
+    }
+    return destino;
+  }
+
   async function run(files){
     if(aRodar || aImportar || !files.length) return;
 
@@ -8322,7 +8353,9 @@ var Tubo = (function () {
       var bytes=null, res=null;
       try{
         if(file.size>512*1024*1024)throw new Error('PDF acima de 512 MB; divida em partes antes de converter.');
-        bytes=new Uint8Array(await file.arrayBuffer());
+        bytes=await lerBytesPDF(file,function(feito,total){
+          andamentoPreparo(file,'Lendo arquivo',feito,total,false);
+        });
         var head='';
         for(var k=0;k<Math.min(1024,bytes.length);k++) head+=String.fromCharCode(bytes[k]);
         if(head.indexOf('%PDF')<0) throw new Error('Este arquivo não parece ser um PDF.');
@@ -8346,7 +8379,7 @@ var Tubo = (function () {
         bytes=null;
         results.appendChild(card(file,res,ocrInfo,wanted,op));
       }catch(err){
-        if(err&&err.code==='pdf-preparation-canceled'){cancelar=true;bytes=null;res=null;break;}
+        if(err&&(err.code==='pdf-preparation-canceled'||err.code==='pdf-read-canceled')){cancelar=true;bytes=null;res=null;break;}
         var msg;
         if(err&&err.code==='encrypted-password')msg='Este PDF exige senha para abrir. O app não solicita nem tenta descobrir senhas. Use uma cópia autorizada e compatível.';
         else if(err&&err.code==='encrypted-aes256')msg='PDF com criptografia AES-256 não suportada. Solicite uma versão compatível ao responsável pelo documento.';
