@@ -36,12 +36,12 @@ const root=path.resolve(__dirname,'..');
     await p.goto(url+'/pdf-ia/');await p.evaluate(()=>navigator.serviceWorker.ready);
     await p.waitForFunction(()=>navigator.serviceWorker.controller!==null);
     assert((await p.evaluate(()=>caches.keys())).includes('outro-app-v1'));
-    assert.equal(await p.locator('#versaoApp').textContent(),'28');
+    assert.equal(await p.locator('#versaoApp').textContent(),'29');
     assert(await p.evaluate(async()=>{const cache=await caches.open('pdf-ia-ocr-r1');return (await(await cache.match('/pdf-ia/ocr/worker.min.js')).text())==='motor anterior' && !(await cache.match('/pdf-ia/ocr/private-file.pdf'));}));
     assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
     await c.setOffline(true);await p.goto(url+'/pdf-ia/?offline=1');
     assert.equal(await p.evaluate(()=>fetch('ocr/worker.min.js').then(r=>r.text())),'motor anterior');
-    assert.equal(await p.locator('#versaoApp').textContent(),'28');
+    assert.equal(await p.locator('#versaoApp').textContent(),'29');
     await p.locator('#file').setInputFiles({name:'teste.pdf',mimeType:'application/pdf',buffer:pdf});
     await p.locator('#pages').fill('0');await p.locator('#btnConverter').click();
     assert.match(await p.locator('#results').textContent(),/Intervalo de páginas inválido/);
@@ -113,6 +113,22 @@ const root=path.resolve(__dirname,'..');
     const coltext=await p.locator('#results article pre').textContent();
     assert(coltext.indexOf('Linha cinco da coluna esquerda')<coltext.indexOf('Frase um da coluna direita'));
     assert.match(await p.locator('#results').textContent(),/1 zona\(s\) de duas colunas/);
+    await p.locator('#filaLimpar').click();
+    const protegidos=JSON.parse(fs.readFileSync(path.join(root,'tests/protegidos.json'),'utf8'));
+    await p.locator('#file').setInputFiles([
+      {name:'senha.pdf',mimeType:'application/pdf',buffer:Buffer.from(protegidos.rc4,'base64')},
+      {name:'aes.pdf',mimeType:'application/pdf',buffer:Buffer.from(protegidos.aes256,'base64')},
+      {name:'truncado.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.4\ntruncado')},
+      {name:'bom.pdf',mimeType:'application/pdf',buffer:pdf}
+    ]);
+    await p.locator('#btnConverter').click();
+    await p.waitForFunction(()=>document.querySelector('#progress').hidden&&document.querySelector('#results').textContent.includes('bom.txt'));
+    const alertas=await p.locator('#results').textContent();
+    assert.match(alertas,/não solicita nem tenta descobrir senhas/);
+    assert.match(alertas,/AES-256 não suportada/);
+    assert.match(alertas,/Nenhuma página legível/);
+    assert.match(alertas,/Documento de teste/);
+    assert.equal(await p.locator('#results article pre').count(),1);
     await p.locator('#filaLimpar').click();
     await p.locator('#aba-yt').click();
     await p.locator('#ytBlocos').selectOption('32000');

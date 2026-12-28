@@ -875,7 +875,7 @@
     <p>O leitor de PDF e o de legendas estão embutidos neste arquivo: PDFs e transcrições coladas nunca saem do seu computador, e tudo funciona em modo avião. Há duas exceções, ambas opcionais e ambas desligadas de origem: o repetidor do separador profissional, e o leitor de páginas escaneadas, que da primeira vez baixa ~5&nbsp;MB deste mesmo site. Nem um nem outro envia o que você abriu — e enquanto não os ligar, não há requisição de rede nenhuma.</p>
     <p>A estimativa de tokens usa a média de ~4 caracteres por token, para comparar tamanhos. PDFs escaneados não têm texto embutido: para esses, ligue «Ler páginas escaneadas» nas opções.</p>
     <p class="direitos">© 2026 Jeovani · Todos os direitos reservados. Usar é livre; copiar, redistribuir, hospedar ou vender exige autorização.
-      <span class="versao">versão <b id="versaoApp">28</b><span id="versaoEstado"></span></span></p>
+      <span class="versao">versão <b id="versaoApp">29</b><span id="versaoEstado"></span></span></p>
   </footer>
 
   <div class="avisos" id="avisos" role="status" aria-live="polite" aria-atomic="false"></div>
@@ -907,15 +907,30 @@ var PDFText = (function () {
 
   /* ============ filtros ============ */
 
-  async function inflate(bytes) {
-    var last = null;
+  var MAX_FLATE=128*1024*1024;
+  async function inflate(bytes, max) {
+    var last = null;max=max==null?MAX_FLATE:max;
     var formats = ["deflate", "deflate-raw"];
     for (var i = 0; i < formats.length; i++) {
+      var leitor=null;
       try {
         var ds = new DecompressionStream(formats[i]);
-        var buf = await new Response(new Blob([bytes]).stream().pipeThrough(ds)).arrayBuffer();
-        return new Uint8Array(buf);
-      } catch (e) { last = e; }
+        leitor=new Blob([bytes]).stream().pipeThrough(ds).getReader();
+        var partes=[],total=0;
+        while(true){
+          var r=await leitor.read();if(r.done)break;
+          total+=r.value.length;
+          if(total>max){var e=new Error("Fluxo PDF descomprimido excede o limite de memória.");e.code="pdf-stream-limit";throw e;}
+          partes.push(r.value);
+        }
+        var out=new Uint8Array(total),pos=0;
+        partes.forEach(function(p){out.set(p,pos);pos+=p.length;});
+        return out;
+      } catch (e) {
+        if(leitor)await leitor.cancel().catch(function(){});
+        if(e.code==="pdf-stream-limit")throw e;
+        last = e;
+      }finally{if(leitor)leitor.releaseLock();}
     }
     throw last || new Error("inflate");
   }
@@ -928,6 +943,7 @@ var PDFText = (function () {
         columns = num(parms.Columns, 1);
     var bpp = Math.ceil(colors * bpc / 8);
     var rowLen = Math.ceil(colors * bpc * columns / 8);
+    if(!Number.isSafeInteger(rowLen)||rowLen<1||rowLen>MAX_FLATE||!Number.isSafeInteger(bpp)||bpp<1||bpp>rowLen)throw new Error("Parâmetros de imagem PDF inválidos.");
     if (pred === 2) return data;                       // TIFF: raro, devolve cru
     var rows = Math.floor(data.length / (rowLen + 1));
     var out = new Uint8Array(rows * rowLen);
@@ -1282,6 +1298,7 @@ var PDFText = (function () {
       if (rec && rec.dict) edict = rec.dict;
     }
     if (!edict) {
+      if(ref)throw erroCifra("Referência de cifra do PDF está incompleta.");
       if (!/\/Encrypt\s*<</.test(this.s)) return;      // documento não cifrado
       var inl = new Lexer(this.s, this.s.search(/\/Encrypt\s*<</) + this.s.match(/\/Encrypt\s*/)[0].length);
       var v = inl.object();
@@ -1305,7 +1322,7 @@ var PDFText = (function () {
 
     if (V === 5 || R >= 5) {
       throw erroCifra("Este PDF usa AES-256, que a aplicação ainda não abre. " +
-                      "Abra-o e volte a gravá-lo sem proteção.", "encrypted-aes256");
+                      "Solicite uma versão compatível ao responsável pelo documento.", "encrypted-aes256");
     }
 
     var cfm = "V2";
@@ -1327,7 +1344,7 @@ var PDFText = (function () {
     }
     if (cfm === "AESV3") {
       throw erroCifra("Este PDF usa AES-256, que a aplicação ainda não abre. " +
-                      "Abra-o e volte a gravá-lo sem proteção.", "encrypted-aes256");
+                      "Solicite uma versão compatível ao responsável pelo documento.", "encrypted-aes256");
     }
 
     // primeiro elemento do /ID do trailer
@@ -1429,14 +1446,14 @@ var PDFText = (function () {
     if (!rec || rec.streamStart < 0) return null;
     if (rec.__data) return rec.__data;
     var data = this.rawStream(rec);
-    if (!data) return null;
+    if (!data) {rec.__falha="Fluxo ausente ou truncado.";return null;}
 
     /* A decifra vem antes dos filtros: o que está no ficheiro é o texto
        cifrado, e só depois de o abrir é que faz sentido descomprimir.
        Fluxos de referência cruzada nunca são cifrados. */
     if (this.cripto && rec.num !== undefined && !isName(this.get(rec.dict, "Type"), "XRef")) {
       try { data = await this.decifrar(data, rec.num, rec.gen || 0); }
-      catch (e) { return null; }
+      catch (e) {rec.__falha="Falha na leitura de fluxo cifrado.";return null;}
     }
 
     var filters = this.get(rec.dict, "Filter");
@@ -1460,9 +1477,9 @@ var PDFText = (function () {
         } else if (f.__n === "ASCII85Decode" || f.__n === "A85") {
           data = ascii85Decode(data);
         } else {
-          return null;                            // LZW, DCT, JPX: não é texto
+          rec.__falha="Filtro de fluxo não suportado: "+f.__n;return null;
         }
-      } catch (e) { return null; }
+      } catch (e) {rec.__falha=e.code==="pdf-stream-limit"?e.message:"Fluxo PDF corrompido ou ilegível.";return null;}
     }
     rec.__data = data;
     return data;
@@ -2402,6 +2419,7 @@ var PDFText = (function () {
     await doc.harvestGlyphMaps();
 
     var pages = doc.pageList();
+    if(!pages.length)throw new Error("Nenhuma página legível foi encontrada. O PDF pode estar truncado ou corrompido.");
     var wanted = opts.pages || null;                  // Set de números 1-based
     var out = [], interrompido=false;
 
@@ -2411,20 +2429,21 @@ var PDFText = (function () {
       if (wanted && !wanted.has(n)) continue;
       var pg = pages[pi];
       var contents = doc.get(pg.dict, "Contents");
-      var recs = [];
+      var recs = [], falhas=[];
       if (Array.isArray(contents)) {
         for (var i = 0; i < contents.length; i++) {
           var r = isRef(contents[i]) ? doc.objs[String(contents[i].__r)] : null;
-          if (r) recs.push(r);
+          if (r) recs.push(r);else falhas.push("Referência de conteúdo ausente.");
         }
       } else if (pg.dict.Contents !== undefined && isRef(pg.dict.Contents)) {
         var rr = doc.objs[String(pg.dict.Contents.__r)];
-        if (rr) recs.push(rr);
+        if (rr) recs.push(rr);else falhas.push("Referência de conteúdo ausente.");
       }
       var buf = "";
       for (var q = 0; q < recs.length; q++) {
         var data = await doc.stream(recs[q]);
         if (data) buf += toLatin1(data) + "\n";
+        else falhas.push(recs[q].__falha||"Não foi possível ler um fluxo de conteúdo.");
       }
 
       // fontes da página
@@ -2442,9 +2461,9 @@ var PDFText = (function () {
 
       var items = [];
       if (buf) {
-        try { await runContent(doc, buf, fonts, items); } catch (e) { /* página problemática */ }
+        try { await runContent(doc, buf, fonts, items); } catch (e) {falhas.push("O processamento de parte da página falhou.");}
       }
-      out.push({ n: n, lines: assemble(items) });
+      out.push({ n: n, lines: assemble(items), falhas:falhas });
       if (opts.onPage) opts.onPage(out.length, wanted ? wanted.size : pages.length, n);
       // Entrega o controle à interface entre páginas; Cancelar não espera o PDF inteiro.
       if(opts.cancelado) await new Promise(function(r){setTimeout(r,0);});
@@ -2529,7 +2548,7 @@ var PDFText = (function () {
   }
 
   return { extract: extract, openImages: openImages, assemble: assemble, separarColunas: separarColunas,
-           _Doc: Doc, _glyph: glyphToUnicode };
+           _Doc: Doc, _glyph: glyphToUnicode, _inflate:inflate };
 })();
 
 if (typeof module !== "undefined" && module.exports) module.exports = PDFText;
@@ -5416,10 +5435,13 @@ var Tubo = (function () {
   function card(file,res,ocrInfo,wanted,op){
     var text=build(res.pages,op);
     var semTexto=!text.trim()||!res.pages.some(function(p){return p.lines.some(function(l){return l.text.trim();});});
-    if(semTexto) text='Nenhum texto pôde ser extraído deste PDF. Confira se é uma página escaneada; tente a opção OCR local e revise o resultado.';
+    var avisosLeitura=res.pages.filter(function(p){return p.falhas&&p.falhas.length;}).map(function(p){return "Página "+p.n+": "+Array.from(new Set(p.falhas)).join(" ");});
+    var caracteresExtraidos=semTexto?0:text.length,palavrasExtraidas=semTexto?0:text.trim().split(/\s+/).length;
+    if(semTexto) text=avisosLeitura.length?'Nenhum texto pôde ser extraído. Existem falhas de leitura; confira o arquivo original.':'Nenhum texto pôde ser extraído deste PDF. Confira se é uma página escaneada; tente a opção OCR local e revise o resultado.';
+    if(avisosLeitura.length)text+='\n\n[AVISO DO PDF → IA — extração pode estar incompleta]\n'+avisosLeitura.join('\n');
     var limpas=bordasRemovidas;          // build() acabou de o calcular
-    var chars=semTexto?0:text.length,
-        words=semTexto?0:text?text.split(/\s+/).filter(Boolean).length:0,
+    var chars=caracteresExtraidos,
+        words=palavrasExtraidas,
         txtBytes=new Blob([text]).size,
         saved=file.size>0?Math.max(0,Math.round((1-txtBytes/file.size)*100)):0,
         name=Nomes.arquivo(file.name.replace(/\.pdf$/i,'')+(res.cancelado?'-parcial':'')+(op.formato==='md'?'.md':'.txt'));
@@ -5440,6 +5462,11 @@ var Tubo = (function () {
       el.appendChild(faixa);
     }
 
+    if(avisosLeitura.length){
+      var falha=document.createElement('p');falha.className='flag err';
+      falha.textContent='Extração pode estar incompleta. '+avisosLeitura.join(' · ');
+      el.appendChild(falha);
+    }
     if(op.colunas){
       var col=document.createElement('p');col.className='flag';
       col.textContent=zonasColunas?zonasColunas+' zona(s) de duas colunas reordenadas. Confira a ordem de leitura.':'Nenhuma zona clara de duas colunas no texto nativo; a ordem original foi mantida.';
@@ -5462,7 +5489,7 @@ var Tubo = (function () {
       erroOcr.textContent='O OCR falhou: '+((ocrInfo.erro&&ocrInfo.erro.message)||'erro desconhecido');
       el.appendChild(erroOcr);
     }
-    if(semTexto||chars<40*Math.max(1,res.pages.length)){
+    if(!avisosLeitura.length&&(semTexto||chars<40*Math.max(1,res.pages.length))){
       var flag=document.createElement('p'); flag.className='flag';
       flag.textContent = ocrInfo
         ? 'Continua quase sem texto mesmo depois do OCR. Se a digitalização estiver torta, '+
@@ -5765,6 +5792,7 @@ var Tubo = (function () {
       await new Promise(function(r){setTimeout(r,0);});
       var bytes=null, res=null;
       try{
+        if(file.size>512*1024*1024)throw new Error('PDF acima de 512 MB; divida em partes antes de converter.');
         bytes=new Uint8Array(await file.arrayBuffer());
         var head='';
         for(var k=0;k<Math.min(1024,bytes.length);k++) head+=String.fromCharCode(bytes[k]);
@@ -5788,9 +5816,11 @@ var Tubo = (function () {
         bytes=null;
         results.appendChild(card(file,res,ocrInfo,wanted,op));
       }catch(err){
-        var msg = err && err.code==='encrypted'
-          ? 'Este PDF está protegido por criptografia. Abra-o com a senha e salve uma cópia sem proteção.'
-          : 'Não foi possível ler este arquivo: '+((err&&err.message)||'erro desconhecido');
+        var msg;
+        if(err&&err.code==='encrypted-password')msg='Este PDF exige senha para abrir. O app não solicita nem tenta descobrir senhas. Use uma cópia autorizada e compatível.';
+        else if(err&&err.code==='encrypted-aes256')msg='PDF com criptografia AES-256 não suportada. Solicite uma versão compatível ao responsável pelo documento.';
+        else if(err&&err.code==='encrypted')msg='PDF criptografado não suportado ou incompleto. Confira o arquivo com o responsável.';
+        else msg='Não foi possível ler este arquivo: '+((err&&err.message)||'erro desconhecido');
         results.appendChild(errorCard(file.name,msg));
       }
       bytes=null; res=null;

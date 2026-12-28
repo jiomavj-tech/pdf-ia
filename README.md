@@ -444,3 +444,7 @@ A exportação usa nomes compatíveis com sistemas de arquivos e sanitiza metada
 ### Layout de texto (v28)
 
 Para prosa em duas colunas marque a opção explícita. Apenas regiões com goteira clara, texto dos dois lados em três ou mais linhas alinhadas são reordenadas; áreas ambíguas, títulos, rodapés e tabelas ficam na ordem de origem. Confira a leitura, pois não é uma reconstrução visual perfeita. No Markdown, tabelas simples de duas células alinhadas com valores numéricos suficientes recebem estrutura de tabela.
+
+### Falhas de leitura e documentos protegidos (v29)
+
+PDFs que exigem senha não são abertos nem testados por tentativa de senhas; AES-256 não suportado. Documentos sem páginas legíveis são rejeitados, e páginas com fluxos corrompidos são sinalizadas no cartão e no arquivo exportado, preservando o que pôde ser extraído. Por segurança de memória, PDFs diretos acima de 512 MB e fluxos comprimidos expandidos acima de 128 MB são recusados; divida arquivos grandes em partes.
