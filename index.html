@@ -7369,7 +7369,7 @@ var Tubo = (function () {
     var paginada=texto.length>MAX_PREVIA_INTEGRAL;
     var rotuloMais=(paginada?'Ver texto em partes':rotuloInteiro)+' ('+fmtNum(texto.length)+' caracteres)';
     mais.textContent=rotuloMais;mais.setAttribute('aria-expanded','false');el.appendChild(mais);
-    var painel=null,atual=0,limites=[0];
+    var painel=null,atual=0,limites=[0],mostrar=null;
     if(paginada){
       // Só índices numéricos, sem cópia integral do conteúdo no DOM.
       while(limites[limites.length-1]<texto.length){
@@ -7381,13 +7381,13 @@ var Tubo = (function () {
       for(var b of [ant,prox,fimBtn]){b.type='button';b.className='ghost';}
       ant.textContent='Parte anterior';prox.textContent='Próxima parte';fimBtn.textContent='Última parte';
       var status=document.createElement('span');status.className='busca-status';status.setAttribute('role','status');
-      function mostrar(){
+      mostrar=function(){
         pre.textContent=texto.slice(limites[atual],limites[atual+1]);pre.scrollTop=0;
         status.textContent='Parte '+(atual+1)+' de '+(limites.length-1)+' · prévia, não altera o arquivo';
         ant.disabled=atual===0;prox.disabled=fimBtn.disabled=atual===limites.length-2;
         if(document.activeElement===ant&&ant.disabled)prox.focus();
         else if((document.activeElement===prox||document.activeElement===fimBtn)&&prox.disabled)ant.focus();
-      }
+      };
       ant.addEventListener('click',function(){if(atual>0){atual--;mostrar();}});
       prox.addEventListener('click',function(){if(atual<limites.length-2){atual++;mostrar();}});
       fimBtn.addEventListener('click',function(){atual=limites.length-2;mostrar();});
