@@ -38,13 +38,13 @@ const root=path.resolve(__dirname,'..');
     await p.goto(url+'/pdf-ia/');await p.evaluate(()=>navigator.serviceWorker.ready);
     await p.waitForFunction(()=>navigator.serviceWorker.controller!==null);
     assert((await p.evaluate(()=>caches.keys())).includes('outro-app-v1'));
-    assert.equal(await p.locator('#versaoApp').textContent(),'69');
+    assert.equal(await p.locator('#versaoApp').textContent(),'70');
     assert(await p.locator('#batch').isHidden());assert(await p.locator('#ytBatch').isHidden());
     assert(await p.evaluate(async()=>{const cache=await caches.open('pdf-ia-ocr-r1');return (await(await cache.match('/pdf-ia/ocr/worker.min.js')).text())==='motor anterior' && !(await cache.match('/pdf-ia/ocr/private-file.pdf'));}));
     assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
     await c.setOffline(true);await p.goto(url+'/pdf-ia/?offline=1');
     assert.equal(await p.evaluate(()=>fetch('ocr/worker.min.js').then(r=>r.text())),'motor anterior');
-    assert.equal(await p.locator('#versaoApp').textContent(),'69');
+    assert.equal(await p.locator('#versaoApp').textContent(),'70');
     assert(await p.locator('#batch').isHidden());assert(await p.locator('#ytBatch').isHidden());
     await p.locator('#file').setInputFiles({name:'teste.pdf',mimeType:'application/pdf',buffer:pdf});
     await p.locator('#pages').fill('0');await p.locator('#btnConverter').click();
@@ -1292,7 +1292,7 @@ const root=path.resolve(__dirname,'..');
     draft=p.locator('#ytLista textarea');await draft.fill(badDraft);await draft.press('Tab');
     assert.equal(await draft.inputValue(),badDraft);
     await p.evaluate(()=>{LegendasEntrada.admitir=window.__admitirOriginal;Legendas.ler=window.__lerOriginal;});
-    await p.reload();assert.equal(await p.locator('#versaoApp').textContent(),'69');
+    await p.reload();assert.equal(await p.locator('#versaoApp').textContent(),'70');
     assert.equal(await p.locator('#ytLista .yt-item').count(),0);assert.equal(await p.locator('#ytCola').inputValue(),'');
     assert(!JSON.stringify(await p.evaluate(()=>({...localStorage}))).includes('MARCADOR_INVALIDO'));
     console.log('Colagem local: limite/Unicode antes de parser, rascunho intacto em redraw, exclusão de conversão, correção, preflight preserva resultados e reload sem persistência.');
@@ -1360,6 +1360,31 @@ const root=path.resolve(__dirname,'..');
     assert.deepEqual(await zipBytes('#ytZip'),framingZip);
     await p.locator('#ytLimparLote').click();
     console.log('Origem temporal estrita browser: negativo/TTML duplicado/pseudo sem tempo, VTT settings confirmado, busca global e individual, preview/ZIP intactos.');
+    // Known VTT/TTML malformed timestamp fields do not certify search origin.
+    await p.locator('#ytFile').setInputFiles([
+      {name:'a-malformado.vtt',mimeType:'text/plain',buffer:Buffer.from('WEBVTT\n\n0:1.1 --> 0:2.2\nCampo curto fictício.\n')},
+      {name:'b-virgula.vtt',mimeType:'text/plain',buffer:Buffer.from('WEBVTT\n\n00:01,000 --> 00:02,000\nCampo vírgula fictício.\n')},
+      {name:'c-relogio.ttml',mimeType:'text/plain',buffer:Buffer.from('<tt><p begin="1:2" end="1:3">Campo XML fictício.</p></tt>')},
+      {name:'d-confirmado.vtt',mimeType:'text/plain',buffer:Buffer.from('WEBVTT\n\n00:59.999 --> 01:00.000\nCampo válido fictício.\n')}
+    ]);
+    await p.waitForFunction(()=>document.querySelector('#ytProgress').hidden&&document.querySelectorAll('#ytLista .yt-item').length===4);
+    await p.locator('#ytConverter').click();await p.waitForFunction(()=>document.querySelector('#ytProgress').hidden&&document.querySelectorAll('#ytResults article pre').length===4);
+    const campoBefore=await p.locator('#ytResults article pre').allTextContents(),campoZip=await zipBytes('#ytZip');
+    const gc=p.locator('#buscaLoteYT');await gc.locator('summary').click();const gci=gc.getByRole('searchbox',{name:'Palavra ou frase'});await gci.fill('Campo');await gci.press('Enter');
+    const gcStatus=gc.locator('.busca-status');await gcStatus.filter({hasText:'Ocorrência 1 de 4'}).waitFor();
+    for(let i=0;i<4;i++){
+      assert.match(await gcStatus.textContent(),i<3?/Tempo de origem não atribuído/:/0:59,999–1:00/);
+      if(i<3)await gc.getByRole('button',{name:'Próxima ocorrência'}).click();
+    }
+    for(const [phrase,valid] of [['Campo curto fictício',false],['Campo vírgula fictício',false],['Campo XML fictício',false],['Campo válido fictício',true]]){
+      const card=p.locator('#ytResults article').filter({hasText:phrase});await card.locator('.busca-resultado summary').click();
+      const q=card.getByRole('searchbox',{name:'Palavra ou frase'});await q.fill(phrase);await q.press('Enter');
+      await card.locator('.busca-status').filter({hasText:valid?'0:59,999–1:00':'Tempo de origem não atribuído'}).waitFor();
+      assert.equal(await card.locator('.busca-trecho mark').textContent(),phrase);
+    }
+    assert.deepEqual(await p.locator('#ytResults article pre').allTextContents(),campoBefore);
+    assert.deepEqual(await zipBytes('#ytZip'),campoZip);
+    await p.locator('#ytLimparLote').click();
     // JSON3 decoded Unicode validation across main paste, draft, file bundle and response.
     const badEscaped=String.raw`{"events":[{"tStartMs":0,"dDurationMs":1000,"segs":[{"utf8":"A\ud800B"}]}]}`;
     const badEscapedNul=String.raw`{"events":[{"tStartMs":0,"dDurationMs":1000,"segs":[{"utf8":"A\u0000B"}]}]}`;
