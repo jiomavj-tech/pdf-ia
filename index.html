@@ -17,7 +17,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="google-site-verification" content="94JIUsp_mAh7iBIiDE_7c-7gJ2Cbq1JUkFNqJlUx2VE" />
 <title>PDF → IA · converter PDF em texto, offline</title>
-<meta name="description" content="Converte PDF em texto (.txt) ou Markdown (.md) para enviar a uma IA gastando menos. Funciona no navegador, sem instalar nada e sem enviar arquivos: nada sai do seu aparelho.">
+<meta name="description" content="Converte PDF em texto (.txt) ou Markdown (.md) para enviar a uma IA gastando menos. Funciona no navegador, sem instalar nada e sem enviar arquivos: a conversão é local, sem upload dos documentos.">
 
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#141C33">
@@ -30,7 +30,7 @@
 
 <meta property="og:type" content="website">
 <meta property="og:title" content="PDF → IA · converter PDF em texto, offline">
-<meta property="og:description" content="Converte PDF em texto ou Markdown para enviar a uma IA. Funciona offline: nenhum arquivo sai do seu aparelho.">
+<meta property="og:description" content="Converte PDF em texto ou Markdown para enviar a uma IA. Conversão local, sem upload dos documentos.">
 <meta property="og:image" content="icone-512.png">
 <meta property="og:locale" content="pt_BR">
 <meta name="twitter:card" content="summary">
@@ -940,7 +940,7 @@
       <p>PDFs protegidos só são convertidos se a abertura por usuário e a permissão geral de extração estiverem confirmadas; OCR não contorna restrições. Só a árvore de páginas da referência cruzada atual é lida. Alguns casos de ocultação explícita, camadas opcionais, CropBox, recorte de texto (Tr 7) e extensão declarada fora de BBox de formulário levam à omissão da página com nota. <b>Não é um verificador de anonimização ou da aparência visível.</b> Use uma cópia autorizada com apenas o conteúdo visível incorporado e conferido quando houver material sigiloso ou ocultado. Confira a conversão no original.</p>
     </details>
     <p class="direitos">© 2026 Jeovani · Todos os direitos reservados. Usar é livre; copiar, redistribuir, hospedar ou vender exige autorização.
-      <span class="versao">versão <b id="versaoApp">73</b><span id="versaoEstado"></span></span></p>
+      <span class="versao">versão <b id="versaoApp">74</b><span id="versaoEstado"></span></span></p>
   </footer>
 
   <div class="avisos" id="avisos" role="status" aria-live="polite" aria-atomic="false"></div>
@@ -7272,9 +7272,10 @@ var Tubo = (function () {
 
   function baixarBlob(name, blob){
     var url=URL.createObjectURL(blob);
-    var a=document.createElement('a'); a.href=url; a.download=name; a.click();
+    var a=document.createElement('a'); a.href=url; a.download=name; document.body.appendChild(a);
+    try{a.click();} finally{a.remove();}
     setTimeout(function(){URL.revokeObjectURL(url);},4000);
-    aviso('Baixado: '+name, fmtBytesShort(blob.size)+' · '+ondeGuardou());
+    aviso('Download solicitado: '+name, fmtBytesShort(blob.size)+' · confira a pasta de downloads do navegador');
   }
 
   function download(name, text, type){
@@ -8153,10 +8154,13 @@ var Tubo = (function () {
     if(!wrap||!btn||!menu) return;
 
     var TITULO='PDF → IA';
-    var CONVITE='Converte PDF em texto para enviar a uma IA. Funciona offline, nada sai do aparelho.';
+    var CONVITE='Converte PDF em texto para enviar a uma IA. Conversão local, sem upload dos documentos.';
     var original=rot.textContent, timer=null;
 
-    function endereco(){ return location.href.split('#')[0]; }
+    function endereco(){
+      // Compartilhar apenas o endereço do app, nunca parâmetros de navegação.
+      return new URL('./',location.href).href;
+    }
     function avisar(msg,ms){
       rot.textContent=msg;
       clearTimeout(timer);
