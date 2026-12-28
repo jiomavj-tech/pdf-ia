@@ -119,7 +119,7 @@ assert.equal((await imagemPagina('offcrop')).images.length,0);
 assert.equal((await imagemPagina('alpha0')).images.length,0);
 assert.deepEqual(Array.from((await imagemPagina('alphaReset')).images,i=>i.data[0]),[30]);
 for(const [modo,motivo] of [
- ['vector',/pintura vetorial posterior/],['unknownclip',/visibilidade\/recorte/],['layer',/visibilidade\/recorte/],
+ ['vector',/pintura vetorial posterior/],['unknownclip',/visibilidade\/recorte/],['layer',/camada opcional/],
  ['mask',/máscara\/transparência/],['cycle',/ciclo de formulário/],['badmatrix',/matriz de formulário inválida/],
  ['limit',/limite de 64 imagens/],['annotation',/anotação\/tarja/],['missing',/XObject invocado não localizado/],['inline',/imagem inline/]
 ]){
@@ -352,3 +352,23 @@ const compResume=await PDFText.extract(compressedMany);assert.equal(compResume.p
 const treeResume=await PDFText.extract(treeMany,{pages:new Set([1,700])});assert.equal(treeResume.numPages,700);assert.deepEqual(Array.from(treeResume.pages,p=>p.n),[1,700]);
 await assert.rejects(PDFText.extract({length:512*1024*1024+1}),/limite de 512 MB/);
 console.log('Preparação responsiva: 11 etapas/API OCR canceladas por timer real, sem página parcial; nova leitura normal, árvore completa selecionada e limite sem alocar arquivo gigante.');
+
+// PDF 32000-1 §8.11: explicit optional content without confirmed local viewer state.
+const {ocgPDF,literal,normal,invisible}=await import('./ocg-fixture.cjs').then(r=>r.default);
+for(const opciones of [{base:'OFF'},{base:'ON'},{catalog:false},{catalog:false,isolatedResources:true},{inline:true},{malformed:true}]){
+ const f=Uint8Array.from(ocgPDF(opciones)),r=await PDFText.extract(f);
+ const blocked=[1,3,4,5,6,9,10,...(opciones.inline?[11]:opciones.malformed?[11,12]:[])];
+ for(const n of blocked){const x=r.pages[n-1];assert(x.camadasBloqueada,JSON.stringify([opciones,n,x.falhas]));assert.equal(x.lines.length,0);assert.equal(x.glifosRecuperados,0);assert.equal(x.codigosUnicodeDiretos,0);}
+ assert.equal(r.pages[1].lines.map(l=>l.text).join('\n'),normal);
+ assert.equal(r.pages[6].lines.map(l=>l.text).join('\n'),invisible);
+ assert.equal(r.pages[7].lines.map(l=>l.text).join('\n'),'Este texto contem /OC como literal.');
+ assert(!JSON.stringify(r).includes(literal));
+ const im=await PDFText.openImages(f);
+ for(const n of blocked){const x=await im.page(n);assert(x.camadasBloqueada,JSON.stringify([opciones,n,x.avisos]));assert(x.ocrBloqueado);assert.equal(x.images.length,0);}
+ const ok=await im.page(2);assert.equal(ok.images.length,1);assert(!ok.camadasBloqueada);
+ const selected=await PDFText.extract(f,{pages:new Set([2,7,8])});assert(selected.pages.every(p=>!p.camadasBloqueada&&p.falhas.length===0));
+ const note=provenance(r,null,null,[]);
+ assert(note.parcial);assert.match(note.nota,opciones.inline?/Páginas omitidas por camada opcional.*: 1, 3–6, 9–11/:opciones.malformed?/Páginas omitidas por camada opcional.*: 1, 3–6, 9–12/:/Páginas omitidas por camada opcional.*: 1, 3–6, 9–10/);
+ assert(!note.nota.includes(literal));assert(!note.nota.includes('Páginas sem texto extraído: 1'));
+}
+console.log('OCG/OCMD: estados ON/OFF não inferidos, BDC/escape, Form/Image/annot, nested e inline incerto omitidos; páginas normais, /OC literal, OCR invisível e imagem comum preservados.');
