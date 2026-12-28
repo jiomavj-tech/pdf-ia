@@ -420,3 +420,7 @@ Intervalos inválidos são recusados antes de converter; quando nenhuma página 
 ### Integridade dos ZIPs e OCR entre atualizações (v22)
 
 A extração confere tamanho declarado, CRC, catálogo e cabeçalhos; arquivos truncados/corrompidos são sinalizados por item. Por segurança de memória, ZIPs e total extraído por ZIP têm teto de 512 MB, e cada PDF dentro do ZIP de 256 MB; use lotes menores ou PDFs soltos se necessário. Os recursos OCR conhecidos permanecem em cache própria ao atualizar a interface, sem baixar outra vez. O motor/modelo têm versão própria no service worker e devem mudar quando os arquivos OCR mudarem.
+
+### Preferências e conversões consistentes (v23)
+
+PDF guarda no aparelho formato, limpeza, marcas e blocos; intervalos, OCR, nomes e conteúdo não são persistidos. O botão Restaurar opções PDF volta aos padrões. A aba YouTube tem divisão em blocos própria. Cada conversão congela formato, opções e texto de entrada do lote; as mudanças valem apenas na próxima conversão e não mudam a extensão, limpeza ou divisão dos arquivos já prontos.

@@ -580,6 +580,8 @@
       </select>
       <span style="color:var(--muted);font-size:12.5px">para caber na janela do modelo</span>
     </div>
+    <p class="passo-nota">Formato e opções de limpeza ficam neste aparelho. Intervalo e OCR não são guardados. Mudanças valem na próxima conversão.</p>
+    <button type="button" id="pdfPadrao" class="ghost">Restaurar opções PDF</button>
   </div>
 
   <div class="progress" id="progress" hidden>
@@ -735,6 +737,11 @@
       </div>
     </section>
 
+    <div class="range">
+      <label for="ytBlocos">Blocos das transcrições:</label>
+      <select id="ytBlocos"><option value="0">não dividir</option><option value="8000">~8 mil tokens</option><option value="32000">~32 mil tokens</option><option value="100000">~100 mil tokens</option></select>
+      <span style="color:var(--muted);font-size:12.5px">aplicado na próxima conversão</span>
+    </div>
     <div class="progress" id="ytProgress" hidden>
       <span id="ytProgressText">A limpar…</span>
       <div class="bar"><i id="ytProgressBar"></i></div>
@@ -859,7 +866,7 @@
     <p>O leitor de PDF e o de legendas estão embutidos neste arquivo: PDFs e transcrições coladas nunca saem do seu computador, e tudo funciona em modo avião. Há duas exceções, ambas opcionais e ambas desligadas de origem: o repetidor do separador profissional, e o leitor de páginas escaneadas, que da primeira vez baixa ~5&nbsp;MB deste mesmo site. Nem um nem outro envia o que você abriu — e enquanto não os ligar, não há requisição de rede nenhuma.</p>
     <p>A estimativa de tokens usa a média de ~4 caracteres por token, para comparar tamanhos. PDFs escaneados não têm texto embutido: para esses, ligue «Ler páginas escaneadas» nas opções.</p>
     <p class="direitos">© 2026 Jeovani · Todos os direitos reservados. Usar é livre; copiar, redistribuir, hospedar ou vender exige autorização.
-      <span class="versao">versão <b id="versaoApp">22</b><span id="versaoEstado"></span></span></p>
+      <span class="versao">versão <b id="versaoApp">23</b><span id="versaoEstado"></span></span></p>
   </footer>
 
   <div class="avisos" id="avisos" role="status" aria-live="polite" aria-atomic="false"></div>
@@ -4972,8 +4979,37 @@ var Tubo = (function () {
 
   function currentFormat(){
     var r=document.querySelector('input[name=fmt]:checked');
-    return r?r.value:'txt';
+    return r&&r.value==='md'?'md':'txt';
   }
+  var PDF_AJUSTES='pdfia.pdfOpcoes', PDF_CAIXAS=['optParas','optPages','optTrim','optBordas'];
+  function opcoesPDF(){
+    var op={formato:currentFormat(),blocos:blocoAlvoAtual(),ocr:document.getElementById('optOcr').checked};
+    PDF_CAIXAS.forEach(function(id){op[id]=document.getElementById(id).checked;});
+    return op;
+  }
+  (function(){
+    function guardar(){
+      var op=opcoesPDF(); delete op.ocr;
+      try{localStorage.setItem(PDF_AJUSTES,JSON.stringify(op));}catch(e){}
+    }
+    var op;
+    try{op=JSON.parse(localStorage.getItem(PDF_AJUSTES)||'null');}catch(e){}
+    if(op&&typeof op==='object'){
+      if(op.formato==='txt'||op.formato==='md') document.querySelector('input[name=fmt][value="'+op.formato+'"]').checked=true;
+      PDF_CAIXAS.forEach(function(id){if(typeof op[id]==='boolean')document.getElementById(id).checked=op[id];});
+      if([0,8000,32000,100000].indexOf(op.blocos)>=0)document.getElementById('blocos').value=String(op.blocos);
+    }
+    PDF_CAIXAS.concat(['blocos']).forEach(function(id){document.getElementById(id).addEventListener('change',guardar);});
+    document.querySelectorAll('input[name=fmt]').forEach(function(el){el.addEventListener('change',guardar);});
+    document.getElementById('pdfPadrao').addEventListener('click',function(){
+      PDF_CAIXAS.forEach(function(id){var el=document.getElementById(id);el.checked=el.defaultChecked;});
+      document.querySelector('input[name=fmt][value=txt]').checked=true;
+      document.getElementById('blocos').value='0';
+      document.getElementById('pages').value='';
+      document.getElementById('optOcr').checked=false;
+      try{localStorage.removeItem(PDF_AJUSTES);}catch(e){}
+    });
+  })();
 
   /* ---- cabeçalhos e rodapés repetidos ----
      Números de página e títulos correntes repetem-se em quase todas as folhas.
@@ -5084,15 +5120,15 @@ var Tubo = (function () {
     });
   }
 
-  function build(pagesData){
-    var wantPages=document.getElementById('optPages').checked,
-        wantParas=document.getElementById('optParas').checked,
-        wantTrim=document.getElementById('optTrim').checked,
-        wantLimpo=document.getElementById('optBordas').checked;
+  function build(pagesData,op){
+    var wantPages=op.optPages,
+        wantParas=op.optParas,
+        wantTrim=op.optTrim,
+        wantLimpo=op.optBordas;
 
     if(wantLimpo) pagesData=limparBordas(pagesData); else bordasRemovidas=0;
 
-    if(currentFormat()==='md'){
+    if(op.formato==='md'){
       var md=ToMarkdown.convert(pagesData,{pageMarks:wantPages});
       // Palavras cortadas por hífen atravessam também o markdown: uma IA lê
       // "cons- trução" como duas palavras. Aqui juntam-se sempre.
@@ -5151,7 +5187,7 @@ var Tubo = (function () {
     });
   }
 
-  var batchResults=[];
+  var batchResults=[], pdfLoteOp=null;
 
   /* Avisos de ação. O navegador NÃO informa a página do caminho onde guardou
      um ficheiro, nem se a gravação terminou — é uma barreira de privacidade,
@@ -5264,14 +5300,14 @@ var Tubo = (function () {
     el.appendChild(p); return el;
   }
 
-  function card(file,res,ocrInfo,wanted){
-    var text=build(res.pages);
+  function card(file,res,ocrInfo,wanted,op){
+    var text=build(res.pages,op);
     var limpas=bordasRemovidas;          // build() acabou de o calcular
     var chars=text.length,
         words=text?text.split(/\s+/).filter(Boolean).length:0,
         txtBytes=new Blob([text]).size,
         saved=file.size>0?Math.max(0,Math.round((1-txtBytes/file.size)*100)):0,
-        name=file.name.replace(/\.pdf$/i,'')+(currentFormat()==='md'?'.md':'.txt');
+        name=file.name.replace(/\.pdf$/i,'')+(op.formato==='md'?'.md':'.txt');
 
     var el=document.createElement('article'); el.className='card';
     var head=document.createElement('div'); head.className='card-head';
@@ -5338,9 +5374,9 @@ var Tubo = (function () {
 
     var actions=document.createElement('div'); actions.className='actions';
 
-    var ext=currentFormat()==='md'?'.md':'.txt';
+    var ext=op.formato==='md'?'.md':'.txt';
     var baseNome=file.name.replace(/\.pdf$/i,'');
-    var blocos=dividirEmBlocos(text, blocoAlvoAtual(), baseNome, ext);
+    var blocos=dividirEmBlocos(text, op.blocos, baseNome, ext);
 
     var dl=document.createElement('button');
     dl.textContent = blocos ? ('Baixar '+blocos.length+' blocos (.zip)') : ('Baixar '+name);
@@ -5565,6 +5601,7 @@ var Tubo = (function () {
     var rangeText=document.getElementById('pages').value.trim(), wanted;
     try { wanted=parseRange(rangeText,100000); }
     catch(err) { results.insertBefore(errorCard('Confira as páginas',err.message),results.firstChild); return; }
+    var op=opcoesPDF(); pdfLoteOp=op;
     aRodar=true; cancelar=false;
     btnConverter.disabled=true;
     btnCancel.hidden=false; btnCancel.disabled=false; btnCancel.textContent='Cancelar';
@@ -5595,11 +5632,11 @@ var Tubo = (function () {
         });
         if(wanted && !res.pages.length) throw new Error('Nenhuma página pedida existe neste PDF ('+res.numPages+' páginas). Confira o intervalo.');
         var ocrInfo=null;
-        if(document.getElementById('optOcr').checked){
+        if(op.ocr){
           ocrInfo=await passarOcr(bytes,res,file);
         }
         bytes=null;
-        results.appendChild(card(file,res,ocrInfo,wanted));
+        results.appendChild(card(file,res,ocrInfo,wanted,op));
       }catch(err){
         var msg = err && err.code==='encrypted'
           ? 'Este PDF está protegido por criptografia. Abra-o com a senha e salve uma cópia sem proteção.'
@@ -5642,7 +5679,7 @@ var Tubo = (function () {
     var label=b.textContent; b.disabled=true; b.textContent='A compactar…';
     try{
       // Com blocos ligados, cada ficheiro entra no zip já dividido.
-      var alvo=blocoAlvoAtual(), ext=currentFormat()==='md'?'.md':'.txt';
+      var alvo=pdfLoteOp.blocos;
       var paraZip=[];
       batchResults.forEach(function(r){
         var base=r.name.replace(/\.(txt|md)$/,'');
@@ -5674,7 +5711,7 @@ var Tubo = (function () {
 
   document.getElementById('btnJoin').addEventListener('click', async function(){
     if(!batchResults.length) return;
-    var md=currentFormat()==='md', ext=md?'.md':'.txt';
+    var md=pdfLoteOp.formato==='md', ext=md?'.md':'.txt';
     var joined=batchResults.map(function(r){
       var titulo=r.name.replace(/\.(txt|md)$/,'');
       return md ? ('# '+titulo+'\n\n'+r.text) : ('===== '+titulo+' =====\n\n'+r.text);
@@ -5682,7 +5719,7 @@ var Tubo = (function () {
 
     // Juntar tudo é justamente o caso que estoura a janela do modelo: se a
     // divisão em blocos estiver ligada, o ficheiro único sai já repartido.
-    var partes=dividirEmBlocos(joined, blocoAlvoAtual(), 'documentos-juntos', ext);
+    var partes=dividirEmBlocos(joined, pdfLoteOp.blocos, 'documentos-juntos', ext);
     if(!partes){ download('documentos-juntos'+ext, joined); return; }
 
     var b=this, rot=b.textContent; b.disabled=true; b.textContent='A compactar…';
@@ -6476,7 +6513,7 @@ var Tubo = (function () {
     });
     var guardado = null;
     try { guardado = localStorage.getItem('pdfia.ytfmt'); } catch (e) {}
-    if (guardado) {
+    if (guardado==='txt'||guardado==='md') {
       var r = document.querySelector('input[name=ytFmt][value="' + guardado + '"]');
       if (r) r.checked = true;
     }
@@ -6626,8 +6663,16 @@ var Tubo = (function () {
 
   /* ---------- conversão ---------- */
 
-  function converterItem(it) {
-    var pro = ajustesPro();
+  var ytLoteOp=null;
+  function ytBlocosAtual(){return Number($('ytBlocos').value)||0;}
+  (function(){
+    var s=$('ytBlocos'), valor;
+    try{valor=localStorage.getItem('pdfia.ytblocos');}catch(e){}
+    if(['0','8000','32000','100000'].indexOf(valor)>=0)s.value=valor;
+    s.addEventListener('change',function(){try{localStorage.setItem('pdfia.ytblocos',String(ytBlocosAtual()));}catch(e){}});
+  })();
+  function converterItem(it,op) {
+    var pro = op.pro;
     var lido = Legendas.ler(it.legenda);
     if (!lido.falas.length) throw new Error('Nenhuma fala foi reconhecida nesta transcrição.');
 
@@ -6658,7 +6703,7 @@ var Tubo = (function () {
       marcarTempo: pro.proTempo, auditoria: pro.proAuditoria,
       seccoes: pro.proSeccoes, frontMatter: pro.proFront
     };
-    var ehTxt = formatoYT() === 'txt';
+    var ehTxt = op.formato === 'txt';
     var md = ehTxt ? Tubo.texto(meta, limpo, tags, op, Pescaria)
                    : Tubo.markdown(meta, limpo, tags, op, Pescaria);
 
@@ -6667,7 +6712,7 @@ var Tubo = (function () {
              nome: Tubo.nomeArquivo(meta, ehTxt ? '.txt' : '.md'), formato: lido.formato };
   }
 
-  function cartaoVideo(r) {
+  function cartaoVideo(r,op) {
     var el = document.createElement('article'); el.className = 'card';
 
     var head = document.createElement('div'); head.className = 'card-head';
@@ -6718,7 +6763,7 @@ var Tubo = (function () {
 
     var actions = document.createElement('div'); actions.className = 'actions';
     var base = r.nome.replace(/\.(md|txt)$/, '');
-    var blocos = dividirEmBlocos(r.md, blocoAlvoAtual(), base, r.ext);
+    var blocos = dividirEmBlocos(r.md, op.blocos, base, r.ext);
 
     var dl = document.createElement('button');
     dl.textContent = blocos ? ('Baixar ' + blocos.length + ' blocos (.zip)') : ('Baixar ' + r.nome);
@@ -6766,6 +6811,8 @@ var Tubo = (function () {
     var prontos = ytLote.filter(function (i) { return i.legenda.trim(); });
     if (!prontos.length || ytARodar) return;
 
+    var op={formato:formatoYT(),blocos:ytBlocosAtual(),pro:ajustesPro()}; ytLoteOp=op;
+    prontos=prontos.map(function(it){return Object.assign({},it);});
     ytARodar = true;
     this.disabled = true;
     ytResultsEl.innerHTML = ''; ytResultados = []; $('ytBatch').hidden = true;
@@ -6778,8 +6825,8 @@ var Tubo = (function () {
       ytProgBar.style.width = Math.round(i / prontos.length * 100) + '%';
       await new Promise(function (r) { setTimeout(r, 0); });
       try {
-        var r = converterItem(it);
-        ytResultsEl.appendChild(cartaoVideo(r));
+        var r = converterItem(it,op);
+        ytResultsEl.appendChild(cartaoVideo(r,op));
         ytResultados.push({ name: r.nome, text: r.md });
       } catch (e) {
         ytResultsEl.appendChild(errorCard(it.titulo || it.url || 'Vídeo ' + (i + 1),
@@ -6800,7 +6847,7 @@ var Tubo = (function () {
     var b = this; if (!ytResultados.length) return;
     var rot = b.textContent; b.disabled = true; b.textContent = 'A compactar…';
     try {
-      var alvo = blocoAlvoAtual(), ext = formatoYT() === 'txt' ? '.txt' : '.md', paraZip = [];
+      var alvo = ytLoteOp.blocos, ext = ytLoteOp.formato === 'txt' ? '.txt' : '.md', paraZip = [];
       ytResultados.forEach(function (r) {
         var base = r.name.replace(/\.(md|txt)$/, '');
         var partes = dividirEmBlocos(r.text, alvo, base, ext);
@@ -6830,8 +6877,8 @@ var Tubo = (function () {
       ' vídeos · gerado em ' + new Date().toISOString().slice(0, 10) + '_\n\n';
     juntos = cabeca + juntos;
 
-    var ext = formatoYT() === 'txt' ? '.txt' : '.md';
-    var partes = dividirEmBlocos(juntos, blocoAlvoAtual(), 'playlist', ext);
+    var ext = ytLoteOp.formato === 'txt' ? '.txt' : '.md';
+    var partes = dividirEmBlocos(juntos, ytLoteOp.blocos, 'playlist', ext);
     if (!partes) {
       download('playlist' + ext, juntos,
                ext === '.txt' ? 'text/plain;charset=utf-8' : 'text/markdown;charset=utf-8');
