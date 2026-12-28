@@ -878,7 +878,7 @@
     <p>O leitor de PDF e o de legendas estão embutidos neste arquivo: PDFs e transcrições coladas nunca saem do seu computador, e tudo funciona em modo avião. Há duas exceções, ambas opcionais e ambas desligadas de origem: o repetidor do separador profissional, e o leitor de páginas escaneadas, que da primeira vez baixa ~5&nbsp;MB deste mesmo site. Nem um nem outro envia o que você abriu — e enquanto não os ligar, não há requisição de rede nenhuma.</p>
     <p>A estimativa de tokens usa a média de ~4 caracteres por token, para comparar tamanhos. PDFs escaneados não têm texto embutido: para esses, ligue «Ler páginas escaneadas» nas opções.</p>
     <p class="direitos">© 2026 Jeovani · Todos os direitos reservados. Usar é livre; copiar, redistribuir, hospedar ou vender exige autorização.
-      <span class="versao">versão <b id="versaoApp">35</b><span id="versaoEstado"></span></span></p>
+      <span class="versao">versão <b id="versaoApp">36</b><span id="versaoEstado"></span></span></p>
   </footer>
 
   <div class="avisos" id="avisos" role="status" aria-live="polite" aria-atomic="false"></div>
@@ -2161,14 +2161,80 @@ var PDFText = (function () {
     return onde;
   }
 
-  async function runContent(doc, content, fonts, items) {
-    var lex = new Lexer(content, 0);
-    var stack = [];
-    var ctm = [1, 0, 0, 1, 0, 0], ctmStack = [];
-    var tm = null, tlm = null;
-    var font = { two: false, map: null, widths: {}, dw: 500 }, size = 12;
-    var leading = 0, charSp = 0, wordSp = 0, hscale = 1, rise = 0;
-    var guard = 0, faltantes=0,recuperados=0;
+  async function fontesDeRecursos(doc,dict,cache){
+    if(!dict)return {};
+    if(cache.has(dict))return cache.get(dict);
+    var fontes=Object.create(null),fd=doc.get(dict,"Font");
+    if(isDict(fd)){
+      for(var key in fd.__d){
+        var fo=doc.resolve(fd.__d[key]);
+        if(isDict(fo)){try{fontes[key]=await doc.buildFont(fo.__d);}catch(e){}}
+      }
+    }
+    cache.set(dict,fontes);return fontes;
+  }
+
+  // Interpreta somente operadores gráficos/textuais: não executa JavaScript,
+  // ações, links, PostScript ou recursos externos do PDF.
+  async function runContent(doc,content,fonts,items,resources,budget,initial,depth) {
+    initial=initial||{};depth=depth||0;
+    var lex=new Lexer(content,0),stack=[];
+    var ctm=initial.ctm||[1,0,0,1,0,0],ctmStack=[];
+    var tm=null,tlm=null;
+    var font=initial.font||{two:false,map:null,widths:{},dw:500};
+    var size=initial.size===undefined?12:initial.size,leading=initial.leading||0,
+      charSp=initial.charSp||0,wordSp=initial.wordSp||0,hscale=initial.hscale===undefined?1:initial.hscale,rise=initial.rise||0;
+    var faltantes=0,recuperados=0,semFonte=0,ultimoItem=null;
+    function estadoGrafico(){return {ctm:ctm.slice(),font:font,size:size,leading:leading,charSp:charSp,wordSp:wordSp,hscale:hscale,rise:rise};}
+    function restaurarGrafico(g){ctm=g.ctm;font=g.font;size=g.size;leading=g.leading;charSp=g.charSp;wordSp=g.wordSp;hscale=g.hscale;rise=g.rise;}
+    function falha(t){budget.falhas.add(t);}
+    function parar(){
+      if(budget.interrompido)return true;
+      if(budget.cancelado&&budget.cancelado()){
+        budget.interrompido=true;falha("Parte do conteúdo da página não foi processada devido à interrupção.");return true;
+      }
+      return false;
+    }
+
+    async function desenharForm(nome){
+      var xos=resources?doc.get(resources,"XObject"):null,ref=isDict(xos)?xos.__d[nome]:null,alvo=doc.resolve(ref);
+      if(!isDict(alvo)){falha("XObject referenciado não pôde ser localizado.");return;}
+      var sub=doc.get(alvo.__d,"Subtype");
+      if(isName(sub,"Image"))return; // imagem não é fluxo textual
+      if(!isName(sub,"Form")){falha("XObject de subtipo não suportado; não foi interpretado.");return;}
+      var rec=isRef(ref)?doc.objs[String(ref.__r)]:null;
+      if(!rec){falha("Fluxo de formulário XObject ausente.");return;}
+      if(budget.ativos.has(rec)){falha("Ciclo de formulário XObject interrompido.");return;}
+      if(depth>=12){falha("Limite de profundidade de 12 formulários XObject atingido.");return;}
+      if(budget.forms>=2048){falha("Limite de 2048 invocações de formulário XObject por página atingido.");return;}
+      budget.forms++;
+      if(budget.forms%8===1&&budget.cancelado)await new Promise(function(r){setTimeout(r,0);});
+      if(parar())return;
+
+      var fm=doc.get(alvo.__d,"Matrix"),mForm=[1,0,0,1,0,0];
+      if(fm!==undefined){
+        if(!Array.isArray(fm)||fm.length!==6){falha("Matriz de formulário XObject inválida.");return;}
+        mForm=fm.map(function(v){return doc.resolve(v);});
+        if(mForm.some(function(v){return typeof v!=="number"||!isFinite(v);})){falha("Matriz de formulário XObject inválida.");return;}
+      }
+      var own=alvo.__d.Resources===undefined?null:doc.get(alvo.__d,"Resources");
+      if(alvo.__d.Resources!==undefined&&!isDict(own)){falha("Recursos de formulário XObject inválidos; formulário não interpretado.");return;}
+      // Recursos locais são um escopo próprio; somente se omitidos herdam o chamador.
+      var fres=isDict(own)?own.__d:resources;
+      budget.ativos.add(rec);
+      try{
+        var bytes=await doc.stream(rec);
+        if(parar())return;
+        if(!bytes){falha("Fluxo de formulário XObject ilegível. "+(rec.__falha||""));return;}
+        if(budget.bytes+bytes.length>32*1024*1024){falha("Limite de 32 MB de fluxos de formulário XObject processados por página atingido.");rec.__data=null;return;}
+        budget.bytes+=bytes.length;
+        var ffonts=isDict(own)?await fontesDeRecursos(doc,fres,budget.fontes):fonts;
+        var estado=estadoGrafico();estado.ctm=mul(mForm,ctm);
+        var r=await runContent(doc,toLatin1(bytes),ffonts,items,fres,budget,estado,depth+1);
+        faltantes+=r.faltantes;recuperados+=r.recuperados;semFonte+=r.semFonte;
+      }catch(e){falha("O processamento de parte de um formulário XObject falhou.");}
+      finally{budget.ativos.delete(rec);}
+    }
 
     /* Escala da matriz de texto combinada com a do estado gráfico.
 
@@ -2188,7 +2254,10 @@ var PDFText = (function () {
     }
 
     function show(rawStr) {
-      var dec = decodeString(font, rawStr);faltantes+=dec.faltantes;recuperados+=dec.recuperados;
+      var dec;
+      if(font.unknown){semFonte++;dec={text:'�',codes:[0],faltantes:0,recuperados:0,espacos:0};}
+      else dec=decodeString(font,rawStr);
+      faltantes+=dec.faltantes;recuperados+=dec.recuperados;
       if (!dec.text) { advance(widthOf(font, dec.codes) * size * hscale + dec.codes.length * charSp * hscale); return; }
       var trm = mul([size * hscale, 0, 0, size, 0, rise], mul(tm, ctm));
       var x = trm[4], y = trm[5];
@@ -2200,9 +2269,9 @@ var PDFText = (function () {
       var last = items.length ? items[items.length - 1] : null;
       if (last && Math.abs(last.y - y) < 0.6 && x - last.xEnd < 0.02 * size * scale && x >= last.xEnd - 0.6 * size * scale) {
         last.text += dec.text;                       // continuação sem espaço
-        last.xEnd = x + wDisp;
-      } else {
-        items.push({ x: x, xEnd: x + wDisp, y: y, size: Math.max(1, size * scale), text: dec.text });
+        last.xEnd=x+wDisp;ultimoItem=last;
+      }else{
+        ultimoItem={x:x,xEnd:x+wDisp,y:y,size:Math.max(1,size*scale),text:dec.text};items.push(ultimoItem);
       }
       advance(w);                                    // o avanço da matriz é no espaço do texto
     }
@@ -2211,15 +2280,16 @@ var PDFText = (function () {
       var t = -adj / 1000 * size * hscale;
       var tDisp = t * escala();                      // mesma conversão que em show()
       advance(t);
-      var last = items.length ? items[items.length - 1] : null;
-      if (!last) return;
-      if (t > 0.7 * size) return;                    // salto de coluna: fecha o fragmento
+      var last=ultimoItem;
+      if(!last)return;
+      if(t > 0.7 * size) return;                    // salto de coluna: fecha o fragmento
       if (t > 0.17 * size && !/\s$/.test(last.text)) { last.text += " "; last.xEnd += tDisp; }
       else last.xEnd += tDisp;
     }
 
     for (;;) {
-      if (guard++ > 4000000) break;
+      if(budget.passos++>=4000000){falha("Limite de instruções de conteúdo por página atingido.");break;}
+      if(budget.interrompido||(budget.passos%256===0&&parar()))break;
       lex.skip();
       if (lex.p >= content.length) break;
       var c = content[lex.p];
@@ -2232,17 +2302,24 @@ var PDFText = (function () {
       if (t === "]" || t === ">>" || t === "{" || t === "}") { continue; }
 
       switch (t) {
-        case "q": ctmStack.push(ctm.slice()); break;
-        case "Q": if (ctmStack.length) ctm = ctmStack.pop(); break;
+        case "q":
+          if(ctmStack.length>=1024){falha("Limite de estados gráficos aninhados atingido.");budget.passos=4000000;break;}
+          ctmStack.push(estadoGrafico());break;
+        case "Q": if(ctmStack.length)restaurarGrafico(ctmStack.pop());break;
         case "cm":
           if (stack.length >= 6) ctm = mul(stack.slice(-6), ctm);
+          break;
+        case "Do":
+          var nomeX=stack[stack.length-1];
+          if(isName(nomeX)){await desenharForm(nomeX.__n);if(parar())break;}
           break;
         case "BT": tm = [1, 0, 0, 1, 0, 0]; tlm = tm.slice(); break;
         case "ET": tm = null; break;
         case "Tf":
           size = num(stack[stack.length - 1], 12);
           var nm = stack[stack.length - 2];
-          if (isName(nm) && fonts[nm.__n]) font = fonts[nm.__n];
+          if(isName(nm)&&fonts[nm.__n])font=fonts[nm.__n];
+          else font={unknown:true,two:false,widths:{},dw:500};
           break;
         case "Td":
           if (stack.length >= 2 && tlm) {
@@ -2294,7 +2371,7 @@ var PDFText = (function () {
       }
       if (t !== "<<") stack.length = 0;
     }
-    return {faltantes:faltantes,recuperados:recuperados};
+    return {faltantes:faltantes,recuperados:recuperados,semFonte:semFonte};
   }
 
   /* ============ montagem das linhas ============ */
@@ -2478,25 +2555,26 @@ var PDFText = (function () {
         else falhas.push(recs[q].__falha||"Não foi possível ler um fluxo de conteúdo.");
       }
 
-      // fontes da página
-      var res = doc.resolve(pg.dict.Resources !== undefined ? pg.dict.Resources : pg.inh.Resources);
-      var fonts = {};
-      if (isDict(res)) {
-        var fd = doc.get(res.__d, "Font");
-        if (isDict(fd)) {
-          for (var key in fd.__d) {
-            var fo = doc.resolve(fd.__d[key]);
-            if (isDict(fo)) fonts[key] = await doc.buildFont(fo.__d);
-          }
-        }
+      // Recursos por página e por formulário: cache por dicionário, não por nome.
+      var res=doc.resolve(pg.dict.Resources!==undefined?pg.dict.Resources:pg.inh.Resources);
+      var resDict=isDict(res)?res.__d:null,budget={
+        fontes:new Map(),ativos:new Set(),falhas:new Set(),forms:0,bytes:0,passos:0,
+        cancelado:opts.cancelado,interrompido:false
+      };
+      var fonts=await fontesDeRecursos(doc,resDict,budget.fontes),items=[],glifosRecuperados=0;
+      if(buf){
+        try{
+          var leitura=await runContent(doc,buf,fonts,items,resDict,budget);
+          glifosRecuperados=leitura.recuperados;
+          if(leitura.faltantes)falhas.push(leitura.faltantes+" código(s) de fonte sem mapeamento Unicode confiável; indicados por �. Confira o PDF original.");
+          if(leitura.semFonte)falhas.push(leitura.semFonte+" trecho(s) com fonte ausente no escopo de recursos; indicados por �. Confira o PDF original.");
+        }catch(e){falhas.push("O processamento de parte da página falhou.");}
       }
-
-      var items = [],glifosRecuperados=0;
-      if (buf) {
-        try { var leitura=await runContent(doc,buf,fonts,items);glifosRecuperados=leitura.recuperados;if(leitura.faltantes)falhas.push(leitura.faltantes+" código(s) de fonte sem mapeamento Unicode confiável; indicados por �. Confira o PDF original."); } catch (e) {falhas.push("O processamento de parte da página falhou.");}
-      }
+      budget.falhas.forEach(function(f){falhas.push(f);});
+      if(budget.interrompido)interrompido=true;
       out.push({n:n,lines:assemble(items),falhas:falhas,glifosRecuperados:glifosRecuperados});
       if (opts.onPage) opts.onPage(out.length, wanted ? wanted.size : pages.length, n);
+      if(interrompido)break;
       // Entrega o controle à interface entre páginas; Cancelar não espera o PDF inteiro.
       if(opts.cancelado) await new Promise(function(r){setTimeout(r,0);});
     }
