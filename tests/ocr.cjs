@@ -151,6 +151,7 @@ function scanPDF(jpeg,mixed,copies=1,config={}){
    assert.match(modoLongo,/OCR misto solicitado para páginas com texto nativo e imagem grande: 1/);
    const mistoDl=p.waitForEvent('download');await p.locator('#results article').getByRole('button',{name:/Baixar/}).click();
    const mistoOut=await mistoDl;assert.equal(fs.readFileSync(await mistoOut.path(),'utf8'),modoLongo);
+   console.log('OCR misto longo: padrão '+padraoLongo.length+' caracteres nativos; opt-in '+modoLongo.slice(0,modoLongo.lastIndexOf('\n\n[NOTA')).length+' caracteres reconhecidos antes da nota.');
    await p.locator('#filaLimpar').click();
    await p.evaluate(()=>{window.ocrChamadasMisto=0;window.ocrOriginalMisto=OCR.reconhecer;OCR.reconhecer=(...args)=>{window.ocrChamadasMisto++;return window.ocrOriginalMisto(...args);};});
    for(const modo of ['small','vector']){
@@ -172,7 +173,7 @@ function scanPDF(jpeg,mixed,copies=1,config={}){
    // Cancelamento após a primeira de duas páginas escaneadas: OCR incompleto
    // fica explícito no arquivo exportado, não apenas no aviso visual.
    await p.waitForFunction(()=>document.querySelector('#progress').hidden);
-   await p.locator('#filaLimpar').click();
+   assert.equal(await p.locator('#filaLista li').count(),0);
    await p.locator('input[name=fmt][value=txt]').check();
    await p.locator('#file').setInputFiles({name:'ocr-interrompido.pdf',mimeType:'application/pdf',buffer:scanPDF(jpeg,false,2)});
    await p.locator('#optOcr').check();
