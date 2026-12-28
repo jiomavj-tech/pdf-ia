@@ -19,8 +19,13 @@
 
 // Ao incrementar, atualizar também o número mostrado no rodapé do index.html
 // (elemento #versaoApp): é por ele que se vê qual a versão a correr.
-const VERSAO = 'pdf-ia-v21';
+const VERSAO = 'pdf-ia-v22';
 const PREFIXO = 'pdf-ia-v';
+// Incrementar somente se algum recurso OCR mudar; o código da app pode atualizar sem perder o modelo.
+const CACHE_OCR = 'pdf-ia-ocr-r1';
+const OCR_LEGADO = new Set(['pdf-ia-v20','pdf-ia-v21']);
+const ARQUIVOS_OCR = ['ocr/imagens.js','ocr/por.traineddata.gz','ocr/tesseract-core-lstm.wasm.js',
+  'ocr/tesseract-core-simd-lstm.wasm.js','ocr/tesseract.min.js','ocr/worker.min.js'];
 const ESSENCIAIS = [
   './', './index.html', './manifest.webmanifest', './icone-192.png',
   './icone-512.png', './icone-mascara.png'
@@ -28,6 +33,7 @@ const ESSENCIAIS = [
 const ESCOPO = new URL(self.registration.scope);
 const INDEX = new URL('./index.html', ESCOPO).href;
 const FIXOS = new Set(ESSENCIAIS.slice(2).map(url => new URL(url, ESCOPO).href));
+const OCR_URLS = new Set(ARQUIVOS_OCR.map(url => new URL(url, ESCOPO).href));
 
 self.addEventListener('install', (evento) => {
   evento.waitUntil(caches.open(VERSAO)
@@ -41,11 +47,25 @@ self.addEventListener('install', (evento) => {
 });
 
 self.addEventListener('activate', (evento) => {
-  evento.waitUntil(caches.keys()
+  evento.waitUntil((async () => {
+    const nomes=await caches.keys();
+    // As versões 20 e 21 possuem os mesmos ficheiros OCR; migrar só os recursos conhecidos,
+    // nunca documentos ou respostas arbitrárias, antes de remover as caches antigas.
+    const ocr=await caches.open(CACHE_OCR);
+    for(const nome of nomes.filter(n=>OCR_LEGADO.has(n)).reverse()){
+      const antiga=await caches.open(nome);
+      for(const pedido of await antiga.keys()){
+        const u=new URL(pedido.url);
+        if(!OCR_URLS.has(u.origin+u.pathname) || await ocr.match(pedido)) continue;
+        const resposta=await antiga.match(pedido);
+        if(resposta && resposta.ok && !resposta.redirected) await ocr.put(pedido,resposta);
+      }
+    }
     // O armazenamento é partilhado por TODOS os apps deste domínio.
-    .then(nomes => Promise.all(nomes.filter(n => n.startsWith(PREFIXO) && n !== VERSAO)
-      .map(n => caches.delete(n))))
-    .then(() => self.clients.claim()));
+    await Promise.all(nomes.filter(n => (n.startsWith(PREFIXO) && n !== VERSAO) ||
+      (n.startsWith('pdf-ia-ocr-') && n!==CACHE_OCR)).map(n => caches.delete(n)));
+    await self.clients.claim();
+  })());
 });
 
 self.addEventListener('fetch', (evento) => {
@@ -79,10 +99,10 @@ self.addEventListener('fetch', (evento) => {
   }
 
   // Não cachear pedidos arbitrários (serviços irmãos, repetidores, documentos).
-  const ocr = url.pathname.startsWith(new URL('ocr/', ESCOPO).pathname);
+  const ocr = OCR_URLS.has(semConsulta);
   if (!FIXOS.has(semConsulta) && !ocr) return;
   evento.respondWith((async () => {
-    const cache = await caches.open(VERSAO);
+    const cache = await caches.open(ocr?CACHE_OCR:VERSAO);
     const salva = await cache.match(pedido);
     if (salva) return salva;
     const resposta = await fetch(pedido);
