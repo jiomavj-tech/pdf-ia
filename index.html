@@ -544,7 +544,7 @@
     <label class="opt">
       <input type="checkbox" id="optParas" checked>
       <span>Juntar linhas em parágrafos
-        <small>Só no modo .txt: remove quebras no meio das frases e reúne palavras cortadas por hífen.</small></span>
+        <small>Só no modo .txt: remove quebras no meio das frases. Quebras com hífen seguem a opção abaixo.</small></span>
     </label>
     <label class="opt">
       <input type="checkbox" id="optPages">
@@ -561,6 +561,15 @@
       <span>Enxugar espaços e linhas vazias
         <small>Colapsa espaços repetidos e sequências de linhas em branco.</small></span>
     </label>
+    <div class="range">
+      <label for="optHifens">Hífens de quebra:</label>
+      <select id="optHifens">
+        <option value="conservador">Conservador — manter hífen visível</option>
+        <option value="original">Manter hífens e quebras detectadas</option>
+        <option value="heuristico">Heurístico — retirar hífen (pode errar)</option>
+      </select>
+      <span style="color:var(--muted);font-size:12.5px">compostos e códigos preservados no modo conservador; sem correção ortográfica</span>
+    </div>
     <label class="opt">
       <input type="checkbox" id="optOcr">
       <span>Ler páginas escaneadas (OCR)
@@ -595,6 +604,7 @@
       <span style="color:var(--muted);font-size:12.5px">para caber na janela do modelo</span>
     </div>
     <p class="passo-nota">Formato e opções de limpeza ficam neste aparelho. Intervalo, OCR e duas colunas não são guardados. Mudanças valem na próxima conversão.</p>
+    <button type="button" id="pdfSemLimpeza" class="ghost">Texto extraído sem limpeza</button>
     <button type="button" id="pdfPadrao" class="ghost">Restaurar opções PDF</button>
   </div>
 
@@ -883,7 +893,7 @@
     <p>O leitor de PDF e o de legendas estão embutidos neste arquivo: PDFs e transcrições coladas nunca saem do seu computador, e tudo funciona em modo avião. Há duas exceções, ambas opcionais e ambas desligadas de origem: o repetidor do separador profissional, e o leitor de páginas escaneadas, que da primeira vez baixa ~5&nbsp;MB deste mesmo site. Nem um nem outro envia o que você abriu — e enquanto não os ligar, não há requisição de rede nenhuma.</p>
     <p>A estimativa de tokens usa a média de ~4 caracteres por token, para comparar tamanhos. PDFs escaneados não têm texto embutido: para esses, ligue «Ler páginas escaneadas» nas opções.</p>
     <p class="direitos">© 2026 Jeovani · Todos os direitos reservados. Usar é livre; copiar, redistribuir, hospedar ou vender exige autorização.
-      <span class="versao">versão <b id="versaoApp">38</b><span id="versaoEstado"></span></span></p>
+      <span class="versao">versão <b id="versaoApp">39</b><span id="versaoEstado"></span></span></p>
   </footer>
 
   <div class="avisos" id="avisos" role="status" aria-live="polite" aria-atomic="false"></div>
@@ -2301,7 +2311,11 @@ var PDFText = (function () {
     if(isDict(fd)){
       for(var key in fd.__d){
         var fo=doc.resolve(fd.__d[key]);
-        if(isDict(fo)){try{fontes[key]=await doc.buildFont(fo.__d);}catch(e){}}
+        if(isDict(fo)){try{
+          if(!cache.ids)cache.ids=new Map();
+          if(!cache.ids.has(fo.__d))cache.ids.set(fo.__d,cache.ids.size+1);
+          var fonte=await doc.buildFont(fo.__d);fonte.fonteId=cache.ids.get(fo.__d);fontes[key]=fonte;
+        }catch(e){}}
       }
     }
     cache.set(dict,fontes);return fontes;
@@ -2402,9 +2416,10 @@ var PDFText = (function () {
       var last = items.length ? items[items.length - 1] : null;
       if (last && Math.abs(last.y - y) < 0.6 && x - last.xEnd < 0.02 * size * scale && x >= last.xEnd - 0.6 * size * scale) {
         last.text += dec.text;                       // continuação sem espaço
+        if(last.fonte!==(font.fonteId||null))last.fonte=null;
         last.xEnd=x+wDisp;ultimoItem=last;
       }else{
-        ultimoItem={x:x,xEnd:x+wDisp,y:y,size:Math.max(1,size*scale),text:dec.text};items.push(ultimoItem);
+        ultimoItem={x:x,xEnd:x+wDisp,y:y,size:Math.max(1,size*scale),text:dec.text,fonte:font.fonteId||null};items.push(ultimoItem);
       }
       advance(w);                                    // o avanço da matriz é no espaço do texto
     }
@@ -2604,9 +2619,11 @@ var PDFText = (function () {
       }
       for (var m = 0; m < cells.length; m++) cells[m].text = cells[m].text.trim();
       var frags = l.parts.map(function (p) {
-        return { x: p.x, xEnd: p.xEnd, text: p.text };
+        return {x:p.x,xEnd:p.xEnd,text:p.text,fonte:p.fonte||null};
       });
-      return { y: l.y, size: l.size, text: text.replace(/\s+$/, ""), cells: cells, parts: frags };
+      var fonte=frags[0]&&frags[0].fonte;
+      if(!fonte||!frags.every(function(f){return f.fonte===fonte;}))fonte=null;
+      return {y:l.y,size:l.size,text:text.replace(/\s+$/,""),cells:cells,parts:frags,fonte:fonte};
     }).filter(function (l) { return l.text.trim() !== ""; });
   }
 
@@ -2632,7 +2649,7 @@ var PDFText = (function () {
         var corte=(a+b)/2, esq=[],dir=[];
         zona.forEach(function(l){
           var grupos=[[],[]];l.parts.forEach(function(p){
-            grupos[p.x<corte?0:1].push({x:p.x,xEnd:p.xEnd,y:l.y,size:l.size,text:p.text});
+            grupos[p.x<corte?0:1].push({x:p.x,xEnd:p.xEnd,y:l.y,size:l.size,text:p.text,fonte:p.fonte||null});
           });
           esq=esq.concat(assemble(grupos[0]));dir=dir.concat(assemble(grupos[1]));
         });
@@ -2806,6 +2823,45 @@ var PDFText = (function () {
 })();
 
 if (typeof module !== "undefined" && module.exports) module.exports = PDFText;
+
+/* Hífens visíveis não são prova de separação silábica. Conservador preserva
+   o caractere e só reúne fronteiras com continuidade geométrica/fonte.
+   U+00AD marca hífen discricionário; não confundir com hífen não separável. */
+var Hifens=(function(){
+  function modo(v){return v==="original"||v==="heuristico"?v:"conservador";}
+  function borda(t){return /[-\u2010\u2011\u00AD][ \t]*$/.test(t);}
+  function stats(v){return {modo:modo(v),mantidos:0,heuristicos:0,suaves:0,preservados:0};}
+  function coord(l){return l.parts&&l.parts[0]?l.parts[0].x:l.cells&&l.cells[0]?l.cells[0].x:NaN;}
+  function compativel(a,b){
+    if(!a||!b||!a.fonte||a.fonte!==b.fonte||!a.cells||!b.cells||a.cells.length!==1||b.cells.length!==1)return false;
+    if(!Number.isFinite(a.size)||!Number.isFinite(b.size)||!(a.size>0&&b.size>0))return false;
+    var tam=Math.max(a.size,b.size),dy=a.y-b.y,dx=Math.abs(coord(a)-coord(b));
+    return Math.abs(a.size-b.size)<=tam*0.05&&dy>0&&dy<=tam*2.5&&dx<=Math.max(20,tam*2);
+  }
+  function unir(texto,seguinte,a,b,v,rel){
+    var m=String(texto).match(/([A-Za-zÀ-ÖØ-öø-ÿ])([-\u2010\u2011\u00AD])[ \t]*$/),t=String(seguinte);
+    if(!borda(texto))return null;
+    v=modo(v);
+    if(v==="original"||!m||!/^[ \t]*[a-zà-öø-ÿ]/.test(t)||!compativel(a,b)){
+      if(rel)rel.preservados++;return null;
+    }
+    var h=m[2],base=texto.slice(0,m.index)+m[1],resto=t.replace(/^[ \t]+/,"");
+    if(h==="\u00AD"){if(rel)rel.suaves++;return base+resto;}
+    if(v==="heuristico"&&h!=="\u2011"){if(rel)rel.heuristicos++;return base+resto;}
+    if(rel)rel.mantidos++;return base+h+resto;
+  }
+  function reconstruir(linhas,v,rel){
+    if(!linhas.length)return "";
+    var out=[],atual=linhas[0].text;
+    for(var i=1;i<linhas.length;i++){
+      var u=borda(atual)?unir(atual,linhas[i].text,linhas[i-1],linhas[i],v,rel):null;
+      if(u!==null)atual=u;
+      else{out.push(atual);atual=linhas[i].text;}
+    }
+    out.push(atual);return out.join("\n");
+  }
+  return {modo:modo,borda:borda,unir:unir,reconstruir:reconstruir,stats:stats};
+})();
 
 /* tomd.js — converte as linhas extraídas em markdown.
    Deteta títulos pelo tamanho da fonte, tabelas pelo alinhamento das colunas
@@ -2990,14 +3046,18 @@ var ToMarkdown = (function () {
      tamanho de letra a menos de 5%, e a linha seguinte a começar por minúscula,
      parêntese ou dígito. Um título novo começa por maiúscula e não é absorvido.
      E nada se junta depois de pontuação final. */
-  function juntarContinuacao(lines, i) {
+  function juntarContinuacao(lines,i,opts) {
     var texto = lines[i].text.trim();
     var j = i + 1;
     while (j < lines.length) {
       if (/[.!?:;]$/.test(texto)) break;
-      var anterior = lines[j - 1], atual = lines[j];
-      if (Math.abs(atual.size - anterior.size) > anterior.size * 0.05) break;
-      var t = atual.text.trim();
+      var anterior=lines[j-1],atual=lines[j],t=atual.text.trim();
+      if(Hifens.borda(texto)){
+        var unido=Hifens.unir(texto,t,anterior,atual,opts.hifens,opts.hifenStats);
+        if(unido===null)break;
+        texto=unido;j++;continue;
+      }
+      if(Math.abs(atual.size-anterior.size)>anterior.size*0.05)break;
       if (!t || !/^[a-zà-ÿ(0-9]/.test(t)) break;
       if ((t.match(/\S {2,}\S/g) || []).length >= 2) break;   // linha de tabela
       texto += " " + t;
@@ -3053,7 +3113,7 @@ var ToMarkdown = (function () {
           }
         }
 
-        var junto = juntarContinuacao(lines, i);
+        var junto=juntarContinuacao(lines,i,opts);
         var t = junto.texto;
 
         if (isBullet(t)) {
@@ -5377,21 +5437,8 @@ var Tubo = (function () {
     return set;
   }
 
-  /* Palavras cortadas no fim da linha: "cons-\ntrução" -> "construção".
-     Corre sempre, nos dois formatos, porque um modelo lê "cons- trução" como
-     duas palavras inexistentes. Inclui o hífen suave (U+00AD), invisível mas
-     presente em vários PDFs.
-
-     Limitação assumida: compostos legitimamente hifenizados que caem no fim da
-     linha ("guarda-chuva") ficam juntos ("guardachuva"). Distinguir os dois
-     casos exigiria um dicionário, que este ficheiro não carrega. */
-  function juntarHifens(t){
-    return t.replace(/­/g,'')
-            .replace(/([A-Za-zÀ-ÿ])[-‐‑][ \t]*\n[ \t]*([a-zà-ÿ])/g,'$1$2');
-  }
-
   function joinParagraphs(t){
-    return t.replace(/([^\n.!?:;•\-–—"'”’)\]])\n(?=[a-zà-ÿ0-9(“"'])/g,'$1 ');
+    return t.replace(/([^\n.!?:;•\-–—\u00AD\u2010\u2011"'”’)\]])\n(?=[a-zà-ÿ0-9(“"'])/g,'$1 ');
   }
   function trimText(t){
     return t.replace(/[ \t\u00A0]{3,}/g,'  ').replace(/ *\n */g,'\n')
@@ -5405,7 +5452,7 @@ var Tubo = (function () {
   var PDF_AJUSTES='pdfia.pdfOpcoes', PDF_CAIXAS=['optParas','optPages','optTrim','optBordas'];
   function opcoesPDF(){
     var ocr=document.getElementById('optOcr').checked;
-    var op={formato:currentFormat(),blocos:blocoAlvoAtual(),ocr:ocr,ocrMisto:ocr&&document.getElementById('optOcrMisto').checked,colunas:document.getElementById('optColunas').checked};
+    var op={formato:currentFormat(),blocos:blocoAlvoAtual(),ocr:ocr,ocrMisto:ocr&&document.getElementById('optOcrMisto').checked,hifens:Hifens.modo(document.getElementById('optHifens').value),colunas:document.getElementById('optColunas').checked};
     PDF_CAIXAS.forEach(function(id){op[id]=document.getElementById(id).checked;});
     return op;
   }
@@ -5425,13 +5472,20 @@ var Tubo = (function () {
       if(op.formato==='txt'||op.formato==='md') document.querySelector('input[name=fmt][value="'+op.formato+'"]').checked=true;
       PDF_CAIXAS.forEach(function(id){if(typeof op[id]==='boolean')document.getElementById(id).checked=op[id];});
       if([0,8000,32000,100000].indexOf(op.blocos)>=0)document.getElementById('blocos').value=String(op.blocos);
+      document.getElementById('optHifens').value=Hifens.modo(op.hifens);
     }
-    PDF_CAIXAS.concat(['blocos']).forEach(function(id){document.getElementById(id).addEventListener('change',guardar);});
+    PDF_CAIXAS.concat(['blocos','optHifens']).forEach(function(id){document.getElementById(id).addEventListener('change',guardar);});
     document.querySelectorAll('input[name=fmt]').forEach(function(el){el.addEventListener('change',guardar);});
+    document.getElementById('pdfSemLimpeza').addEventListener('click',function(){
+      PDF_CAIXAS.forEach(function(id){document.getElementById(id).checked=false;});
+      document.querySelector('input[name=fmt][value=txt]').checked=true;
+      document.getElementById('blocos').value='0';document.getElementById('optHifens').value='original';
+      ocrEl.checked=false;sincronizarOcr();document.getElementById('optColunas').checked=false;guardar();
+    });
     document.getElementById('pdfPadrao').addEventListener('click',function(){
       PDF_CAIXAS.forEach(function(id){var el=document.getElementById(id);el.checked=el.defaultChecked;});
       document.querySelector('input[name=fmt][value=txt]').checked=true;
-      document.getElementById('blocos').value='0';
+      document.getElementById('blocos').value='0';document.getElementById('optHifens').value='conservador';
       document.getElementById('pages').value='';
       document.getElementById('optOcr').checked=false;sincronizarOcr();
       document.getElementById('optColunas').checked=false;
@@ -5548,8 +5602,9 @@ var Tubo = (function () {
     });
   }
 
-  var zonasColunas=0;
+  var zonasColunas=0,hifenStatsUltimo=null;
   function build(pagesData,op){
+    hifenStatsUltimo=Hifens.stats(op.hifens);
     var wantPages=op.optPages,
         wantParas=op.optParas,
         wantTrim=op.optTrim,
@@ -5564,16 +5619,12 @@ var Tubo = (function () {
       return {n:p.n,lines:r.lines};
     });
     if(op.formato==='md'){
-      var md=ToMarkdown.convert(pagesData,{pageMarks:wantPages});
-      // Palavras cortadas por hífen atravessam também o markdown: uma IA lê
-      // "cons- trução" como duas palavras. Aqui juntam-se sempre.
-      md=juntarHifens(md);
+      var md=ToMarkdown.convert(pagesData,{pageMarks:wantPages,hifens:op.hifens,hifenStats:hifenStatsUltimo});
       return wantTrim?md.replace(/\n{3,}/g,'\n\n').replace(/^\s+|\s+$/g,''):md;
     }
 
     var text=pagesData.map(function(p){
-      var body=p.lines.map(function(l){return l.text;}).join('\n');
-      body=juntarHifens(body);
+      var body=Hifens.reconstruir(p.lines,op.hifens,hifenStatsUltimo);
       if(wantParas) body=joinParagraphs(body);
       return wantPages?('[página '+p.n+']\n'+body):body;
     }).join('\n\n');
@@ -5752,7 +5803,7 @@ var Tubo = (function () {
     faixas.push(a===b?String(a):a+'–'+b);
     return faixas.length>80?faixas.slice(0,80).join(', ')+' … ('+ns.length+' páginas no total)':faixas.join(', ');
   }
-  function provenienciaPDF(res,ocrInfo,wanted,avisosLeitura){
+  function provenienciaPDF(res,ocrInfo,wanted,avisosLeitura,hifens){
     var linhas=[], nums=res.pages.map(function(p){return p.n;}), parcial=!!res.cancelado||avisosLeitura.length>0;
     if(wanted){
       linhas.push('Páginas solicitadas: '+paginasEmFaixas(Array.from(wanted))+'; documento com '+res.numPages+' página(s).');
@@ -5788,6 +5839,11 @@ var Tubo = (function () {
       linhas.push('Há falhas de leitura; a extração pode estar incompleta:');
       avisosLeitura.forEach(function(l){linhas.push(Nomes.meta(l));});
     }
+    if(hifens){
+      if(hifens.mantidos)linhas.push('Hífens visíveis preservados em '+hifens.mantidos+' quebra(s) reunida(s). Podem ser compostos ou divisões tipográficas; confira o original.');
+      if(hifens.suaves)linhas.push('Hífen suave (discricionário) retirado em '+hifens.suaves+' quebra(s) reunida(s).');
+      if(hifens.heuristicos)linhas.push('Atenção: '+hifens.heuristicos+' hífen(s) visível(is) removido(s) pela heurística escolhida. Não confirma ortografia; revise compostos e termos técnicos.');
+    }
     var nota=linhas.length?'[NOTA DO PDF → IA — informações da extração, não fazem parte do texto original]\n'+linhas.join('\n')+'\n[FIM DA NOTA DO PDF → IA]':'';
     return {nota:nota,parcial:parcial};
   }
@@ -5798,7 +5854,7 @@ var Tubo = (function () {
     var avisosLeitura=res.pages.filter(function(p){return p.falhas&&p.falhas.length;}).map(function(p){return "Página "+p.n+": "+Array.from(new Set(p.falhas)).join(" ");});
     var caracteresExtraidos=semTexto?0:text.length,palavrasExtraidas=semTexto?0:text.trim().split(/\s+/).length;
     if(semTexto) text=avisosLeitura.length?'Nenhum texto pôde ser extraído. Existem falhas de leitura; confira o arquivo original.':'Nenhum texto pôde ser extraído deste PDF. Confira se é uma página escaneada; tente a opção OCR local e revise o resultado.';
-    var origem=provenienciaPDF(res,ocrInfo,wanted,avisosLeitura);
+    var origem=provenienciaPDF(res,ocrInfo,wanted,avisosLeitura,hifenStatsUltimo);
     if(origem.nota)text+='\n\n'+origem.nota;
     var limpas=bordasRemovidas;          // build() acabou de o calcular
     var chars=caracteresExtraidos,
