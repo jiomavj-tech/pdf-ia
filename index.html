@@ -223,7 +223,16 @@
   .busca-botoes button[disabled]{opacity:.45;cursor:default}
   .busca-status{font-size:13px;color:var(--muted);margin:0;min-height:1.5em;overflow-wrap:anywhere}
   .busca-lote{margin-top:12px;background:var(--sheet);border:1px solid var(--line);border-radius:2px}
-  .busca-lote:empty{display:none}
+  .busca-lote:empty,.selecao-exportacao:empty{display:none}
+  .selecao-exportacao{margin-top:12px;background:var(--sheet);border:1px solid var(--line);border-radius:2px;padding:0 18px;min-width:0}
+  .selecao-exportacao summary{cursor:pointer;font-weight:600;min-height:44px;padding:12px 0;font-size:14px}
+  .selecao-exportacao summary:focus-visible,.selecao-exportacao input:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+  .selecao-exportacao p{font-size:13px;color:var(--muted);margin:0 0 8px}
+  .selecao-exportacao .selecao-acoes{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
+  .selecao-exportacao button{min-height:44px}
+  .selecao-exportacao .selecao-lista{max-height:260px;overflow:auto;margin:0 0 12px;padding:0;list-style:none}
+  .selecao-exportacao label{display:flex;align-items:center;min-height:44px;gap:8px;padding:6px 0;font-size:13px;overflow-wrap:anywhere}
+  .selecao-exportacao input{width:20px;height:20px;accent-color:var(--ink);flex:none}
   .busca-trecho{font-family:var(--mono);font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:12em;overflow:auto;
     padding:10px;border:1px solid var(--line);background:var(--canvas);color:var(--ink);min-width:0}
   .busca-trecho[hidden],.busca-manual[hidden]{display:none}
@@ -644,6 +653,7 @@
     </div>
   </div>
 
+  <div class="selecao-exportacao" id="selecaoPDF"></div>
   <div class="busca-lote" id="buscaLotePDF"></div>
   <div class="results" id="results"></div>
   </div><!-- /painel-pdf -->
@@ -806,6 +816,7 @@
       </div>
     </div>
 
+    <div class="selecao-exportacao" id="selecaoYT"></div>
     <div class="busca-lote" id="buscaLoteYT"></div>
     <div class="results" id="ytResults"></div>
   </div><!-- /painel-yt -->
@@ -917,7 +928,7 @@
     <p>O leitor de PDF e o de legendas estão embutidos neste arquivo: PDFs e transcrições coladas nunca saem do seu computador, e tudo funciona em modo avião. Há duas exceções, ambas opcionais e ambas desligadas de origem: o repetidor do separador profissional, e o leitor de páginas escaneadas, que da primeira vez baixa ~5&nbsp;MB deste mesmo site. Nem um nem outro envia o que você abriu — e enquanto não os ligar, não há requisição de rede nenhuma.</p>
     <p>No .md, endereços e marcação do texto extraído ficam literais; somente os links da fonte YouTube reconhecida são clicáveis. O .txt mantém o texto extraído. PDFs protegidos só são convertidos se a abertura por usuário e a permissão geral de extração estiverem confirmadas; OCR não contorna restrições. Só a árvore de páginas da referência cruzada atual é lida; PDFs com índice atual incerto devem ser exportados novamente por quem tem autorização. Páginas com anotação explícita de ocultação (/Redact) são omitidas; isso não verifica se um PDF está anonimizado. Renderizadores externos podem interpretar Markdown de outras formas. A estimativa de tokens usa a média de ~4 caracteres por token; linhas Markdown com marcação literal protegida podem gerar blocos acima do alvo. PDFs escaneados não têm texto embutido: para esses, ligue «Ler páginas escaneadas» nas opções.</p>
     <p class="direitos">© 2026 Jeovani · Todos os direitos reservados. Usar é livre; copiar, redistribuir, hospedar ou vender exige autorização.
-      <span class="versao">versão <b id="versaoApp">50</b><span id="versaoEstado"></span></span></p>
+      <span class="versao">versão <b id="versaoApp">51</b><span id="versaoEstado"></span></span></p>
   </footer>
 
   <div class="avisos" id="avisos" role="status" aria-live="polite" aria-atomic="false"></div>
@@ -6376,7 +6387,7 @@ var Tubo = (function () {
     });
   }
 
-  var batchResults=[], pdfLoteOp=null, pdfLoteParcial=false, pdfLoteTotal=0;
+  var batchResults=[], pdfLoteOp=null, pdfLoteParcial=false, pdfLoteTotal=0,selecaoPDF=null;
 
   /* Avisos de ação. O navegador NÃO informa a página do caminho onde guardou
      um ficheiro, nem se a gravação terminou — é uma barreira de privacidade,
@@ -6440,6 +6451,7 @@ var Tubo = (function () {
   function refreshBatch(){
     var bar=document.getElementById('batch');
     anexarBuscaLote(document.getElementById('buscaLotePDF'),batchResults,pdfLoteParcial);
+    selecaoPDF=montarSelecaoExportacao(document.getElementById('selecaoPDF'),batchResults,pdfLoteParcial,pdfLoteTotal,document.getElementById('btnZip'),document.getElementById('btnJoin'));
     if(batchResults.length<2){ bar.hidden=true; return; }
     var chars=batchResults.reduce(function(n,r){return n+r.text.length;},0);
     document.getElementById('batchCount').textContent=
@@ -6481,6 +6493,47 @@ var Tubo = (function () {
     }catch(e){ return false; }
   }
 
+  function montarSelecaoExportacao(container,fontes,parcial,totalConversao,zip,join){
+    container.replaceChildren();
+    var escolhidos=new Set(fontes.map(function(_,i){return i;})),n=fontes.length,checks=[];
+    var marca=document.createElement("details"),summary=document.createElement("summary");
+    var desc=document.createElement("p");desc.setAttribute("role","status");desc.setAttribute("aria-live","polite");
+    var acoes=document.createElement("div");acoes.className="selecao-acoes";
+    var todos=document.createElement("button"),nenhum=document.createElement("button");
+    todos.type=nenhum.type="button";todos.className=nenhum.className="ghost";todos.textContent="Marcar todos";nenhum.textContent="Desmarcar todos";
+    acoes.append(todos,nenhum);
+    var lista=document.createElement("ul");lista.className="selecao-lista";
+    fontes.forEach(function(f,i){
+      var li=document.createElement("li"),label=document.createElement("label"),check=document.createElement("input");
+      check.type="checkbox";check.checked=true;checks.push(check);
+      var nome=document.createElement("span");nome.textContent=(i+1)+". "+f.name+(f.origemNome&&f.origemNome!==f.name?" (origem: "+f.origemNome+")":"")+(f.parcial?" · leitura parcial":"");
+      label.append(check,nome);li.appendChild(label);lista.appendChild(li);
+      check.addEventListener("change",function(){if(check.checked)escolhidos.add(i);else escolhidos.delete(i);atualizar();});
+    });
+    function atualizar(){
+      var q=escolhidos.size;
+      summary.textContent="Selecionar para exportar ("+q+" de "+n+" resultados)";
+      desc.textContent=q+" de "+n+" resultados convertidos selecionados. "+(parcial?"Lote original parcial ("+n+" de "+totalConversao+" arquivos com resultado); confira as notas. ":"")+
+        (q===n?"Todos serão exportados.":q===0?"Marque pelo menos um para exportar.":"Apenas os marcados sairão no ZIP ou conjunto; os demais permanecem abaixo.");
+      todos.disabled=q===n;nenhum.disabled=q===0;
+      zip.disabled=q===0||zip.dataset.exportando==="1";
+      join.disabled=q===0||join.dataset.exportando==="1";
+      if(zip.dataset.exportando!=="1")zip.textContent=q===n?"Baixar todos (.zip)":"Baixar seleção (.zip)";
+      if(join.dataset.exportando!=="1")join.textContent=q===n?"Juntar num ficheiro só":"Juntar seleção";
+    }
+    function marcar(v){checks.forEach(function(c,i){c.checked=v;if(v)escolhidos.add(i);else escolhidos.delete(i);});atualizar();}
+    todos.addEventListener("click",function(){marcar(true);});nenhum.addEventListener("click",function(){marcar(false);});
+    marca.append(summary,desc,acoes,lista);if(n>=2)container.appendChild(marca);
+    atualizar();
+    return {atualizar:atualizar,snapshot:function(){
+      return {itens:fontes.filter(function(_,i){return escolhidos.has(i);}),convertidos:n,totalConversao:totalConversao,parcial:parcial,filtrada:escolhidos.size<n};
+    }};
+  }
+  function notaSelecao(sel){
+    return '[NOTA DO PDF → IA — seleção de resultados para exportação]\n'+sel.itens.length+' de '+sel.convertidos+' resultados convertidos foram selecionados para este arquivo; os demais não estão incluídos por escolha do usuário. '+(sel.parcial?'O lote original foi parcial ('+sel.convertidos+' de '+sel.totalConversao+' arquivos com resultado); confira as notas e o original.':'O lote original foi concluído.')+'\n[FIM DA NOTA DO PDF → IA]';
+  }
+  function comecarExportacao(b){b.dataset.exportando="1";b.disabled=true;b.textContent="A compactar…";}
+  function finalizarExportacao(b,selecao){delete b.dataset.exportando;if(selecao)selecao.atualizar();else b.disabled=false;}
   function anexarBuscaLote(container,fontes,parcial){
     container.replaceChildren();
     if(fontes.length<2||!fontes.some(function(f){return f.text.length;}))return;
@@ -7060,7 +7113,7 @@ var Tubo = (function () {
     desenharFila();
     btnConverter.disabled=true;
     btnCancel.hidden=false; btnCancel.disabled=false; btnCancel.textContent='Cancelar';
-    results.innerHTML=''; batchResults=[]; document.getElementById('batch').hidden=true;document.getElementById('buscaLotePDF').replaceChildren();
+    results.innerHTML=''; batchResults=[]; document.getElementById('batch').hidden=true;document.getElementById('buscaLotePDF').replaceChildren();document.getElementById('selecaoPDF').replaceChildren();selecaoPDF=null;
     progress.hidden=false; progBar.style.width='0%';
 
     var somaTexto=0, avisouMemoria=false, contados=0;
@@ -7138,16 +7191,16 @@ var Tubo = (function () {
     refreshBatch();
   }
 
-  function notaLotePDF(){return '[NOTA DO PDF → IA — lote parcial]\n'+batchResults.length+' arquivo(s) com resultado de '+pdfLoteTotal+' selecionado(s). Alguns podem conter páginas incompletas ou ausentes; confira as notas individuais e o original.\n[FIM DA NOTA DO PDF → IA]';}
+  function notaLotePDF(sel){return '[NOTA DO PDF → IA — lote parcial]\n'+sel.convertidos+' arquivo(s) com resultado de '+sel.totalConversao+' selecionado(s). Alguns podem conter páginas incompletas ou ausentes; confira as notas individuais e o original.\n[FIM DA NOTA DO PDF → IA]';}
 
   document.getElementById('btnZip').addEventListener('click', async function(){
-    var b=this; if(!batchResults.length) return;
-    var label=b.textContent; b.disabled=true; b.textContent='A compactar…';
+    var b=this,sel=selecaoPDF&&selecaoPDF.snapshot();if(!sel||!sel.itens.length||b.dataset.exportando==='1')return;
+    comecarExportacao(b);
     try{
       // Com blocos ligados, cada ficheiro entra no zip já dividido.
-      var parcial=pdfLoteParcial,alvo=pdfLoteOp.blocos;
+      var parcial=sel.parcial,alvo=pdfLoteOp.blocos;
       var paraZip=[];
-      batchResults.forEach(function(r){
+      sel.itens.forEach(function(r){
         var base=r.name.replace(/\.(txt|md)$/,'');
         // Um PDF só de imagens não dá texto. Sem isto entrava no zip um
         // ficheiro de 0 bytes, e depois não se percebia qual falhou nem porquê.
@@ -7161,42 +7214,42 @@ var Tubo = (function () {
         var partes=dividirEmBlocos(r.text, alvo, base, /\.md$/i.test(r.name)?'.md':'.txt');
         if(partes) paraZip=paraZip.concat(partes); else paraZip.push(r);
       });
-      if(parcial)paraZip.unshift({name:'LEIA-ME-lote-parcial.txt',text:notaLotePDF()});
+      if(parcial)paraZip.unshift({name:'LEIA-ME-lote-parcial.txt',text:notaLotePDF(sel)});
+      if(sel.filtrada)paraZip.unshift({name:'LEIA-ME-selecao.txt',text:notaSelecao(sel)});
       var blob=await MakeZip.makeZip(paraZip,function(feito,total){
         b.textContent='A compactar… '+(feito+1)+'/'+total;
       });
-      baixarBlob('pdf-convertidos-'+(parcial?'parcial-':'')+new Date().toISOString().slice(0,10)+'.zip', blob);
-      b.textContent='Pronto'; setTimeout(function(){b.textContent=label;},1800);
+      baixarBlob('pdf-convertidos-'+(sel.filtrada?'selecao-':'')+(parcial?'parcial-':'')+new Date().toISOString().slice(0,10)+'.zip', blob);
     }catch(e){
-      b.textContent=label;
       aviso('O .zip não foi gerado', e.message||'erro desconhecido', true);
     }
-    b.disabled=false;
+    finalizarExportacao(b,selecaoPDF);
   });
 
   document.getElementById('btnJoin').addEventListener('click', async function(){
-    if(!batchResults.length) return;
-    var md=pdfLoteOp.formato==='md', ext=md?'.md':'.txt', base=pdfLoteParcial?'documentos-juntos-parcial':'documentos-juntos';
-    var joined=batchResults.map(function(r){
+    var sel=selecaoPDF&&selecaoPDF.snapshot();if(!sel||!sel.itens.length||this.dataset.exportando==='1')return;
+    var md=pdfLoteOp.formato==='md', ext=md?'.md':'.txt', base='documentos-juntos'+(sel.filtrada?'-selecao':'')+(sel.parcial?'-parcial':'');
+    var joined=sel.itens.map(function(r){
       var titulo=r.name.replace(/\.(txt|md)$/,'');
       return md ? ('# '+Nomes.markdown(titulo)+'\n\n'+r.text) : ('===== '+titulo+' =====\n\n'+r.text);
     }).join('\n\n');
 
-    if(pdfLoteParcial)joined=notaLotePDF()+'\n\n'+joined;
+    if(sel.parcial)joined=notaLotePDF(sel)+'\n\n'+joined;
+    if(sel.filtrada)joined=notaSelecao(sel)+'\n\n'+joined;
 
     // Juntar tudo é justamente o caso que estoura a janela do modelo: se a
     // divisão em blocos estiver ligada, o ficheiro único sai já repartido.
     var partes=dividirEmBlocos(joined,pdfLoteOp.blocos,base,ext);
     if(!partes){ download(base+ext,joined); return; }
 
-    var b=this, rot=b.textContent; b.disabled=true; b.textContent='A compactar…';
+    var b=this;comecarExportacao(b);
     try{
       var blob=await MakeZip.makeZip(partes);
       baixarBlob(base+'-blocos.zip',blob);
     }catch(e){
       aviso('Os blocos não foram compactados', e.message||'erro desconhecido', true);
     }
-    b.textContent=rot; b.disabled=false;
+    finalizarExportacao(b,selecaoPDF);
   });
 
   btnConverter.addEventListener('click',function(){ run(fila.slice()); });
@@ -7213,7 +7266,7 @@ var Tubo = (function () {
     if(aRodar||aImportar) return;
     fila=[]; desenharFila();
     results.innerHTML=''; batchResults=[];pdfLoteParcial=false;pdfLoteTotal=0;
-    document.getElementById('batch').hidden=true;document.getElementById('buscaLotePDF').replaceChildren();
+    document.getElementById('batch').hidden=true;document.getElementById('buscaLotePDF').replaceChildren();document.getElementById('selecaoPDF').replaceChildren();selecaoPDF=null;
   });
 
   // Partilha o endereço da página: WhatsApp, e-mail ou copiar o link.
@@ -7595,7 +7648,7 @@ var Tubo = (function () {
 
   /* ---------- lote de vídeos ---------- */
 
-  var ytLote = [], ytSeq = 0, ytResultados = [], ytARodar = false, ytImportando=false, ytCancelado=false, ytParcial=false;
+  var ytLote = [], ytSeq = 0, ytResultados = [], ytARodar = false, ytImportando=false, ytCancelado=false, ytParcial=false,ytLoteTotal=0,selecaoYT=null;
   var ytLoteEl = $('ytLote'), ytListaEl = $('ytLista'), ytResumoEl = $('ytResumo'),
       ytAvisoEl = $('ytAviso'), ytResultsEl = $('ytResults'),
       ytProg = $('ytProgress'), ytProgTxt = $('ytProgressText'), ytProgBar = $('ytProgressBar');
@@ -8197,10 +8250,10 @@ var Tubo = (function () {
 
   $('ytLimparLote').addEventListener('click', function () {
     if (ytARodar||ytImportando) return;
-    ytLote = []; ytResultados = [];ytParcial=false;
+    ytLote = []; ytResultados = [];ytParcial=false;ytLoteTotal=0;
     desenharLote();
     ytResultsEl.innerHTML = '';
-    $('ytBatch').hidden = true;$('buscaLoteYT').replaceChildren();
+    $('ytBatch').hidden = true;$('buscaLoteYT').replaceChildren();$('selecaoYT').replaceChildren();selecaoYT=null;
   });
 
   /* ---------- conversão ---------- */
@@ -8363,6 +8416,7 @@ var Tubo = (function () {
   function refrescarLoteYT() {
     var bar = $('ytBatch');
     anexarBuscaLote($('buscaLoteYT'),ytResultados,ytParcial);
+    selecaoYT=montarSelecaoExportacao($('selecaoYT'),ytResultados,ytParcial,ytLoteTotal,$('ytZip'),$('ytJoin'));
     if (ytResultados.length < 2) { bar.hidden = true; return; }
     var chars = ytResultados.reduce(function (n, r) { return n + r.text.length; }, 0);
     $('ytBatchCount').textContent =
@@ -8376,8 +8430,8 @@ var Tubo = (function () {
 
     var op={formato:formatoYT(),blocos:ytBlocosAtual(),perfil:ytPerfilAtual(),pro:ajustesPro()}; ytLoteOp=op;
     prontos=prontos.map(function(it){return Object.assign({},it);});
-    ytARodar = true;ytParcial=false;comecarLocalYT();
-    ytResultsEl.innerHTML = ''; ytResultados = []; $('ytBatch').hidden = true;$('buscaLoteYT').replaceChildren();
+    ytARodar = true;ytParcial=false;ytLoteTotal=prontos.length;comecarLocalYT();
+    ytResultsEl.innerHTML = ''; ytResultados = []; $('ytBatch').hidden = true;$('buscaLoteYT').replaceChildren();$('selecaoYT').replaceChildren();selecaoYT=null;
 
     for (var i = 0; i < prontos.length; i++) {
       if(ytCancelado)break;
@@ -8408,39 +8462,38 @@ var Tubo = (function () {
   });
 
   $('ytZip').addEventListener('click', async function () {
-    var b = this; if (!ytResultados.length) return;
-    var rot = b.textContent; b.disabled = true; b.textContent = 'A compactar…';
+    var b=this,sel=selecaoYT&&selecaoYT.snapshot();if(!sel||!sel.itens.length||b.dataset.exportando==='1')return;
+    comecarExportacao(b);
     try {
-      var parcial=ytParcial, alvo = ytLoteOp.blocos, ext = ytLoteOp.formato === 'txt' ? '.txt' : '.md', paraZip = [];
-      ytResultados.forEach(function (r) {
+      var parcial=sel.parcial, alvo = ytLoteOp.blocos, ext = ytLoteOp.formato === 'txt' ? '.txt' : '.md', paraZip = [];
+      sel.itens.forEach(function (r) {
         var base = r.name.replace(/\.(md|txt)$/, '');
         var partes = dividirEmBlocos(r.text, alvo, base, ext);
         if (partes) paraZip = paraZip.concat(partes); else paraZip.push(r);
       });
+      if(sel.filtrada)paraZip.unshift({name:'LEIA-ME-selecao.txt',text:notaSelecao(sel)});
       var blob = await MakeZip.makeZip(paraZip, function (feito, total) {
         b.textContent = 'A compactar… ' + (feito + 1) + '/' + total;
       });
-      baixarBlob('transcricoes-'+(parcial?'parcial-':'') + new Date().toISOString().slice(0, 10) + '.zip', blob);
-      b.textContent = 'Pronto'; setTimeout(function () { b.textContent = rot; }, 1800);
+      baixarBlob('transcricoes-'+(sel.filtrada?'selecao-':'')+(parcial?'parcial-':'') + new Date().toISOString().slice(0, 10) + '.zip', blob);
     } catch (e) {
-      b.textContent = rot;
       aviso('O .zip não foi gerado', e.message || 'erro desconhecido', true);
     }
-    b.disabled = false;
+    finalizarExportacao(b,selecaoYT);
   });
 
   $('ytJoin').addEventListener('click', async function () {
-    if (!ytResultados.length) return;
+    var sel=selecaoYT&&selecaoYT.snapshot();if(!sel||!sel.itens.length||this.dataset.exportando==='1')return;
     /* Um ficheiro só com vários vídeos não pode levar seis cabeçalhos YAML: só o
        primeiro seria lido. Por isso aqui os cabeçalhos saem e cada vídeo entra
        como uma secção, com o seu próprio título. */
-    var juntos = ytResultados.map(function (r) {
+    var juntos = sel.itens.map(function (r) {
       return r.text.replace(/^---\n[\s\S]*?\n---\n+/, '');
     }).join('\n\n---\n\n');
-    var parcial=ytParcial, base=parcial?'playlist-parcial':'playlist';
-    var cabeca = (parcial?'# Playlist parcialmente convertida':'# Playlist convertida')+'\n\n_' + ytResultados.length +
+    var parcial=sel.parcial, base='playlist'+(sel.filtrada?'-selecao':'')+(parcial?'-parcial':'');
+    var cabeca = (sel.filtrada?'# Playlist — seleção de resultados':parcial?'# Playlist parcialmente convertida':'# Playlist convertida')+'\n\n_' + sel.itens.length +
       ' vídeos · gerado em ' + new Date().toISOString().slice(0, 10) + '_\n\n';
-    juntos = cabeca + juntos;
+    juntos = cabeca + (sel.filtrada?notaSelecao(sel)+'\n\n':'') + juntos;
 
     var ext = ytLoteOp.formato === 'txt' ? '.txt' : '.md';
     var partes = dividirEmBlocos(juntos, ytLoteOp.blocos,base,ext);
@@ -8449,12 +8502,12 @@ var Tubo = (function () {
                ext === '.txt' ? 'text/plain;charset=utf-8' : 'text/markdown;charset=utf-8');
       return;
     }
-    var b = this, rot = b.textContent; b.disabled = true; b.textContent = 'A compactar…';
+    var b=this;comecarExportacao(b);
     try {
       var blob = await MakeZip.makeZip(partes);
       baixarBlob(base+'-blocos.zip', blob);
     } catch (e) { aviso('Os blocos não foram compactados', e.message || 'erro desconhecido', true); }
-    b.textContent = rot; b.disabled = false;
+    finalizarExportacao(b,selecaoYT);
   });
 
   desenharLote();
