@@ -254,6 +254,8 @@
   footer{margin-top:56px;border-top:1px solid var(--line);padding-top:16px;
          font-size:13px;color:var(--muted);max-width:62ch}
   footer p{margin:0 0 8px}
+  footer details{margin:0 0 8px}
+  footer details>summary{cursor:pointer;font-weight:600;min-height:44px;padding:12px 0;color:var(--ink)}
   .direitos{margin-top:14px;padding-top:12px;border-top:1px solid var(--line);
             font-size:12px;color:var(--muted)}
   .versao{display:inline-block;margin-left:6px;font-family:var(--mono);font-size:11px}
@@ -920,17 +922,23 @@
         <button type="button" id="proApagar" class="ghost">Apagar</button>
       </div>
       <p class="yt-ajuda"><code>{url}</code> é trocado pelo endereço do vídeo. O repetidor tem de
-        devolver texto de legenda ou JSON compatível. Respostas com erro, redirecionamento, formato inválido ou acima dos limites são rejeitadas. Cada pedido pode ser cancelado e tem limite de 30 segundos.
+        devolver texto de legenda ou JSON compatível. Não inclua senhas ou chaves secretas neste endereço. Respostas com erro, redirecionamento, formato inválido ou acima dos limites são rejeitadas. Cada pedido pode ser cancelado e tem limite de 30 segundos.
         <span class="pro-guardado" id="proEstado"></span></p>
     </div>
 
   </div><!-- /painel-pro -->
 
   <footer>
-    <p>O leitor de PDF e o de legendas estão embutidos neste arquivo: PDFs e transcrições coladas nunca saem do seu computador, e tudo funciona em modo avião. Há duas exceções, ambas opcionais e ambas desligadas de origem: o repetidor do separador profissional, e o leitor de páginas escaneadas, que da primeira vez baixa ~5&nbsp;MB deste mesmo site. Nem um nem outro envia o que você abriu — e enquanto não os ligar, não há requisição de rede nenhuma.</p>
-    <p>No .md, endereços e marcação do texto extraído ficam literais; somente os links da fonte YouTube reconhecida são clicáveis. O .txt mantém o texto extraído. PDFs protegidos só são convertidos se a abertura por usuário e a permissão geral de extração estiverem confirmadas; OCR não contorna restrições. Só a árvore de páginas da referência cruzada atual é lida; PDFs com índice atual incerto devem ser exportados novamente por quem tem autorização. Páginas com anotação explícita de ocultação (/Redact), uso de camada opcional, CropBox reduzido ou texto usado como recorte (Tr 7) com visibilidade não confirmada são omitidas; isso não verifica se um PDF está anonimizado. Renderizadores externos podem interpretar Markdown de outras formas. A estimativa de tokens usa a média de ~4 caracteres por token; linhas Markdown com marcação literal protegida podem gerar blocos acima do alvo. PDFs escaneados não têm texto embutido: para esses, ligue «Ler páginas escaneadas» nas opções.</p>
+    <p><b>Seus documentos ficam no aparelho.</b> A conversão de PDFs e transcrições importadas não faz upload. Os arquivos, textos, buscas e resultados da fila ficam somente nesta aba; baixe ou copie o que quiser guardar antes de fechar ou atualizar.</p>
+    <details id="limitesPrivacidade">
+      <summary>Privacidade, modo offline e limites</summary>
+      <p>Ao abrir online, o navegador pode buscar o app e suas atualizações. Depois de carregar e guardar o app, a conversão comum funciona em modo avião. O OCR opcional baixa seu leitor e modelo de português (~5&nbsp;MB) deste mesmo site na primeira utilização; confira o texto reconhecido.</p>
+      <p>O repetidor opcional só envia ao serviço escolhido o endereço YouTube confirmado e o idioma quando você pede Busca ou abre uma playlist pelo repetidor. Não envia seus PDFs, transcrições importadas ou resultados. Abrir links leva a outros sites. Preferências do app ficam no navegador; não coloque senhas ou chaves secretas no endereço do repetidor.</p>
+      <p>No .md, endereços e marcação do texto extraído ficam literais; somente links da fonte YouTube reconhecida são clicáveis. O .txt mantém o texto extraído. Renderizadores externos podem interpretar Markdown de outras formas. A estimativa usa cerca de 4 caracteres por token; proteção de marcação literal pode deixar um bloco acima do alvo.</p>
+      <p>PDFs protegidos só são convertidos se a abertura por usuário e a permissão geral de extração estiverem confirmadas; OCR não contorna restrições. Só a árvore de páginas da referência cruzada atual é lida. Alguns casos de ocultação explícita, camadas opcionais, CropBox, recorte de texto (Tr 7) e extensão declarada fora de BBox de formulário levam à omissão da página com nota. <b>Não é um verificador de anonimização ou da aparência visível.</b> Use uma cópia autorizada com apenas o conteúdo visível incorporado e conferido quando houver material sigiloso ou ocultado. Confira a conversão no original.</p>
+    </details>
     <p class="direitos">© 2026 Jeovani · Todos os direitos reservados. Usar é livre; copiar, redistribuir, hospedar ou vender exige autorização.
-      <span class="versao">versão <b id="versaoApp">67</b><span id="versaoEstado"></span></span></p>
+      <span class="versao">versão <b id="versaoApp">68</b><span id="versaoEstado"></span></span></p>
   </footer>
 
   <div class="avisos" id="avisos" role="status" aria-live="polite" aria-atomic="false"></div>
@@ -8187,7 +8195,7 @@ var Tubo = (function () {
           if(!novo || !navigator.serviceWorker.controller) return;
           var estado=document.getElementById('versaoEstado');
           if(!estado) return;
-          estado.innerHTML=' · <span class="nova">há uma versão nova: feche e reabra a aplicação</span>';
+          estado.innerHTML=' · <span class="nova">há uma versão nova: guarde resultados e rascunhos antes de fechar e reabrir</span>';
         }
 
         reg.addEventListener('updatefound',vigiar);

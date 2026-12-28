@@ -16,78 +16,48 @@ devolve cabeçalho CORS nenhum, e o endereço antigo de legendas
 assinados. Qualquer navegador bloqueia as duas coisas. Um serviço do lado do
 servidor não tem essa limitação, e é ele que devolve o CORS.
 
-## Antes de instalar, leia isto
+## Antes de configurar, leia isto
 
-**O YouTube trata pedidos vindos de datacenter como robôs.** Responde
-`LOGIN_REQUIRED` — «faça login para confirmar que você não é um bot» — a uma
-parte dos pedidos, e a proporção piora quanto mais se pede do mesmo endereço.
+O repetidor é opcional. A interface atual só aceita URL HTTPS válida,
+sem credencial embutida, e só faz busca quando a pessoa pede explicitamente.
+O pedido contém a URL YouTube canônica escolhida e idioma, não documentos
+ou transcrições já importadas. O serviço configurado recebe esses dados;
+considere sua política de privacidade e autorização de acesso às legendas.
 
-Medido a partir de uma máquina de nuvem, com pausa de 8 s entre pedidos e vídeos
-diferentes: **4 em 6**. Martelando o mesmo vídeo de 2 em 2 segundos: **3 em 10**.
+O acesso às legendas pode falhar se o provedor não as disponibilizar ou negar
+o pedido. O serviço histórico usa vários clientes e cache; isso não garante
+disponibilidade. O conversor informa falhas, oferece cancelamento e limita
+cada pedido. A conversão local não depende do repetidor.
 
-O repetidor faz o que dá para reduzir isso:
-
-- **Vários clientes em cadeia** — tenta a API interna como iOS, depois Android,
-  depois Android VR, e só então lê a página `/watch`. Qual deles passa muda ao
-  longo do dia.
-- **Cache de 24 h** — uma legenda já obtida não é pedida outra vez. Converter a
-  mesma playlist duas vezes não volta a arriscar bloqueio.
-- **Cookie opcional** — com a sessão de uma conta, passa quase sempre.
-
-Mesmo assim, conte com «tente outra vez» de vez em quando. O app diz qual vídeo
-falhou e porquê, e o botão **Buscar todas** pode ser carregado de novo: os que já
-têm legenda não são pedidos outra vez.
-
-**Se falhar muito, corra o repetidor em casa** (ver abaixo). A ligação doméstica
-não sofre do mesmo problema na mesma medida.
-
-## Correr no seu computador
-
-Não precisa de conta em lado nenhum e é o caminho mais fiável.
+## Correr no seu computador (desenvolvimento)
 
 ```bash
 node repetidor/local.mjs
 ```
 
-No app, separador **Nível profissional**, campo do repetidor:
+O script escuta **HTTP no loopback** (`127.0.0.1:8787`). É mantido para
+desenvolvimento e **não é aceito diretamente pela interface atual**, que
+exige HTTPS. Não desative a segurança do navegador nem exponha o servidor
+local para contornar essa restrição.
 
-```
-http://127.0.0.1:8787/?url={url}
-```
+## Configuração do Worker existente
 
-O app tem de estar aberto por `http://` ou `https://`. Aberto por `file://` o
-navegador recusa o pedido, porque a origem de um ficheiro local é `null`.
-
-## Publicar no Cloudflare Workers
-
-O plano grátis chega bem (100 mil pedidos por dia).
-
-```bash
-npm install -g wrangler
-wrangler login
-cd repetidor
-wrangler deploy
-```
-
-O `wrangler.toml` já está aqui. No fim ele imprime o endereço; no app, cole:
+A pasta preserva o `wrangler.toml` e o código do Worker. Para operadores que
+já administram uma implantação autorizada, o fluxo de manutenção previsto é
+`wrangler deploy` no diretório `repetidor/`, com conta e ambiente próprios.
+Confira as condições do serviço antes de implantar; não há promessa de
+gratuidade. No app, use apenas o endereço HTTPS autorizado do serviço:
 
 ```
 https://SEU-WORKER.workers.dev/?url={url}
 ```
 
-### Cookie da sessão (opcional, melhora muito)
-
-```bash
-wrangler secret put YT_COOKIE
-```
-
-Cole o cabeçalho `Cookie` de um pedido autenticado ao youtube.com (nas
-ferramentas de programador do navegador, separador Rede). Fica guardado como
-segredo do Worker, nunca no código.
-
-**Pense antes de o fazer.** É a sessão da sua conta: quem tiver o endereço do
-Worker passa a pedir legendas em nome dela. Use uma conta secundária, não a
-principal, e nunca ponha o cookie num repositório.
+O endereço é salvo como preferência no navegador; não inclua senhas ou
+chaves secretas. O código histórico inclui suporte opcional a cookie de
+sessão, mas a conversão de documentos/transcrições não precisa disso.
+Não compartilhe sessões autenticadas nem configure credenciais para
+contornar restrições de acesso. Os testes do conversor usam somente
+respostas simuladas, sem chamar o serviço real.
 
 ## O que devolve
 

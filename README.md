@@ -1,11 +1,18 @@
 # PDF → IA — offline
 
 Converte PDFs e transcrições de vídeo em texto puro (`.txt`) ou Markdown (`.md`)
-**inteiramente dentro do navegador**. Nenhum arquivo é enviado para lugar nenhum: não há
-servidor, não há upload, não há conta.
+**dentro do navegador, sem enviar os arquivos ou transcrições importados**. A conversão
+não requer conta nem servidor de processamento.
 
-É um arquivo HTML só. Dá para usar direto do celular, do computador, ou até em modo avião.
-A única exceção é o OCR de páginas escaneadas, que é opcional e explicada mais abaixo.
+É possível usar no celular ou computador, inclusive em modo avião após carregar e
+guardar o app. Ao abrir online, o navegador pode buscar o aplicativo e atualizações;
+o OCR opcional baixa seu leitor/modelo deste mesmo site na primeira utilização.
+O repetidor opcional envia somente o endereço YouTube confirmado e o idioma mediante
+ação explícita de busca/playlist, nunca os PDFs ou transcrições já importadas.
+Abrir links externos leva aos respectivos sites. Preferências podem ficar no navegador;
+arquivos da fila, rascunhos, consultas e resultados não são persistidos pelo conversor.
+Baixe ou copie o que quiser guardar antes de fechar ou atualizar. Não coloque chaves
+secretas ou senhas no endereço do repetidor.
 
 Três separadores:
 
@@ -55,13 +62,15 @@ e reconhece-a.
 
 A decisão é **por página, não por arquivo**: num contrato com trinta páginas geradas por
 computador e duas assinadas e digitalizadas, só essas duas passam pelo OCR. As outras
-seguem pelo caminho normal, que é exato e instantâneo.
+seguem pelo caminho de extração nativa, normalmente mais rápido. Texto nativo também
+pode ter glifos/ordem de leitura incertos; confira o original.
 
 **Da primeira vez precisa de rede.** O motor e o modelo de português (~5 MB) vêm deste
 mesmo site, da pasta [`ocr/`](ocr/) — nunca de um CDN. Depois de descarregados ficam na
 cache e o OCR passa a funcionar em modo avião como o resto. O documento continua sem sair
 do aparelho: o que desce é o leitor, não sobe nada. Enquanto a opção estiver desligada, ou
-enquanto nenhuma página precisar dela, não há requisição nenhuma.
+enquanto nenhuma página precisar dela, o conversor não solicita recursos OCR.
+A navegação online ainda pode buscar arquivos do aplicativo e verificar atualizações.
 
 **É lento.** Conte alguns segundos por página. Um documento escaneado de cem páginas leva
 minutos, e o botão de cancelar continua a funcionar durante todo esse tempo.
@@ -106,10 +115,11 @@ caracteres — o suficiente para «Página 1 de 6» igualar «Página 5 de 6», 
 frases de corpo que apenas diferem num número. O app diz quantas linhas removeu, e a opção
 pode ser desligada.
 
-**Palavras cortadas por hífen.** `cons-\ntrução` volta a ser `construção`, nos dois
-formatos, incluindo o hífen suave invisível (U+00AD). Assumida uma limitação: compostos
-legitimamente hifenizados que caiam no fim da linha (`guarda-chuva`) ficam juntos —
-distingui-los exigiria um dicionário.
+**Palavras cortadas por hífen.** O padrão conservador mantém hífens visíveis em
+compostos e só junta quebras por hífen suave (U+00AD) quando a geometria permite.
+O modo original mantém hífens e quebras detectadas; o modo heurístico tenta retirar
+hífens de quebra, mas pode confundir um composto verdadeiro com palavra separada.
+Nenhum modo corrige ortografia por adivinhação.
 
 **Divisão em blocos.** Os cortes caem em fronteiras de parágrafo, nunca no meio de uma
 frase, e só se parte à força um parágrafo maior que o bloco inteiro. Cada ficheiro leva no
@@ -134,11 +144,9 @@ Três passos, e o caminho muda conforme o aparelho — o app deteta sozinho.
 2. **Cole na caixa.**
 3. **Escolha `.txt` ou `.md` e converta.**
 
-`.txt` é o padrão porque o destino habitual é alimentar outra IA, e aí cada token conta. Num
-vídeo de 20 minutos: 117 KB de legenda em bruto, 52 mil caracteres de fala, e a saída em
-`.txt` fica em 17,8 mil — **85% menor que a legenda original**, e 13% menor que o `.md`. O
-`.md` vale a pena quando o ficheiro vai ser catalogado, porque leva o cabeçalho YAML e as
-secções por peixe, local e técnica.
+`.txt` é o padrão porque o destino habitual é alimentar outra IA, e aí cada token conta. A economia de tamanho varia com o conteúdo e o formato. O `.md` permite
+metadados YAML e estruturação; as secções por peixe, local e técnica pertencem apenas ao
+perfil de pesca selecionado explicitamente, não ao perfil geral de estudo.
 
 **Colar o link não chega, e isto é uma regra do navegador.** O YouTube proíbe esta página de
 baixar a legenda; o atalho consegue porque roda dentro do YouTube. O campo de link serve para
@@ -197,17 +205,21 @@ assinados. Qualquer página que tente é bloqueada.
 
 Com o **repetidor** ligado (pasta [`repetidor/`](repetidor/)), o fluxo passa a ser colar o
 link → **Buscar** → **Converter**, e um endereço de playlist abre-se sozinho na lista de
-vídeos, cada um já com o título, o canal e a duração certos. Corre no seu computador
-(`node repetidor/local.mjs`) ou no plano grátis do Cloudflare Workers.
+vídeos, quando a resposta traz identificadores e metadados válidos. O aplicativo
+aceita somente endereço HTTPS válido, sem credenciais embutidas, de um repetidor
+autorizado e configurado pelo usuário. O script de desenvolvimento
+`repetidor/local.mjs` escuta HTTP local e não é aceito diretamente pela interface
+atual. Não é preciso instalar/configurar serviço para importar e converter arquivos.
 
-Enquanto o campo do repetidor estiver vazio — e vem vazio — não há requisição de rede
-nenhuma e o modo avião continua a valer.
+O campo do repetidor vem vazio. Sem ação explícita de busca/playlist, o conversor
+não chama o repetidor; a conversão permanece local. Abrir online pode buscar arquivos
+estáticos do app e atualizações.
 
-Aviso que consta também do [README do repetidor](repetidor/README.md): o YouTube trata
-pedidos vindos de datacenter como robôs e recusa uma parte deles. Medido a partir de uma
-máquina de nuvem, com pausas e vídeos diferentes, **4 em 6**. O repetidor tenta quatro
-caminhos diferentes e guarda em cache o que conseguiu, mas conte com «tente outra vez».
-Correr o repetidor em casa evita quase todo esse problema.
+O [README do repetidor](repetidor/README.md) descreve o serviço existente. A
+disponibilidade de legendas e o acesso pelo provedor podem falhar; a interface
+informa a falha, aplica limites/timeout e permite cancelar. Use legendas que você
+tem autorização para acessar e importar. A conversão local continua disponível
+sem repetidor, sem credenciais e sem depender de um serviço externo.
 
 ## Nível profissional
 
@@ -274,8 +286,10 @@ operadores de texto do content stream, montando as linhas por coordenada.
 Problemas de PDFs reais que ele resolve, todos encontrados em documentos de verdade:
 
 - **Fontes CID sem tabela `ToUnicode`.** Os códigos guardados são índices de glifo, não
-  letras, e o texto sai ilegível. A solução é colher as tabelas `cmap` de outras fontes da
-  mesma família dentro do próprio documento e emprestá-las para traduzir os glifos.
+  letras. O leitor prioriza ToUnicode, CMap Unicode predefinido confirmado ou relação
+  CID→GID/cmap da própria fonte quando inequívoca. Não empresta mapeamentos de outra
+  fonte por semelhança de nome/família; quando não há correspondência confiável, marca
+  o código por � com aviso.
 - **Sobreimpressão.** Alguns PDFs desenham o mesmo texto dezenas de vezes na mesma
   coordenada. Fragmentos repetidos na mesma posição são descartados.
 - **Escala na matriz de texto.** As posições estão no espaço do dispositivo e o avanço do
@@ -290,9 +304,10 @@ Problemas de PDFs reais que ele resolve, todos encontrados em documentos de verd
   triplo dos pontos necessários. Gastava tokens e fazia o índice parecer tabela.
 - **Versalete.** A inicial maior parte a palavra (`L EI DE D ALTON`). A mudança de tamanho
   de letra é a assinatura, e a junção está presa a ela — senão `DO AR` viraria `DOAR`.
-- **PDFs cifrados sem palavra-passe.** A maioria dos PDFs "protegidos" abre em qualquer
-  leitor: a cifra marca restrições de permissões, não esconde conteúdo. Implementa o
-  handler padrão com RC4 (MD5 e RC4 escritos à mão) e AES-128 pela WebCrypto.
+- **PDFs cifrados compatíveis.** O leitor verifica a abertura autorizada por usuário
+  sem palavra-passe e a permissão geral de extração antes de interpretar páginas.
+  RC4 e AES-128 são suportados nas revisões implementadas; permissão proibida ou
+  incerta, senha necessária e formatos não suportados são recusados, sem OCR como atalho.
 
 Num catálogo de 52 páginas, a saída ficou em 96% do volume do `pdftotext` do Poppler,
 com 0,2% de caracteres sem tradução.
@@ -312,15 +327,22 @@ com 0,2% de caracteres sem tradução.
   Pior: uma equação é bidimensional, com numerador sobre denominador, e texto corrido é
   uma linha só — a informação perde-se na conversão. Nenhuma ferramenta de extração
   resolve isto bem; o `pdftotext` sofre do mesmo.
-- **PDFs com palavra-passe a sério** continuam a precisar de ser abertos e gravados sem
-  proteção antes. O mesmo para **AES-256**, que ainda não está implementado — em ambos os
-  casos o app diz qual é o caso, em vez de devolver texto errado.
+- **PDFs com palavra-passe exigida, AES-256 ou extração proibida/incerta** são recusados.
+  Solicite ao responsável pelo documento uma cópia autorizada e compatível com
+  extração; o conversor não tenta senha de proprietário nem contorna restrições.
+- **Aparência, recortes e ocultação.** O conversor não é renderizador PDF integral
+  nem verificador de anonimização. Há verificações delimitadas da árvore atual,
+  Redact explícita, camadas opcionais, CropBox, Tr7 e BBox de formulário, com avisos
+  de omissão quando aplicáveis; não detectam todos os recortes, tarjas e
+  sobreposições, nem autenticam fontes. Para conteúdo sigiloso/ocultado, use uma
+  cópia autorizada com apenas a aparência visível incorporada e conferida.
 - **A legenda tem de entrar por uma das três portas**: o atalho «Pegar do YouTube», um
   ficheiro largado na página, ou colada à mão. A página, sozinha, não consegue buscar nada.
   Expandir um endereço de playlist em vídeos continua a exigir o repetidor.
 - **Com repetidor, o YouTube recusa parte dos pedidos** por virem de datacenter. Não há
-  volta a dar do lado do código; há mitigação (vários clientes, cache, cookie opcional) e
-  há a saída de o correr em casa.
+  promessa de funcionamento; a conversão local continua disponível com legenda
+  obtida pelo usuário. Não é necessário configurar repetidor para converter
+  PDFs ou transcrições importadas.
 - **A legenda automática erra nomes.** Num vídeo real sobre robalo, o YouTube escreveu
   «roubalo», «roubal» e «romalo». O conversor limpa ruído e repetição; não conserta o que
   o YouTube ouviu mal, e nenhuma ferramenta conserta sem reprocessar o áudio.
@@ -334,7 +356,7 @@ com 0,2% de caracteres sem tradução.
 ## Saber que versão está a correr
 
 O rodapé mostra a versão. Quando o servidor tem uma mais recente, aparece ao lado
-**«há uma versão nova: feche e reabra a aplicação»**.
+**«há uma versão nova: guarde resultados e rascunhos antes de fechar e reabrir»**.
 
 A cópia instalada fica guardada no aparelho, e o navegador só a troca quando a aplicação é
 **fechada e reaberta** — no telemóvel, pelo multitarefas; ir ao ecrã principal não chega.
@@ -355,7 +377,9 @@ instalada. Houve aqui um botão «Instalar aplicativo», retirado por depender d
 `beforeinstallprompt`: aparecia e desaparecia sozinho, e quando aparecia sem o aviso não
 fazia nada. O menu do navegador faz o mesmo e está sempre no mesmo sítio.
 
-Depois de instalado, o app abre em modo avião: os arquivos ficam guardados no aparelho.
+Depois de instalado e com seus recursos em cache, o app pode abrir em modo avião.
+Os recursos do aplicativo ficam no aparelho; documentos da fila e resultados não
+são salvos automaticamente.
 
 ## Estrutura
 
@@ -526,3 +550,4 @@ A auditoria axe identificou contraste deficiente e semântica de lista nos passo
 
 - V66: valida também as strings JSON3 já decodificadas em events[].segs[].utf8, inclusive escapes Unicode, em toda admissão (colagem principal/rascunho, arquivo direto/lote, resposta raw/wrapper do repetidor) e preflight da seleção. Surrogate solto/NUL, mesmo oculto por escape ASCII, recusa o item integralmente com evento/segmento observado; rascunho permanece editável e resultados anteriores não são apagados. O leitor JSON3 também valida antes de construir falas; não inventa U+FFFD, não trunca nem substitui texto. Par surrogate válido, escape literal e U+FFFD literal informado permanecem iguais. Fixtures sintéticas, stubs sem rede, hashes e exportação preservados.
 - V67: prova **limitada** de extensão declarada de texto preenchido (Tr0) totalmente fora do BBox de um Form XObject invocado. [PDF 32000-1 §8.10/Tabela 95](https://opensource.adobe.com/dc-acrobat-sdk-docs/standards/pdfstandards/pdf/PDF32000_2008.pdf#page=226) define o BBox como recorte; a aplicação compara caixas envolventes transformadas de FontBBox e avanços declarados contra cada BBox de formulário ancestral, com margem numérica, em geometria interpretada confirmada. Se disjuntas, omite a página antes do decoder desse trecho, com nota separada e sem OCR integrado. **Não usa origem do glifo fora do BBox como prova**: glifos podem se estender para dentro. Não bloqueia genericamente fontes Base14 sem métricas, nem afirma que visibilidade foi verificada nos demais casos (recortes cruzados, ausência de métricas, posição posterior a avanço não confirmado, traço, demais composições, fluxo fora dos limites de prova). Limites de prova adicionais: fluxo até 1 MiB, operandos até 64 KiB, 1 milhão de códigos/página; ao exceder, não inferir exclusão por esta regra. Conferir visualmente e usar cópia autorizada com somente aparência visível já incorporada ao tratar conteúdo sigiloso. Não é renderizador integral, verificador de anonimização ou detector universal de texto oculto. Fixtures fictícias com prova visual independente: texto explicitamente fora, Form rotado, Form aninhado, controle interno, overhang cujo ponto de origem está fora mas o glifo é visível, fontes Base14, Tr3 e seleção. Browser verifica export parcial e zero OCR para omitida, cumulativos preservados.
+- V68: mensagens de privacidade/offline e ajuda alinhadas ao comportamento efetivo do app. Conversão local não significa ausência de requisições de rede: navegação/atualização podem buscar recursos estáticos, OCR baixa modelo do mesmo site e repetidor opcional transmite apenas fonte YouTube confirmada/idioma quando acionado. Aviso para salvar/copiar filas, rascunhos e resultados antes de atualizar; notas extensas em seção expansível acessível, sem ampliar serviços. Documentação principal corrigida sobre hífen conservador, CMap da própria fonte, limites do texto nativo/OCR, extração autorizada e ausência de verificação geral de anonimização. Novo teste independente online com servidor local isolado, rotas externas bloqueadas, inputs inventados: registra requisições, confirma apenas GET de recursos estáticos permitidos sem nomes/conteúdo enviado, sem documentos em storage/cache, download local e fila vazia após recarga; teclado/axe/320px. Nenhum algoritmo de conversão ou byte exportado modificado.

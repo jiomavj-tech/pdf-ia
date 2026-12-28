@@ -19,3 +19,4 @@ jobs:
       - run: node tests/browser.cjs
       - run: node tests/ocr.cjs
       - run: node tests/auditoria.cjs
+      - run: node tests/privacidade.cjs
