@@ -432,3 +432,7 @@ Quando uma página contém pouco texto embutido e imagens escaneadas, o OCR acre
 ### Transcrições de estudo e Fish Tank (v25)
 
 Escolha Geral (padrão conservador para palestras, aulas, homilias etc.) ou Pesca — Fish Tank (mesmas etiquetas e limpeza anterior). Geral mantém frases, palavras, pontuação e repetições não claramente sobrepostas, sem etiquetas de pesca; só elimina sobreposição de pelo menos duas palavras quando os tempos efetivamente se cruzam. A escolha fica no aparelho. SRT/VTT, SBV, JSON3 e XML/TTML são processados localmente; valores em milissegundos são convertidos corretamente.
+
+### Cancelamento e resultados preservados (v26)
+
+Cancelar durante PDF interrompe entre páginas e conserva resultado parcial, identificado no nome; ao abrir ZIP interrompe entre entradas e deixa os PDFs extraídos na fila. Durante um lote, nova importação espera a finalização; mensagens de ZIP não apagam resultados anteriores. PDFs sem texto geram uma explicação em vez de arquivo vazio, sem sugerir upload. Controle de retirar arquivo tem alvo de toque ampliado e progresso acessível.

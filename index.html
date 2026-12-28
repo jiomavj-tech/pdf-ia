@@ -172,7 +172,7 @@
   .fila-num{font-family:var(--mono);font-size:11px;color:var(--muted);flex:none;min-width:20px}
   .fila-nome{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .fila-tam{font-family:var(--mono);font-size:12px;color:var(--muted);flex:none}
-  .fila-x{flex:none;width:26px;height:26px;padding:0;line-height:1;border-radius:50%;
+  .fila-x{flex:none;width:44px;height:44px;padding:0;line-height:1;border-radius:50%;
     border-color:var(--line);color:var(--muted);font-size:15px}
   .fila-x:hover{border-color:var(--warn);color:var(--warn)}
   .fila-rodape{padding:13px;border-top:2px solid var(--ink);
@@ -517,7 +517,7 @@
 
   <section class="fila" id="fila" hidden>
     <div class="fila-topo">
-      <span id="filaResumo">0 arquivos</span>
+      <span id="filaResumo" aria-live="polite">0 arquivos</span>
       <span class="fila-acoes">
         <button type="button" id="filaOrdenar">Ordenar A–Z</button>
         <button type="button" id="filaLimpar">Limpar</button>
@@ -526,7 +526,7 @@
     <ul class="fila-lista" id="filaLista"></ul>
     <div class="fila-rodape">
       <button type="button" class="btn-converter" id="btnConverter">Converter</button>
-      <span class="fila-aviso" id="filaAviso" hidden></span>
+      <span class="fila-aviso" id="filaAviso" role="status" hidden></span>
     </div>
   </section>
 
@@ -585,7 +585,7 @@
   </div>
 
   <div class="progress" id="progress" hidden>
-    <span id="progressText">Lendo…</span>
+    <span id="progressText" role="status" aria-live="polite">Lendo…</span>
     <div class="bar"><i id="progressBar"></i></div>
     <button type="button" class="ghost" id="btnCancel" hidden style="margin-top:10px">Cancelar</button>
   </div>
@@ -870,7 +870,7 @@
     <p>O leitor de PDF e o de legendas estão embutidos neste arquivo: PDFs e transcrições coladas nunca saem do seu computador, e tudo funciona em modo avião. Há duas exceções, ambas opcionais e ambas desligadas de origem: o repetidor do separador profissional, e o leitor de páginas escaneadas, que da primeira vez baixa ~5&nbsp;MB deste mesmo site. Nem um nem outro envia o que você abriu — e enquanto não os ligar, não há requisição de rede nenhuma.</p>
     <p>A estimativa de tokens usa a média de ~4 caracteres por token, para comparar tamanhos. PDFs escaneados não têm texto embutido: para esses, ligue «Ler páginas escaneadas» nas opções.</p>
     <p class="direitos">© 2026 Jeovani · Todos os direitos reservados. Usar é livre; copiar, redistribuir, hospedar ou vender exige autorização.
-      <span class="versao">versão <b id="versaoApp">25</b><span id="versaoEstado"></span></span></p>
+      <span class="versao">versão <b id="versaoApp">26</b><span id="versaoEstado"></span></span></p>
   </footer>
 
   <div class="avisos" id="avisos" role="status" aria-live="polite" aria-atomic="false"></div>
@@ -2358,9 +2358,10 @@ var PDFText = (function () {
 
     var pages = doc.pageList();
     var wanted = opts.pages || null;                  // Set de números 1-based
-    var out = [];
+    var out = [], interrompido=false;
 
     for (var pi = 0; pi < pages.length; pi++) {
+      if(opts.cancelado&&opts.cancelado()){interrompido=true;break;}
       var n = pi + 1;
       if (wanted && !wanted.has(n)) continue;
       var pg = pages[pi];
@@ -2400,9 +2401,11 @@ var PDFText = (function () {
       }
       out.push({ n: n, lines: assemble(items) });
       if (opts.onPage) opts.onPage(out.length, wanted ? wanted.size : pages.length, n);
+      // Entrega o controle à interface entre páginas; Cancelar não espera o PDF inteiro.
+      if(opts.cancelado) await new Promise(function(r){setTimeout(r,0);});
     }
 
-    return { numPages: pages.length, pages: out };
+    return { numPages: pages.length, pages: out, cancelado:interrompido };
   }
 
   /* Abre o documento uma vez e devolve as imagens de cada página a pedido.
@@ -3009,7 +3012,7 @@ var ReadZip = (function () {
   }
 
   // Devolve objetos File, prontos para o mesmo caminho dos PDFs soltos.
-  async function pdfsDoZip(bytes, onProgress) {
+  async function pdfsDoZip(bytes, onProgress, cancelado) {
     var todos = listar(bytes);
     var itens = todos.filter(function (it) {
       return !ehLixo(it.nome) && /\.pdf$/i.test(it.nome);
@@ -3020,6 +3023,7 @@ var ReadZip = (function () {
 
     var saida = [], problemas = [], peso=0;
     for (var i = 0; i < itens.length; i++) {
+      if(cancelado&&cancelado()) break;
       var it = itens[i];
       if (onProgress) onProgress(i, itens.length, it.nome.split("/").pop());
       if (it.cifrado) { problemas.push(it.nome + " (protegido por senha)"); continue; }
@@ -4950,7 +4954,7 @@ var Tubo = (function () {
       btnCancel=document.getElementById('btnCancel');
   btnCancel.addEventListener('click',function(){
     cancelar=true; btnCancel.disabled=true; btnCancel.textContent='A parar…';
-    progText.textContent='Terminando o arquivo atual…';
+    progText.textContent='Parando após a etapa atual…';
   });
 
   function fmtBytes(n){ return n<1024?n+' B':n<1048576?(n/1024).toFixed(0)+' KB':(n/1048576).toFixed(1)+' MB'; }
@@ -5319,12 +5323,14 @@ var Tubo = (function () {
 
   function card(file,res,ocrInfo,wanted,op){
     var text=build(res.pages,op);
+    var semTexto=!text.trim()||!res.pages.some(function(p){return p.lines.some(function(l){return l.text.trim();});});
+    if(semTexto) text='Nenhum texto pôde ser extraído deste PDF. Confira se é uma página escaneada; tente a opção OCR local e revise o resultado.';
     var limpas=bordasRemovidas;          // build() acabou de o calcular
-    var chars=text.length,
-        words=text?text.split(/\s+/).filter(Boolean).length:0,
+    var chars=semTexto?0:text.length,
+        words=semTexto?0:text?text.split(/\s+/).filter(Boolean).length:0,
         txtBytes=new Blob([text]).size,
         saved=file.size>0?Math.max(0,Math.round((1-txtBytes/file.size)*100)):0,
-        name=file.name.replace(/\.pdf$/i,'')+(op.formato==='md'?'.md':'.txt');
+        name=file.name.replace(/\.pdf$/i,'')+(res.cancelado?'-parcial':'')+(op.formato==='md'?'.md':'.txt');
 
     var el=document.createElement('article'); el.className='card';
     var head=document.createElement('div'); head.className='card-head';
@@ -5332,7 +5338,11 @@ var Tubo = (function () {
     var meta=document.createElement('span'); meta.className='meta';
     meta.textContent=res.pages.length+' de '+res.numPages+' página'+(res.numPages>1?'s':'')+' · '+fmtBytes(file.size);
     head.appendChild(h2); head.appendChild(meta); el.appendChild(head);
-    if(wanted && res.pages.length<wanted.size){
+    if(res.cancelado){
+      var interrompido=document.createElement('p');interrompido.className='flag';
+      interrompido.textContent='Conversão interrompida: este arquivo contém apenas as páginas já processadas.';
+      el.appendChild(interrompido);
+    }else if(wanted && res.pages.length<wanted.size){
       var faixa=document.createElement('p'); faixa.className='flag';
       faixa.textContent=(wanted.size-res.pages.length)+' página(s) do intervalo não existem neste PDF; só as disponíveis foram convertidas.';
       el.appendChild(faixa);
@@ -5355,7 +5365,7 @@ var Tubo = (function () {
       erroOcr.textContent='O OCR falhou: '+((ocrInfo.erro&&ocrInfo.erro.message)||'erro desconhecido');
       el.appendChild(erroOcr);
     }
-    if(chars<40*Math.max(1,res.pages.length)){
+    if(semTexto||chars<40*Math.max(1,res.pages.length)){
       var flag=document.createElement('p'); flag.className='flag';
       flag.textContent = ocrInfo
         ? 'Continua quase sem texto mesmo depois do OCR. Se a digitalização estiver torta, '+
@@ -5373,7 +5383,7 @@ var Tubo = (function () {
     }
 
     var stats=document.createElement('div'); stats.className='stats';
-    stats.innerHTML='<div class="stat"><b>'+fmtNum(words)+'</b><em>palavras</em></div>'+
+    stats.innerHTML='<div class="stat"><b>'+fmtNum(words)+'</b><em>palavras extraídas</em></div>'+
       '<div class="stat"><b>'+fmtNum(chars)+'</b><em>caracteres</em></div>'+
       '<div class="stat"><b>≈ '+fmtTokens(Math.round(chars/4))+'</b><em>tokens estimados</em></div>'+
       '<div class="stat savings"><b>'+saved+'%</b><em>menor que o PDF</em></div>';
@@ -5397,7 +5407,7 @@ var Tubo = (function () {
     var actions=document.createElement('div'); actions.className='actions';
 
     var ext=op.formato==='md'?'.md':'.txt';
-    var baseNome=file.name.replace(/\.pdf$/i,'');
+    var baseNome=name.replace(/\.(txt|md)$/i,'');
     var blocos=dividirEmBlocos(text, op.blocos, baseNome, ext);
 
     var dl=document.createElement('button');
@@ -5438,6 +5448,7 @@ var Tubo = (function () {
   async function expandirZips(lista){
     var saida=[], avisos=[];
     for(var i=0;i<lista.length;i++){
+      if(cancelar) break;
       var f=lista[i];
       if(!(/\.zip$/i.test(f.name)||f.type==='application/zip'||f.type==='application/x-zip-compressed')){
         saida.push(f); continue;
@@ -5448,12 +5459,13 @@ var Tubo = (function () {
       try{
         if(f.size>512*1024*1024) throw new Error('ZIP excede 512 MB; separe-o em arquivos menores.');
         var zb=new Uint8Array(await f.arrayBuffer());
+        if(cancelar) break;
         var r=await ReadZip.pdfsDoZip(zb,function(feito,total,nome){
           progText.textContent='Tirando do zip: '+nome+' ('+(feito+1)+'/'+total+')';
           progBar.style.width=Math.round(feito/Math.max(1,total)*100)+'%';
-        });
+        },function(){return cancelar;});
         zb=null;
-        if(!r.arquivos.length){
+        if(!r.arquivos.length&&!cancelar){
           avisos.push({nome:f.name, msg:'Nenhum PDF encontrado dentro deste zip'+
             (r.totalNoZip?' ('+r.totalNoZip+' item(ns) de outros tipos).':'.')});
         }
@@ -5494,14 +5506,15 @@ var Tubo = (function () {
       var tam=document.createElement('span'); tam.className='fila-tam'; tam.textContent=fmtBytes(f.size);
       var x=document.createElement('button');
       x.type='button'; x.className='fila-x'; x.textContent='×';
-      x.setAttribute('aria-label','Tirar '+f.name+' da lista');
-      x.addEventListener('click',function(){ fila.splice(i,1); desenharFila(); });
+      x.setAttribute('aria-label','Tirar '+nome.textContent+' da lista');
+      x.disabled=aRodar||aImportar;
+      x.addEventListener('click',function(){ if(aRodar||aImportar)return;fila.splice(i,1); desenharFila(); });
       li.appendChild(n); li.appendChild(nome); li.appendChild(tam); li.appendChild(x);
       filaLista.appendChild(li);
     });
 
     btnConverter.textContent='Converter '+fila.length+' arquivo'+(fila.length>1?'s':'');
-    btnConverter.disabled=false;
+    btnConverter.disabled=aRodar||aImportar;
 
     if(fila.length>20 || peso>120*1024*1024){
       filaAviso.hidden=false;
@@ -5512,6 +5525,7 @@ var Tubo = (function () {
 
   // Recebe o que o utilizador escolheu, abre zips, filtra PDFs e junta à fila.
   async function adicionar(entrada){
+    if(aRodar||aImportar){aviso('Aguarde o lote atual','Os resultados e a fila foram mantidos.',true);return;}
     var brutos=Array.prototype.slice.call(entrada);
     if(!brutos.length) return;
 
@@ -5520,8 +5534,15 @@ var Tubo = (function () {
     });
     var avisos=[];
     if(temZip){
-      var exp=await expandirZips(brutos);
-      brutos=exp.arquivos; avisos=exp.avisos;
+      aImportar=true;cancelar=false;desenharFila();
+      btnCancel.hidden=false;btnCancel.disabled=false;btnCancel.textContent='Cancelar';
+      try{
+        var exp=await expandirZips(brutos);
+        brutos=exp.arquivos;avisos=exp.avisos;
+        if(cancelar)avisos.push({nome:'Importação interrompida',msg:'Os PDFs que já foram extraídos continuam na fila.'});
+      }finally{
+        aImportar=false;progress.hidden=true;btnCancel.hidden=true;
+      }
     }
 
     var novos=brutos.filter(function(f){
@@ -5538,7 +5559,6 @@ var Tubo = (function () {
     desenharFila();
 
     if(avisos.length){
-      results.innerHTML='';
       avisos.forEach(function(a){ results.appendChild(errorCard(a.nome,a.msg)); });
     }
     if(repetidos && fila.length){
@@ -5557,7 +5577,7 @@ var Tubo = (function () {
     }
   }
 
-  var cancelar=false, aRodar=false;
+  var cancelar=false, aRodar=false, aImportar=false;
 
   /* ---------- passagem de OCR ---------- */
 
@@ -5625,13 +5645,14 @@ var Tubo = (function () {
   }
 
   async function run(files){
-    if(aRodar || !files.length) return;
+    if(aRodar || aImportar || !files.length) return;
 
     var rangeText=document.getElementById('pages').value.trim(), wanted;
     try { wanted=parseRange(rangeText,100000); }
     catch(err) { results.insertBefore(errorCard('Confira as páginas',err.message),results.firstChild); return; }
     var op=opcoesPDF(); pdfLoteOp=op;
     aRodar=true; cancelar=false;
+    desenharFila();
     btnConverter.disabled=true;
     btnCancel.hidden=false; btnCancel.disabled=false; btnCancel.textContent='Cancelar';
     results.innerHTML=''; batchResults=[]; document.getElementById('batch').hidden=true;
@@ -5654,15 +5675,18 @@ var Tubo = (function () {
 
         res=await PDFText.extract(bytes,{
           pages:wanted,
+          cancelado:function(){return cancelar;},
           onPage:function(done,total,n){
             progText.textContent=file.name+' · página '+n+' ('+done+'/'+total+')';
             progBar.style.width=Math.round(done/total*100)+'%';
           }
         });
+        if(res.cancelado&&!res.pages.length) break;
         if(wanted && !res.pages.length) throw new Error('Nenhuma página pedida existe neste PDF ('+res.numPages+' páginas). Confira o intervalo.');
         var ocrInfo=null;
-        if(op.ocr){
+        if(op.ocr&&!cancelar){
           ocrInfo=await passarOcr(bytes,res,file);
+          if(cancelar)res.cancelado=true;
         }
         bytes=null;
         results.appendChild(card(file,res,ocrInfo,wanted,op));
@@ -5691,7 +5715,7 @@ var Tubo = (function () {
     if(typeof OCR!=='undefined') OCR.desligar();
 
     progress.hidden=true; btnCancel.hidden=true; aRodar=false;
-    btnConverter.disabled=false;
+    desenharFila();
     if(cancelar){
       progText.textContent='Cancelado.';
       results.insertBefore(
@@ -5718,9 +5742,7 @@ var Tubo = (function () {
           paraZip.push({name:r.name, text:
             'Nenhum texto foi extraído de "'+base+'.pdf".\n\n'+
             'O documento é provavelmente digitalizado: as páginas são imagens, '+
-            'não texto, e não há o que extrair. Para converter, passe-o antes '+
-            'por um OCR — abrir o arquivo com o Google Docs pelo Google Drive '+
-            'resolve na maioria dos casos.\n'});
+            'não texto, e não há o que extrair. Tente a opção OCR local do PDF → IA.\n'});
           return;
         }
         var partes=dividirEmBlocos(r.text, alvo, base, /\.md$/i.test(r.name)?'.md':'.txt');
@@ -5764,6 +5786,7 @@ var Tubo = (function () {
   btnConverter.addEventListener('click',function(){ run(fila.slice()); });
 
   document.getElementById('filaOrdenar').addEventListener('click',function(){
+    if(aRodar||aImportar)return;
     fila.sort(function(a,b){
       return a.name.localeCompare(b.name,'pt',{numeric:true,sensitivity:'base'});
     });
@@ -5771,7 +5794,7 @@ var Tubo = (function () {
   });
 
   document.getElementById('filaLimpar').addEventListener('click',function(){
-    if(aRodar) return;
+    if(aRodar||aImportar) return;
     fila=[]; desenharFila();
     results.innerHTML=''; batchResults=[];
     document.getElementById('batch').hidden=true;
