@@ -38,13 +38,13 @@ const root=path.resolve(__dirname,'..');
     await p.goto(url+'/pdf-ia/');await p.evaluate(()=>navigator.serviceWorker.ready);
     await p.waitForFunction(()=>navigator.serviceWorker.controller!==null);
     assert((await p.evaluate(()=>caches.keys())).includes('outro-app-v1'));
-    assert.equal(await p.locator('#versaoApp').textContent(),'59');
+    assert.equal(await p.locator('#versaoApp').textContent(),'60');
     assert(await p.locator('#batch').isHidden());assert(await p.locator('#ytBatch').isHidden());
     assert(await p.evaluate(async()=>{const cache=await caches.open('pdf-ia-ocr-r1');return (await(await cache.match('/pdf-ia/ocr/worker.min.js')).text())==='motor anterior' && !(await cache.match('/pdf-ia/ocr/private-file.pdf'));}));
     assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
     await c.setOffline(true);await p.goto(url+'/pdf-ia/?offline=1');
     assert.equal(await p.evaluate(()=>fetch('ocr/worker.min.js').then(r=>r.text())),'motor anterior');
-    assert.equal(await p.locator('#versaoApp').textContent(),'59');
+    assert.equal(await p.locator('#versaoApp').textContent(),'60');
     assert(await p.locator('#batch').isHidden());assert(await p.locator('#ytBatch').isHidden());
     await p.locator('#file').setInputFiles({name:'teste.pdf',mimeType:'application/pdf',buffer:pdf});
     await p.locator('#pages').fill('0');await p.locator('#btnConverter').click();
@@ -645,6 +645,25 @@ const root=path.resolve(__dirname,'..');
     await p.setViewportSize({width:320,height:700});assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
     await p.setViewportSize({width:390,height:844});
     await p.locator('#filaLimpar').click();await p.locator('#pdfPadrao').click();
+    // Unicode long names: individual and ZIP preserve partial markers and original bodies.
+    await p.locator('#pdfSemLimpeza').click();await p.locator('#pages').fill('');
+    const longName='測'.repeat(80)+'a'.repeat(85)+'😀.pdf';
+    await p.locator('#file').setInputFiles([
+      {name:longName,mimeType:'application/pdf',buffer:cropPDF('twoPages')},
+      {name:longName,mimeType:'application/pdf',buffer:cropPDF('twoPages')}
+    ]);
+    await p.locator('#btnConverter').click();await p.locator('#batch').waitFor({state:'visible'});
+    const longBodies=await p.locator('#results pre').allTextContents();assert.equal(longBodies.length,2);
+    assert(longBodies.every(t=>t===bothCrop));
+    const dLong=p.waitForEvent('download');await p.locator('#results article').first().getByRole('button',{name:/Baixar/}).click();
+    const singleLong=await dLong, nameLong=singleLong.suggestedFilename();
+    assert.match(nameLong,/-parcial\.txt$/);assert(Buffer.byteLength(nameLong,'utf8')<=240);assert(!nameLong.includes('�'));
+    assert.equal(fs.readFileSync(await singleLong.path(),'utf8'),bothCrop);
+    const zipLong=await zipBytes('#btnZip');assert.equal(zipLong.length,3);
+    assert.match(zipLong[1][0],/-parcial\.txt$/);assert.match(zipLong[2][0],/-parcial \(2\)\.txt$/);
+    assert(zipLong.slice(1).every(e=>Buffer.byteLength(e[0],'utf8')<=240&&e[1]===bothCrop));
+    await p.setViewportSize({width:320,height:700});assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+    await p.setViewportSize({width:390,height:844});await p.locator('#filaLimpar').click();await p.locator('#pdfPadrao').click();
     // Revisão atual somente; página anterior fictícia e raiz ambígua nunca saem.
     const {incremental,xrefStreamPDF,ambiguousPDF,current,old}=require('./xref-fixture.cjs');
     await p.locator('#file').setInputFiles([

@@ -929,7 +929,7 @@
     <p>O leitor de PDF e o de legendas estão embutidos neste arquivo: PDFs e transcrições coladas nunca saem do seu computador, e tudo funciona em modo avião. Há duas exceções, ambas opcionais e ambas desligadas de origem: o repetidor do separador profissional, e o leitor de páginas escaneadas, que da primeira vez baixa ~5&nbsp;MB deste mesmo site. Nem um nem outro envia o que você abriu — e enquanto não os ligar, não há requisição de rede nenhuma.</p>
     <p>No .md, endereços e marcação do texto extraído ficam literais; somente os links da fonte YouTube reconhecida são clicáveis. O .txt mantém o texto extraído. PDFs protegidos só são convertidos se a abertura por usuário e a permissão geral de extração estiverem confirmadas; OCR não contorna restrições. Só a árvore de páginas da referência cruzada atual é lida; PDFs com índice atual incerto devem ser exportados novamente por quem tem autorização. Páginas com anotação explícita de ocultação (/Redact), uso de camada opcional ou CropBox reduzido com visibilidade do texto não confirmada são omitidas; isso não verifica se um PDF está anonimizado. Renderizadores externos podem interpretar Markdown de outras formas. A estimativa de tokens usa a média de ~4 caracteres por token; linhas Markdown com marcação literal protegida podem gerar blocos acima do alvo. PDFs escaneados não têm texto embutido: para esses, ligue «Ler páginas escaneadas» nas opções.</p>
     <p class="direitos">© 2026 Jeovani · Todos os direitos reservados. Usar é livre; copiar, redistribuir, hospedar ou vender exige autorização.
-      <span class="versao">versão <b id="versaoApp">59</b><span id="versaoEstado"></span></span></p>
+      <span class="versao">versão <b id="versaoApp">60</b><span id="versaoEstado"></span></span></p>
   </footer>
 
   <div class="avisos" id="avisos" role="status" aria-live="polite" aria-atomic="false"></div>
@@ -4088,17 +4088,53 @@ var BuscaResultado=(function(){
 })();
 
 var Nomes = (function(){
-  function arquivo(nome){
-    var n=String(nome||'arquivo').replace(/[<>:"/\\|?*\x00-\x1f\x7f]/g,'-').replace(/^[. ]+|[. ]+$/g,'');
-    if(!n)n='arquivo';
-    if(/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(n))n='arquivo-'+n;
-    if(n.length>180){var m=n.match(/\.[a-z0-9]{1,8}$/i),ext=m?m[0]:'';n=n.slice(0,180-ext.length)+ext;}
-    return n;
+  // Limits are conservative for portability; keep metadata/document text separate.
+  var MAX_NOME=180, MAX_BYTES_NOME=240;
+  var segmentador=typeof Intl!=='undefined'&&typeof Intl.Segmenter==='function'?new Intl.Segmenter(undefined,{granularity:'grapheme'}):null;
+  function unicodeValido(s){for(var c of s)if(c.length===1&&/[\uD800-\uDFFF]/.test(c))return false;return true;}
+  function bytesUTF8(s){var n=0;for(var c of s){var u=c.codePointAt(0);n+=u<=0x7f?1:u<=0x7ff?2:u<=0xffff?3:4;}return n;}
+  function cortar(s,unidades,bytes){
+    if(s.length<=unidades&&bytesUTF8(s)<=bytes)return s;
+    var n=0,out='';
+    // Modern browsers use complete graphemes. Older engines still never split surrogate pairs.
+    for(var x of segmentador?segmentador.segment(s):s){
+      var c=typeof x==='string'?x:x.segment,b=bytesUTF8(c);
+      if(out.length+c.length>unidades||n+b>bytes)break;
+      out+=c;n+=b;
+    }
+    return out;
   }
-  function meta(v){return typeof v==='string'?v.replace(/[\x00-\x1f\x7f]+/g,' ').replace(/ +/g,' ').trim().slice(0,500):'';}
+  function limparNome(nome){
+    var n='';
+    for(var c of String(nome||'arquivo'))n+=c.length===1&&/[\uD800-\uDFFF]/.test(c)?'-':c;
+    return n.replace(/[<>:"/\\|?*\x00-\x1f\x7f]/g,'-').replace(/^[. ]+|[. ]+$/g,'')||'arquivo';
+  }
+  function separado(n){
+    var p=n.lastIndexOf('.'),ext=p>0?n.slice(p):'';
+    return ext&&ext.length<=32&&bytesUTF8(ext)<=64?[n.slice(0,p),ext]:[n,''];
+  }
+  function arquivo(nome,extra){
+    var n=limparNome(nome);extra=typeof extra==='string'?extra:'';
+    var reservado=/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
+    if(reservado.test(n))n='arquivo-'+n;
+    if(!extra&&n.length<=MAX_NOME&&bytesUTF8(n)<=MAX_BYTES_NOME)return n;
+    var p=separado(n),base=p[0],ext=p[1];
+    // Reserve generated provenance and block markers before cutting the user stem.
+    var marcador=(base.match(/(?:-parcial(?:-bloco-\d{1,8})?|-bloco-\d{1,8})(?: \(\d+\))?$/i)||[''])[0];
+    if(marcador)base=base.slice(0,-marcador.length);
+    var suf=marcador+extra+ext;
+    function montar(b){
+      var cabeca=cortar(b,MAX_NOME-suf.length,MAX_BYTES_NOME-bytesUTF8(suf));
+      if(!suf)cabeca=cabeca.replace(/[. ]+$/g,'');
+      return (cabeca||(!marcador?'arquivo':''))+suf;
+    }
+    var r=montar(base);
+    return reservado.test(r)?montar('arquivo-'+base):r;
+  }
+  function meta(v){return typeof v==='string'&&unicodeValido(v)?cortar(v.replace(/[\x00-\x1f\x7f]+/g,' ').replace(/ +/g,' ').trim(),500,Infinity):'';}
   function markdown(v){return MarkdownLiteral.text(meta(v));}
   function videoId(v){return typeof v==='string'&&/^[A-Za-z0-9_-]{11}$/.test(v)?v:'';}
-  return {arquivo:arquivo,meta:meta,markdown:markdown,videoId:videoId};
+  return {arquivo:arquivo,meta:meta,markdown:markdown,videoId:videoId,cortar:cortar};
 })();
 var MakeZip = (function () {
   "use strict";
@@ -4139,13 +4175,14 @@ var MakeZip = (function () {
   // Evita nomes repetidos dentro do arquivo.
   function uniqueNames(entries) {
     var used = Object.create(null), next=Object.create(null);
+    function chave(n){return n.normalize('NFC').toLowerCase();}
     return entries.map(function (e) {
-      var partes=String(e.name||'arquivo').split('/');
-      var name = partes.map(Nomes.arquivo).join('/'), base = name.replace(/\.[^.]*$/, ""), ext = name.slice(base.length), key=name.toLowerCase(), n = next[key]||2;
-      while (used[name.toLowerCase()]) { name = base + " (" + n + ")" + ext; n++; }
-      next[key]=n;
-      used[name.toLowerCase()] = 1;
-      return { name: name, text: e.text };
+      var partes=String(e.name||'arquivo').split('/').map(function(p){return Nomes.arquivo(p);});
+      var ultimo=partes.pop(),prefixo=partes.length?partes.join('/')+'/':'';
+      var name=prefixo+ultimo,key=chave(name),n=next[key]||2;
+      while(used[chave(name)]){name=prefixo+Nomes.arquivo(ultimo,' ('+n+')');n++;}
+      next[key]=n;used[chave(name)]=1;
+      return {name:name,text:e.text};
     });
   }
 
@@ -8234,7 +8271,7 @@ var Tubo = (function () {
     var frase = (fim > 12 ? limpo.slice(0, fim) : limpo).trim();
     if (frase.length > 62) {                      // cortar na palavra, não a meio dela
       var corte = frase.lastIndexOf(' ', 62);
-      frase = frase.slice(0, corte > 24 ? corte : 62).trim();
+      frase = Nomes.cortar(frase, corte > 24 ? corte : 62, Infinity).trim();
     }
     frase = frase.replace(/[\s,;:–-]+$/, '');
     if (!frase) return '';
