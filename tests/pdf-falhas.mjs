@@ -39,3 +39,26 @@ assert.match(mix.nota,/OCR não concluído: 2/);
 assert.match(mix.nota,/sem texto extraído: 2/);
 assert.match(mix.nota,/interrompida durante OCR/);assert(mix.parcial);
 console.log('Proveniência PDF: normal sem nota, faixa ausente, OCR misto e cancelamento aprovados.');
+
+// Mapeamentos explícitos CMap e fontes vetoriais sintéticas independentes.
+const {cmapPDF,simplePDF,fontPDF,esperado}=await import('./cmap-fixture.cjs').then(r=>r.default);
+for(const [fixture,estrito,quantos,glifos] of [
+  [cmapPDF(),esperado,0,0],
+  [cmapPDF('41810542810A'),'A�B�',2,0],
+  [simplePDF(),'Acão ç€',0,0],
+  [fontPDF({missing:true}),'A�',1,1],
+  [fontPDF({remap:true}),'B',0,1],
+  [fontPDF({ambiguous:true}),'�',1,0]
+]){
+  const resultado=await PDFText.extract(Uint8Array.from(fixture)),pagina=resultado.pages[0];
+  assert.equal(pagina.lines.map(l=>l.text).join('\n'),estrito);
+  assert.equal(pagina.glifosRecuperados,glifos);
+  if(quantos)assert.match(pagina.falhas.join(' '),new RegExp(quantos+' código\\(s\\) de fonte sem mapeamento Unicode confiável'));
+  else assert.equal(pagina.falhas.length,0);
+}
+assert.equal(PDFText._glyph('uni00660069'),'fi');
+assert.equal(PDFText._glyph('u1F600'),'😀');
+assert.equal(PDFText._glyph('u110000'),'');
+assert.equal(PDFText._glyph('uniD800'),'');
+assert.equal(PDFText._glyph('constructor'),'');
+console.log('CMap sintético 1/2/4 bytes, chaves de mesmo valor, acentos/emoji/ligaturas, CID→GID e fontes independentes/ambíguas aprovados.');

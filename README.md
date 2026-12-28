@@ -460,3 +460,5 @@ A auditoria axe identificou contraste deficiente e semântica de lista nos passo
 - V33: importação e conversão local de transcrições bloqueiam alterações concorrentes na fila e permitem cancelar entre arquivos/entradas. A fila permanece intacta; conversão interrompida ou com falhas identifica ZIP e arquivo conjunto como parciais.
 
 - V34: notas de extração separadas do texto em TXT/MD informam páginas selecionadas, ausentes ou sem texto, OCR/misto e interrupções/falhas. Barras de download só aparecem quando disponíveis. Conversão nativa completa não recebe nota desnecessária; resultado parcial é identificado também no arquivo e no ZIP/junção.
+
+- V35: extrator respeita os codespaces ToUnicode de 1 a 4 bytes, mapeamento exato de acentos, ligaturas e emoji, e CID→GID da própria fonte. Sem mapa confiável, marca � e informa limitação em vez de inferir símbolos de fontes diferentes; recuperação pela fonte própria é registrada na nota de extração. Não promete reconstruir fontes não mapeadas nem codecs externos.

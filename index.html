@@ -878,7 +878,7 @@
     <p>O leitor de PDF e o de legendas estão embutidos neste arquivo: PDFs e transcrições coladas nunca saem do seu computador, e tudo funciona em modo avião. Há duas exceções, ambas opcionais e ambas desligadas de origem: o repetidor do separador profissional, e o leitor de páginas escaneadas, que da primeira vez baixa ~5&nbsp;MB deste mesmo site. Nem um nem outro envia o que você abriu — e enquanto não os ligar, não há requisição de rede nenhuma.</p>
     <p>A estimativa de tokens usa a média de ~4 caracteres por token, para comparar tamanhos. PDFs escaneados não têm texto embutido: para esses, ligue «Ler páginas escaneadas» nas opções.</p>
     <p class="direitos">© 2026 Jeovani · Todos os direitos reservados. Usar é livre; copiar, redistribuir, hospedar ou vender exige autorização.
-      <span class="versao">versão <b id="versaoApp">34</b><span id="versaoEstado"></span></span></p>
+      <span class="versao">versão <b id="versaoApp">35</b><span id="versaoEstado"></span></span></p>
   </footer>
 
   <div class="avisos" id="avisos" role="status" aria-live="polite" aria-atomic="false"></div>
@@ -1750,14 +1750,31 @@ var PDFText = (function () {
     eth: 240, thorn: 254, fi: 0xFB01, fl: 0xFB02, minus: 8722, fraction: 8260,
     nbspace: 32, uni00A0: 32
   };
+  function utf16Hex(h) {
+    if(typeof h!=='string'||!h.length||h.length%4||h.length>4096||!/^[0-9A-Fa-f]+$/.test(h))return null;
+    var out="";
+    for(var i=0;i<h.length;i+=4){
+      var u=parseInt(h.slice(i,i+4),16);
+      if(u>=0xD800&&u<=0xDBFF){
+        var v=parseInt(h.slice(i+4,i+8),16);
+        if(!(v>=0xDC00&&v<=0xDFFF))return null;
+        out+=String.fromCharCode(u,v);i+=4;
+      }else if(u>=0xDC00&&u<=0xDFFF)return null;
+      else out+=String.fromCharCode(u);
+    }
+    return out;
+  }
   function glyphToUnicode(name) {
     if (!name) return "";
-    if (NAMED[name] !== undefined) return String.fromCharCode(NAMED[name]);
+    if(Object.prototype.hasOwnProperty.call(NAMED,name))return String.fromCharCode(NAMED[name]);
     if (/^[A-Za-z]$/.test(name)) return name;
-    var m = name.match(/^uni([0-9A-Fa-f]{4,6})$/);
-    if (m) return String.fromCodePoint(parseInt(m[1], 16));
+    var m = name.match(/^uni((?:[0-9A-Fa-f]{4})+)$/);
+    if(m)return utf16Hex(m[1])||"";
     m = name.match(/^u([0-9A-Fa-f]{4,6})$/);
-    if (m) return String.fromCodePoint(parseInt(m[1], 16));
+    if(m){
+      var cp=parseInt(m[1],16);
+      return cp<=0x10FFFF&&!(cp>=0xD800&&cp<=0xDFFF)?String.fromCodePoint(cp):"";
+    }
     m = name.match(/^([A-Za-z])(acute|grave|circumflex|tilde|dieresis|cedilla|ring|caron|breve|macron|ogonek|dotaccent|hungarumlaut)$/);
     if (m) return (m[1] + COMBINING[m[2]]).normalize("NFC");
     m = name.match(/^(?:g|cid|index)(\d+)$/i);
@@ -1773,56 +1790,58 @@ var PDFText = (function () {
   };
 
   function parseCMap(text) {
-    var map = {}, codeLen = 0, m;
-    var csr = /begincodespacerange([\s\S]*?)endcodespacerange/g;
-    while ((m = csr.exec(text)) !== null) {
-      var pair = m[1].match(/<([0-9A-Fa-f]+)>/);
-      if (pair) codeLen = Math.max(codeLen, Math.ceil(pair[1].length / 2));
+    // Códigos são bytes, não números: 41 e 0041 podem representar letras distintas.
+    var map=Object.create(null),ranges=Object.create(null),lens=new Set(),nmap=0,m;
+    text=text.replace(/%[^\r\n]*/g,'');
+    function chave(h){return typeof h==='string'&&/^(?:[0-9A-Fa-f]{2}){1,4}$/.test(h)?h.toUpperCase():null;}
+    function inserir(k,v){
+      if(!k)return;
+      lens.add(k.length/2);
+      if(map[k]===undefined){if(nmap>=200000)return;nmap++;}
+      map[k]=v;
     }
-    function hexToStr(h) {                          // UTF-16BE -> string
-      var out = "";
-      for (var i = 0; i + 3 < h.length + 1; i += 4) {
-        var cu = parseInt(h.substr(i, 4), 16);
-        if (isNaN(cu)) break;
-        out += String.fromCharCode(cu);
-      }
-      if (h.length === 2) out = String.fromCharCode(parseInt(h, 16));
-      return out;
-    }
-    var bfc = /beginbfchar([\s\S]*?)endbfchar/g;
-    while ((m = bfc.exec(text)) !== null) {
-      var re1 = /<([0-9A-Fa-f]+)>\s*(?:<([0-9A-Fa-f]+)>|\/(\S+))/g, r;
-      while ((r = re1.exec(m[1])) !== null) {
-        var src = parseInt(r[1], 16);
-        if (!codeLen) codeLen = Math.ceil(r[1].length / 2);
-        map[src] = r[2] !== undefined ? hexToStr(r[2]) : glyphToUnicode(r[3]);
+    var csr=/begincodespacerange([\s\S]*?)endcodespacerange/g;
+    while((m=csr.exec(text))!==null){
+      var pair=/<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>/g,r;
+      while((r=pair.exec(m[1]))!==null){
+        var l=chave(r[1]),h=chave(r[2]);
+        if(!l||!h||l.length!==h.length)continue;
+        var lo=parseInt(l,16),hi=parseInt(h,16),len=l.length/2;
+        if(hi<lo)continue;
+        lens.add(len);if(!ranges[len])ranges[len]=[];
+        ranges[len].push([lo,hi]);
       }
     }
-    var bfr = /beginbfrange([\s\S]*?)endbfrange/g;
-    while ((m = bfr.exec(text)) !== null) {
-      var body = m[1];
-      var re2 = /<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*(?:<([0-9A-Fa-f]+)>|\[([\s\S]*?)\])/g, r2;
-      while ((r2 = re2.exec(body)) !== null) {
-        var lo = parseInt(r2[1], 16), hi = parseInt(r2[2], 16);
-        if (!codeLen) codeLen = Math.ceil(r2[1].length / 2);
-        if (hi - lo > 65535) continue;
-        if (r2[3] !== undefined) {
-          var base = r2[3];
-          var baseVal = parseInt(base.slice(-4), 16);
-          var prefix = base.length > 4 ? base.slice(0, base.length - 4) : "";
-          for (var c = lo; c <= hi; c++) {
-            var v = (baseVal + (c - lo)).toString(16).padStart(4, "0");
-            map[c] = hexToStr(prefix + v);
+    var bfc=/beginbfchar([\s\S]*?)endbfchar/g;
+    while((m=bfc.exec(text))!==null){
+      var re1=/<([0-9A-Fa-f]+)>\s*(?:<([0-9A-Fa-f]+)>|\/(\S+))/g,r;
+      while((r=re1.exec(m[1]))!==null)inserir(chave(r[1]),r[2]!==undefined?utf16Hex(r[2]):glyphToUnicode(r[3])||null);
+    }
+    var bfr=/beginbfrange([\s\S]*?)endbfrange/g;
+    while((m=bfr.exec(text))!==null){
+      var re2=/<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*(?:<([0-9A-Fa-f]+)>|\[([\s\S]*?)\])/g,r2;
+      while((r2=re2.exec(m[1]))!==null){
+        var a=chave(r2[1]),b=chave(r2[2]);
+        if(!a||!b||a.length!==b.length)continue;
+        var lo=parseInt(a,16),hi=parseInt(b,16);
+        if(hi<lo||hi-lo>65535)continue;
+        if(r2[3]!==undefined){
+          var base=r2[3];
+          if(base.length>4096||base.length%4)continue;
+          var start=BigInt('0x'+base);
+          for(var c=lo;c<=hi&&nmap<200000;c++){
+            var v=(start+BigInt(c-lo)).toString(16).padStart(base.length,'0');
+            inserir(c.toString(16).toUpperCase().padStart(a.length,'0'),v.length===base.length?utf16Hex(v):null);
           }
-        } else {
-          var items = r2[4].match(/<([0-9A-Fa-f]+)>/g) || [];
-          for (var k = 0; k < items.length && lo + k <= hi; k++) {
-            map[lo + k] = hexToStr(items[k].replace(/[<>]/g, ""));
-          }
+        }else{
+          var items=r2[4].match(/<([0-9A-Fa-f]+)>/g)||[];
+          for(var k=0;k<items.length&&lo+k<=hi&&nmap<200000;k++)
+            inserir((lo+k).toString(16).toUpperCase().padStart(a.length,'0'),utf16Hex(items[k].slice(1,-1)));
         }
       }
     }
-    return { map: map, codeLen: codeLen || 0 };
+    var lengths=Array.from(lens).sort(function(a,b){return a-b;});
+    return {map:map,ranges:ranges,lengths:lengths,declared:Object.keys(ranges).length>0,codeLen:lengths.length?lengths[lengths.length-1]:0};
   }
 
   /* ---- cmap de fontes TrueType embutidas: recupera glifo -> unicode ---- */
@@ -1907,42 +1926,28 @@ var PDFText = (function () {
         for (var q = 0; q < pairs.length; q++) {
           var code = pairs[q][0], gid = pairs[q][1];
           var uni = code;
-          if (code >= 0xf000 && code <= 0xf0ff) uni = code - 0xf000;   // cmap simbólico (3,0)
+          if(pid===3&&eid===0&&code>=0xf000&&code<=0xf0ff)uni=code-0xf000;   // cmap simbólico (3,0)
           else if (macRoman && code > 127) continue;                    // MacRoman alto: ignora
-          if (uni < 32) continue;
-          if (out[gid] === undefined) out[gid] = uni;
+          if(uni<32||uni>0x10FFFF||(uni>=0xD800&&uni<=0xDFFF))continue;
+          // Inversão cmap é segura apenas quando um glifo tem um único Unicode.
+          if(out[gid]===undefined)out[gid]=uni;else if(out[gid]!==uni)out[gid]=null;
         }
       }
     } catch (e) { return null; }
     return out && Object.keys(out).length ? out : null;
   }
 
-  function familyOf(name) {
-    return String(name || "").replace(/^[A-Z]{6}\+/, "").split(/[,\-]/)[0].toLowerCase();
-  }
-
-  // Percorre o documento e recolhe todos os mapas glifo->unicode disponíveis.
-  Doc.prototype.harvestGlyphMaps = async function () {
-    this.gidByFamily = {};
-    this.gidGlobal = {};
-    var keys = Object.keys(this.objs);
-    for (var i = 0; i < keys.length; i++) {
-      var d = this.objs[keys[i]].dict;
-      if (!d || d.FontFile2 === undefined) continue;
-      var ref = d.FontFile2;
-      var rec = isRef(ref) ? this.objs[String(ref.__r)] : null;
-      if (!rec) continue;
-      var data = await this.stream(rec);
-      if (!data) continue;
-      var map = parseTTFCmap(data);
-      if (!map) continue;
-      var fam = familyOf(isName(this.get(d, "FontName")) ? this.get(d, "FontName").__n : "");
-      rec.__gidmap = map;
-      if (fam) {
-        if (!this.gidByFamily[fam]) this.gidByFamily[fam] = {};
-        for (var g in map) if (this.gidByFamily[fam][g] === undefined) this.gidByFamily[fam][g] = map[g];
-      }
-      for (var g2 in map) if (this.gidGlobal[g2] === undefined) this.gidGlobal[g2] = map[g2];
+  // Mapas de glifos pertencem à fonte que os declarou: IDs de fontes diferentes
+  // ou de subconjuntos da mesma família não provam equivalência Unicode.
+  Doc.prototype.harvestGlyphMaps=async function(){
+    var keys=Object.keys(this.objs);
+    for(var i=0;i<keys.length;i++){
+      var d=this.objs[keys[i]].dict;
+      if(!d||d.FontFile2===undefined)continue;
+      var ref=d.FontFile2,rec=isRef(ref)?this.objs[String(ref.__r)]:null;
+      if(!rec||rec.__gidmap)continue;
+      var data=await this.stream(rec);
+      if(data)rec.__gidmap=parseTTFCmap(data);
     }
   };
 
@@ -1952,44 +1957,41 @@ var PDFText = (function () {
     var sub = this.get(fdict, "Subtype");
     var base = this.get(fdict, "BaseFont");
     f.base = isName(base) ? base.__n : "";
-    var isType0 = isName(sub, "Type0");
+    var isType0 = isName(sub, "Type0");f.tipo0=isType0;
 
     var tu = fdict.ToUnicode !== undefined ? this.objs[isRef(fdict.ToUnicode) ? String(fdict.ToUnicode.__r) : ""] : null;
     if (tu) {
       var data = await this.stream(tu);
       if (data) {
         var cm = parseCMap(toLatin1(data));
-        f.map = cm.map;
+        f.map = cm.map;f.cmap=cm;
         if (cm.codeLen >= 2) f.two = true;
       }
     }
     if (isType0) {
       f.two = true;
       var enc = this.get(fdict, "Encoding");
+      f.unicodeDireto=isName(enc)&&/UCS2/.test(enc.__n);
       if (isName(enc) && /^(Identity-H|Identity-V)$/.test(enc.__n) === false && /UCS2|UTF16/.test(enc.__n)) f.two = true;
       var desc = this.get(fdict, "DescendantFonts");
       var d0 = Array.isArray(desc) ? this.resolve(desc[0]) : null;
       var dd = isDict(d0) ? d0.__d : null;
       if (dd) {
-        if (!f.map) {                                  // sem ToUnicode: usa glifo -> unicode
-          var fdesc = this.get(dd, "FontDescriptor");
-          var own = null, fam = "";
-          if (isDict(fdesc)) {
-            var ffref = fdesc.__d.FontFile2;
-            var frec = isRef(ffref) ? this.objs[String(ffref.__r)] : null;
-            if (frec && frec.__gidmap) own = frec.__gidmap;
-            var fn = this.get(fdesc.__d, "FontName");
-            fam = familyOf(isName(fn) ? fn.__n : "");
+        if(!f.map&&!f.unicodeDireto&&isName(enc)&&/^(Identity-H|Identity-V)$/.test(enc.__n)&&isName(this.get(dd,"Subtype"),"CIDFontType2")){
+          var fdesc=this.get(dd,"FontDescriptor"),own=null;
+          if(isDict(fdesc)){
+            var ffref=fdesc.__d.FontFile2,frec=isRef(ffref)?this.objs[String(ffref.__r)]:null;
+            if(frec&&frec.__gidmap)own=frec.__gidmap;
           }
-          if (!fam) fam = familyOf(f.base);
-          var famMap = (this.gidByFamily && this.gidByFamily[fam]) || null;
-          if (own || famMap || this.gidGlobal) {
-            var merged = {}, src = [this.gidGlobal, famMap, own], si, kk;
-            for (si = 0; si < src.length; si++) {
-              if (!src[si]) continue;
-              for (kk in src[si]) merged[kk] = src[si][kk];   // prioridade crescente
+          // Identity-H/V identifica códigos CID, não necessariamente o GID.
+          // Mapear somente com a própria fonte e o CIDToGIDMap declarado.
+          if(own){
+            var cidmap=dd.CIDToGIDMap;
+            if(cidmap===undefined||isName(cidmap,"Identity"))f.gid=own;
+            else if(isRef(cidmap)){
+              var crec=this.objs[String(cidmap.__r)],cd=crec?await this.stream(crec):null;
+              if(cd){f.gid=own;f.cidToGid=cd;}
             }
-            f.gid = merged;
           }
         }
         f.dw = num(this.get(dd, "DW"), 1000);
@@ -2039,29 +2041,56 @@ var PDFText = (function () {
   };
 
   function decodeString(font, raw) {              // raw: string latin1 de bytes
-    var out = "", codes = [];
-    if (font.two) {
-      for (var i = 0; i + 1 < raw.length; i += 2) codes.push((raw.charCodeAt(i) << 8) | raw.charCodeAt(i + 1));
-      if (raw.length % 2) codes.push(raw.charCodeAt(raw.length - 1));
-    } else {
-      for (var j = 0; j < raw.length; j++) codes.push(raw.charCodeAt(j));
+    var out="",codes=[],faltantes=0,recuperados=0,espacos=0,cm=font.cmap;
+    function lerCodigo(i,len){
+      var num=0,key="";
+      for(var j=0;j<len;j++){var c=raw.charCodeAt(i+j)&255;num=num*256+c;key+=c.toString(16).padStart(2,"0").toUpperCase();}
+      return {num:num,key:key,len:len};
     }
-    for (var k = 0; k < codes.length; k++) {
-      var c = codes[k], ch = null;
-      if (font.map && font.map[c] !== undefined) ch = font.map[c];
-      else if (font.diff && font.diff[c] !== undefined) ch = glyphToUnicode(font.diff[c]);
-      else if (font.gid && font.gid[c] !== undefined) ch = String.fromCodePoint(font.gid[c]);
-      else if (font.gid) { font.unresolved = (font.unresolved || 0) + 1; ch = ""; }
-      if (ch === null || ch === undefined || ch === "") {
-        if (font.gid) { out += ch || ""; continue; }
-        if (font.two) ch = c >= 32 && c < 0xd800 ? String.fromCharCode(c) : "";
-        else if (WIN_HIGH[c]) ch = String.fromCharCode(WIN_HIGH[c]);
-        else if (c >= 32) ch = String.fromCharCode(c);
-        else ch = "";
+    for(var i=0;i<raw.length;){
+      var item,ambiguo=false;
+      if(cm){
+        var candidatos=[];
+        for(var j=0;j<cm.lengths.length;j++){
+          var tam=cm.lengths[j];if(i+tam>raw.length)continue;
+          var x=lerCodigo(i,tam),rs=cm.ranges[tam]||[];
+          if(cm.declared?rs.some(function(r){return x.num>=r[0]&&x.num<=r[1];}):
+            cm.map[x.key]!==undefined||cm.lengths.length===1)candidatos.push(x);
+        }
+        if(candidatos.length===1)item=candidatos[0];
+        else{
+          // Codespace ambíguo/inválido: não inventar a letra; conservar o progresso.
+          ambiguo=true;item=candidatos[0]||lerCodigo(i,Math.min(raw.length-i,cm.declared?1:(cm.lengths[0]||(font.two?2:1))));
+        }
+      }else{
+        var len=font.two?2:1;
+        ambiguo=i+len>raw.length;item=lerCodigo(i,Math.min(len,raw.length-i));
       }
-      out += ch;
+      i+=item.len;codes.push(item.num);
+      if(item.len===1&&item.num===32)espacos++;
+      var c=item.num,ch=null;
+      if(!ambiguo){
+        if(cm){
+          ch=cm.map[item.key];
+          // Uma entrada ausente ou inválida não é o número Unicode do CID.
+          // Só a diferença de fonte declarada fornece alternativa explícita.
+          if(ch===undefined&&item.len===1&&font.diff&&font.diff[c]!==undefined)ch=glyphToUnicode(font.diff[c]);
+        }else if(font.diff&&font.diff[c]!==undefined)ch=glyphToUnicode(font.diff[c]);
+        else if(font.gid){
+          var gid=c;
+          if(font.cidToGid){var pos=c*2;gid=pos+1<font.cidToGid.length?font.cidToGid[pos]*256+font.cidToGid[pos+1]:-1;}
+          var cp=font.gid[gid];
+          if(Number.isInteger(cp)&&cp>=0&&cp<=0x10FFFF&&!(cp>=0xD800&&cp<=0xDFFF)){ch=String.fromCodePoint(cp);recuperados++;}
+        }else if(font.tipo0&&!font.unicodeDireto)ch=null;
+        else if(font.two)ch=c>=32&&!(c>=0xD800&&c<=0xDFFF)?String.fromCharCode(c):null;
+        else if(WIN_HIGH[c])ch=String.fromCharCode(WIN_HIGH[c]);
+        else if(c>=32)ch=String.fromCharCode(c);
+        else ch=""; // controle sem representação de texto
+      }
+      if(ch===undefined||ch===null||(ch===""&&(cm||font.gid||font.tipo0||font.diff&&font.diff[c]!==undefined))){faltantes++;ch="\uFFFD";}
+      out+=ch;
     }
-    return { text: out, codes: codes };
+    return {text:out,codes:codes,espacos:espacos,faltantes:faltantes,recuperados:recuperados};
   }
 
   function widthOf(font, codes) {
@@ -2139,7 +2168,7 @@ var PDFText = (function () {
     var tm = null, tlm = null;
     var font = { two: false, map: null, widths: {}, dw: 500 }, size = 12;
     var leading = 0, charSp = 0, wordSp = 0, hscale = 1, rise = 0;
-    var guard = 0;
+    var guard = 0, faltantes=0,recuperados=0;
 
     /* Escala da matriz de texto combinada com a do estado gráfico.
 
@@ -2159,13 +2188,12 @@ var PDFText = (function () {
     }
 
     function show(rawStr) {
-      var dec = decodeString(font, rawStr);
+      var dec = decodeString(font, rawStr);faltantes+=dec.faltantes;recuperados+=dec.recuperados;
       if (!dec.text) { advance(widthOf(font, dec.codes) * size * hscale + dec.codes.length * charSp * hscale); return; }
       var trm = mul([size * hscale, 0, 0, size, 0, rise], mul(tm, ctm));
       var x = trm[4], y = trm[5];
       var scale = escala();
-      var nspaces = 0;
-      for (var i = 0; i < dec.codes.length; i++) if (!font.two && dec.codes[i] === 32) nspaces++;
+      var nspaces=dec.espacos;
       var w = widthOf(font, dec.codes) * size + dec.codes.length * charSp + nspaces * wordSp;
       w *= hscale;
       var wDisp = w * scale;                         // o mesmo avanço, no espaço do dispositivo
@@ -2266,6 +2294,7 @@ var PDFText = (function () {
       }
       if (t !== "<<") stack.length = 0;
     }
+    return {faltantes:faltantes,recuperados:recuperados};
   }
 
   /* ============ montagem das linhas ============ */
@@ -2462,11 +2491,11 @@ var PDFText = (function () {
         }
       }
 
-      var items = [];
+      var items = [],glifosRecuperados=0;
       if (buf) {
-        try { await runContent(doc, buf, fonts, items); } catch (e) {falhas.push("O processamento de parte da página falhou.");}
+        try { var leitura=await runContent(doc,buf,fonts,items);glifosRecuperados=leitura.recuperados;if(leitura.faltantes)falhas.push(leitura.faltantes+" código(s) de fonte sem mapeamento Unicode confiável; indicados por �. Confira o PDF original."); } catch (e) {falhas.push("O processamento de parte da página falhou.");}
       }
-      out.push({ n: n, lines: assemble(items), falhas:falhas });
+      out.push({n:n,lines:assemble(items),falhas:falhas,glifosRecuperados:glifosRecuperados});
       if (opts.onPage) opts.onPage(out.length, wanted ? wanted.size : pages.length, n);
       // Entrega o controle à interface entre páginas; Cancelar não espera o PDF inteiro.
       if(opts.cancelado) await new Promise(function(r){setTimeout(r,0);});
@@ -5514,6 +5543,8 @@ var Tubo = (function () {
       });
       if(ocrInfo.erro){parcial=true;linhas.push('Erro de OCR: '+Nomes.meta(String(ocrInfo.erro.message||ocrInfo.erro))+'.');}
     }
+    var glifos=res.pages.filter(function(p){return p.glifosRecuperados>0;}).map(function(p){return p.n;});
+    if(glifos.length)linhas.push('Páginas com texto recuperado pelo mapa de glifos da própria fonte, sem ToUnicode: '+paginasEmFaixas(glifos)+'. Confira a correspondência com o original.');
     if(sem.length)linhas.push('Páginas sem texto extraído: '+paginasEmFaixas(sem)+'. Podem estar vazias ou conter conteúdo não reconhecido.');
     if(avisosLeitura.length){
       linhas.push('Há falhas de leitura; a extração pode estar incompleta:');
