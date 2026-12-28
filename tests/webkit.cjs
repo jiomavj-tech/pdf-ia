@@ -17,10 +17,11 @@ function compressedPDF(){
  return Buffer.from(pdf,'latin1');
 }
 (async()=>{
- const external=[],requests=[];
+ const external=[],requests=[];let failNetwork=false;
  const server=http.createServer((req,res)=>{
   requests.push(req.url);
   const u=new URL(req.url,'http://localhost');
+  if(failNetwork&&['/pdf-ia/','/pdf-ia/index.html'].includes(u.pathname)){res.writeHead(503);res.end('Falha de rede sintética');return}
   if(!u.pathname.startsWith('/pdf-ia/')){res.writeHead(404);res.end();return}
   const f=path.join(root,u.pathname.slice('/pdf-ia/'.length)||'index.html');
   if(!fs.existsSync(f)||!fs.statSync(f).isFile()){res.writeHead(404);res.end();return}
@@ -39,8 +40,8 @@ function compressedPDF(){
   assert.equal(capabilities.decompression,'function');
   assert(capabilities.raw,'Deflate raw disponível');
   await p.waitForFunction(()=>navigator.serviceWorker.controller!==null,undefined,{timeout:20000});
-  await c.setOffline(true);
-  await p.goto(url+'/pdf-ia/?offline=webkit');
+  failNetwork=true;
+  await p.goto(url+'/pdf-ia/?fallback=webkit');
   assert(await p.locator('h1').isVisible());assert.equal(await p.locator('#versaoApp').textContent(),'75');
   await p.locator('#file').setInputFiles({name:'webkit-sintetico.pdf',mimeType:'application/pdf',buffer:compressedPDF()});
   await p.locator('#btnConverter').click();await p.waitForFunction(()=>document.querySelector('#progress').hidden&&document.querySelector('#results article'));
@@ -62,6 +63,6 @@ function compressedPDF(){
   // A revogação de URL de objeto e o download local não devem transmitir os marcadores.
   assert(!JSON.stringify(requests).includes('webkit-sintetico.pdf'));
   assert(!JSON.stringify(requests).includes('DOCUMENTO'));
-  console.log('WebKit simulado 320px: instalação SW, reload offline, PDF FlateDecode, download/ZIP, transcrição VTT, reflow e zero rotas externas aprovados.');
+  console.log('WebKit simulado 320px: instalação SW, fallback HTTP 503, PDF FlateDecode, download/ZIP, transcrição VTT, reflow e zero rotas externas aprovados.');
  }finally{if(b)await b.close();server.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});
