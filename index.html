@@ -928,9 +928,9 @@
 
   <footer>
     <p>O leitor de PDF e o de legendas estão embutidos neste arquivo: PDFs e transcrições coladas nunca saem do seu computador, e tudo funciona em modo avião. Há duas exceções, ambas opcionais e ambas desligadas de origem: o repetidor do separador profissional, e o leitor de páginas escaneadas, que da primeira vez baixa ~5&nbsp;MB deste mesmo site. Nem um nem outro envia o que você abriu — e enquanto não os ligar, não há requisição de rede nenhuma.</p>
-    <p>No .md, endereços e marcação do texto extraído ficam literais; somente os links da fonte YouTube reconhecida são clicáveis. O .txt mantém o texto extraído. PDFs protegidos só são convertidos se a abertura por usuário e a permissão geral de extração estiverem confirmadas; OCR não contorna restrições. Só a árvore de páginas da referência cruzada atual é lida; PDFs com índice atual incerto devem ser exportados novamente por quem tem autorização. Páginas com anotação explícita de ocultação (/Redact) são omitidas; isso não verifica se um PDF está anonimizado. Renderizadores externos podem interpretar Markdown de outras formas. A estimativa de tokens usa a média de ~4 caracteres por token; linhas Markdown com marcação literal protegida podem gerar blocos acima do alvo. PDFs escaneados não têm texto embutido: para esses, ligue «Ler páginas escaneadas» nas opções.</p>
+    <p>No .md, endereços e marcação do texto extraído ficam literais; somente os links da fonte YouTube reconhecida são clicáveis. O .txt mantém o texto extraído. PDFs protegidos só são convertidos se a abertura por usuário e a permissão geral de extração estiverem confirmadas; OCR não contorna restrições. Só a árvore de páginas da referência cruzada atual é lida; PDFs com índice atual incerto devem ser exportados novamente por quem tem autorização. Páginas com anotação explícita de ocultação (/Redact) ou uso de camada opcional com visibilidade não confirmada são omitidas; isso não verifica se um PDF está anonimizado. Renderizadores externos podem interpretar Markdown de outras formas. A estimativa de tokens usa a média de ~4 caracteres por token; linhas Markdown com marcação literal protegida podem gerar blocos acima do alvo. PDFs escaneados não têm texto embutido: para esses, ligue «Ler páginas escaneadas» nas opções.</p>
     <p class="direitos">© 2026 Jeovani · Todos os direitos reservados. Usar é livre; copiar, redistribuir, hospedar ou vender exige autorização.
-      <span class="versao">versão <b id="versaoApp">54</b><span id="versaoEstado"></span></span></p>
+      <span class="versao">versão <b id="versaoApp">55</b><span id="versaoEstado"></span></span></p>
   </footer>
 
   <div class="avisos" id="avisos" role="status" aria-live="polite" aria-atomic="false"></div>
@@ -1838,11 +1838,113 @@ var PDFText = (function () {
     return false;
   };
 
+  // PDF 32000-1 §8.11.3: a visibilidade OCG/OCMD depende do contexto
+  // de visualização. Não inferir estado ON/OFF nem recuperar camada oculta.
+  var CAMADAS_AVISO="Página omitida: camada opcional (/OC, OCG ou OCMD) em uso, ou inspeção de visibilidade inconclusiva em contexto de camadas. Texto e OCR não extraídos. Utilize cópia autorizada com apenas o conteúdo visível incorporado (camadas removidas e conferidas).";
+  function propriedadeCamada(doc,prop,resDict){
+    if(isName(prop)){
+      var props=resDict?doc.get(resDict,"Properties"):null;
+      prop=isDict(props)?props.__d[prop.__n]:null;
+    }
+    var p=doc.resolve(prop);
+    return isDict(p)&&(isName(doc.get(p.__d,"Type"),"OCG")||isName(doc.get(p.__d,"Type"),"OCMD")||p.__d.OC!==undefined);
+  }
+  function marcaCamada(doc,operador,stack,resDict){
+    var comProp=operador==="BDC"||operador==="DP";
+    var tag=stack[stack.length-(comProp?2:1)];
+    return isName(tag,"OC")||(comProp&&stack.some(function(v){return isName(v,"OC");}))||(comProp&&propriedadeCamada(doc,stack[stack.length-1],resDict));
+  }
+  function xobjectCamada(doc,alvo){
+    if(!isDict(alvo))return false;
+    if(alvo.__d.OC!==undefined)return true;
+    var alternates=doc.get(alvo.__d,"Alternates");
+    return Array.isArray(alternates)&&alternates.some(function(a){a=doc.resolve(a);return isDict(a)&&a.__d.OC!==undefined;});
+  }
+  Doc.prototype.pageOptionalContent=async function(pg,buf,resDict,fluxoIncompleto,cancelado){
+    var self=this,root=this.resolve(this.currentTrailer.Root),declarado=isDict(root)&&root.__d.OCProperties!==undefined;
+    var passos=0,formas=0,peso=buf.length,ativos=new Set(),vistos=new Map(),interrompido=false;
+    if(pg.dict.OC!==undefined)return {bloqueado:true};
+    var ann=this.get(pg.dict,"Annots"),entries=Array.isArray(ann)?ann:(isDict(ann)?[ann]:[]);
+    for(var i=0;i<entries.length;i++){
+      var a=this.resolve(entries[i]);if(isDict(a)&&a.__d.OC!==undefined)return {bloqueado:true};
+    }
+    function indicio(dict){
+      if(!dict)return false;
+      var props=self.get(dict,"Properties"),xo=self.get(dict,"XObject");
+      if(isDict(props)&&Object.keys(props.__d).some(function(k){return propriedadeCamada(self,props.__d[k],dict);}))return true;
+      return isDict(xo)&&Object.keys(xo.__d).some(function(k){return xobjectCamada(self,self.resolve(xo.__d[k]));});
+    }
+    function sinal(texto){return /\/(?:O|#4[fF])(?:C|#43)(?=[\s<>{}\[\]()/%%]|$)/.test(texto);}
+    async function scan(content,resources,depth,herdado){
+      var contexto=herdado||declarado||indicio(resources),suspeito=contexto||sinal(content);
+      if(peso>32*1024*1024)return suspeito;
+      var lex=new Lexer(content,0),stack=[];
+      while(lex.p<content.length){
+        if(passos++>=4000000)return suspeito;
+        if(passos%8192===0&&cancelado){
+          await new Promise(function(r){setTimeout(r,0);});
+          if(cancelado()){interrompido=true;return false;}
+        }
+        lex.skip();if(lex.p>=content.length)break;
+        var c=content[lex.p],t;
+        if(c==="/"||c==="("||c==="["||c==="<"){
+          try{stack.push(lex.object());}catch(e){return suspeito;}
+          if(stack.length>64)stack.shift();
+          continue;
+        }
+        t=lex.token();if(t===null)break;
+        if(/^[+-]?[\d.]+(?:[eE][+-]?\d+)?$/.test(t)){stack.push(parseFloat(t));if(stack.length>64)stack.shift();continue;}
+        // Não interpretar bytes de imagem inline como operadores. Em contexto
+        // de camadas não é seguro confirmar o restante do fluxo.
+        if(t==="BI")return suspeito;
+        if((t==="BDC"||t==="BMC"||t==="DP"||t==="MP")&&marcaCamada(self,t,stack,resources))return true;
+        if(t==="Do"){
+          var nome=stack[stack.length-1],xo=resources?self.get(resources,"XObject"):null;
+          var ref=isName(nome)&&isDict(xo)?xo.__d[nome.__n]:null,alvo=self.resolve(ref);
+          if(!isDict(alvo)){if(suspeito)return true;stack.length=0;continue;}
+          if(xobjectCamada(self,alvo))return true;
+          if(isName(self.get(alvo.__d,"Subtype"),"Form")){
+            var rec=self.record(ref),own=alvo.__d.Resources===undefined?null:self.get(alvo.__d,"Resources");
+            var fres=isDict(own)?own.__d:resources,formCtx=contexto||indicio(fres);
+            if(!rec||alvo.__d.Resources!==undefined&&!isDict(own)||depth>=12||ativos.has(rec)||formas>=2048){if(formCtx||suspeito)return true;stack.length=0;continue;}
+            var cache=vistos.get(rec);
+            if(cache&&cache.has(fres)&&(cache.get(fres)||!formCtx)){stack.length=0;continue;}
+            formas++;
+            if(formas%8===1&&cancelado){await new Promise(function(r){setTimeout(r,0);});if(cancelado()){interrompido=true;return false;}}
+            var data=await self.stream(rec);
+            if(!data){if(formCtx||suspeito)return true;stack.length=0;continue;}
+            if(peso+data.length>32*1024*1024){rec.__data=null;if(formCtx||suspeito)return true;stack.length=0;continue;}
+            peso+=data.length;
+            ativos.add(rec);
+            try{if(await scan(toLatin1(data),fres,depth+1,formCtx))return true;}
+            finally{ativos.delete(rec);}
+            if(interrompido)return false;
+            if(!cache){cache=new Map();vistos.set(rec,cache);}
+            cache.set(fres,!!formCtx);
+          }
+        }
+        stack.length=0;
+      }
+      return false;
+    }
+    var contexto=declarado||indicio(resDict);
+    // Um PDF conforme declara OCProperties. Sem ela, sem recursos que
+    // indiquem camada e sem marcador no fluxo, manter o caminho usual;
+    // os próprios interpretadores também bloqueiam usos explícitos encontrados
+    // em um formulário de PDF malformado que não tenha esse catálogo.
+    if(!contexto&&!sinal(buf))return {bloqueado:false};
+    if(cancelado&&cancelado())return {cancelado:true};
+    if(fluxoIncompleto&&contexto)return {bloqueado:true};
+    var bloqueado=await scan(buf,resDict,0,contexto);
+    if(interrompido||cancelado&&cancelado())return {cancelado:true};
+    return {bloqueado:bloqueado};
+  };
+
   /* Percorre /Resources /XObject à procura das imagens desenhadas na página.
      Entra também em XObjects de formulário, porque há geradores que embrulham
      o digitalizado num formulário em vez de o desenhar direto. */
-  Doc.prototype.pageImages=async function(pg,limite,medida){
-    var self=this,achadas=[],falhas=new Set(),ativos=new Set(),forms=0,bytes=0,events=0,bloqueado=false;
+  Doc.prototype.pageImages=async function(pg,limite,medida,fontePre){
+    var self=this,achadas=[],falhas=new Set(),ativos=new Set(),forms=0,bytes=0,events=0,bloqueado=false,camadasBloqueada=false;
     var bounds=[medida.x0,medida.y0,medida.x0+medida.width,medida.y0+medida.height];
     function falha(t){falhas.add(t);bloqueado=true;}
     function numaPagina(poly,clips){
@@ -1853,6 +1955,7 @@ var PDFText = (function () {
     async function varrer(resDict,conteudo,estado,depth){
       if(bloqueado)return;
       var scan=scanPlacements(conteudo,self,resDict,estado);
+      if(scan.camadasBloqueada){camadasBloqueada=true;falha(CAMADAS_AVISO);return;}
       if(scan.erro){falha(scan.erro);return;}
       events+=scan.eventos.length;if(events>32768){falha('OCR não aplicado: limite total de eventos gráficos por página.');return;}
       var xo=resDict?self.get(resDict,"XObject"):null;
@@ -1870,7 +1973,7 @@ var PDFText = (function () {
         if(!isDict(alvo)){falha("OCR não aplicado: XObject invocado não localizado.");break;}
         var sub=self.get(alvo.__d,"Subtype"),rec=self.record(ref);
         if(!rec){falha("OCR não aplicado: fluxo de XObject invocado ausente.");break;}
-        if(alvo.__d.OC!==undefined){falha("OCR não aplicado: camada opcional de XObject sem visibilidade confirmada.");break;}
+        if(xobjectCamada(self,alvo)){camadasBloqueada=true;falha(CAMADAS_AVISO);break;}
         if(isName(sub,"Image")){
           if(e.invisivel)continue;
           var w=num(self.get(alvo.__d,"Width"),0),h=num(self.get(alvo.__d,"Height"),0);
@@ -1919,7 +2022,7 @@ var PDFText = (function () {
       }
     }
     var res=this.resolve(pg.dict.Resources!==undefined?pg.dict.Resources:pg.inh.Resources);
-    var fonte=await this.pageContent(pg);
+    var fonte=fontePre||await this.pageContent(pg);
     if(fonte.erro)falha(fonte.erro);
     else await varrer(isDict(res)?res.__d:null,fonte.texto,{ctm:[1,0,0,1,0,0],clips:[],ca:1,CA:1,inseguro:false},0);
     var ann=self.get(pg.dict,"Annots");
@@ -1931,7 +2034,7 @@ var PDFText = (function () {
         falha("OCR não aplicado: anotação/tarja de aparência não renderizada pode ocultar imagem.");break;
       }
     }
-    return {achadas:bloqueado?[]:achadas,falhas:Array.from(falhas),bloqueado:bloqueado};
+    return {achadas:bloqueado?[]:achadas,falhas:Array.from(falhas),bloqueado:bloqueado,camadasBloqueada:camadasBloqueada};
   };
 
   // Só fluxo integralmente legível prova a ordem e presença dos Do.
@@ -2670,9 +2773,10 @@ var PDFText = (function () {
         }
       }else if(t==="Tr"&&num(stack[stack.length-1],0)>=4){state.inseguro=true;}
       else if(t==="BMC"||t==="BDC"){
-        var tag=stack[stack.length-(t==="BDC"?2:1)];
-        marcados.push(isName(tag,"OC"));
-      }else if(t==="EMC"){if(marcados.length)marcados.pop();else state.inseguro=true;}
+        if(marcaCamada(doc,t,stack,resDict))return {eventos:[],camadasBloqueada:true};
+        marcados.push(false);
+      }else if((t==="DP"||t==="MP")&&marcaCamada(doc,t,stack,resDict))return {eventos:[],camadasBloqueada:true};
+      else if(t==="EMC"){if(marcados.length)marcados.pop();else state.inseguro=true;}
       else if(t==="re"){
         var r=stack.slice(-4);
         if(!retanguloValido(r))pathInseguro=true;
@@ -2744,6 +2848,7 @@ var PDFText = (function () {
     async function desenharForm(nome){
       var xos=resources?doc.get(resources,"XObject"):null,ref=isDict(xos)?xos.__d[nome]:null,alvo=doc.resolve(ref);
       if(!isDict(alvo)){falha("XObject referenciado não pôde ser localizado.");return;}
+      if(xobjectCamada(doc,alvo)){budget.camadasBloqueada=true;return;}
       var sub=doc.get(alvo.__d,"Subtype");
       if(isName(sub,"Image"))return; // imagem não é fluxo textual
       if(!isName(sub,"Form")){falha("XObject de subtipo não suportado; não foi interpretado.");return;}
@@ -2835,7 +2940,7 @@ var PDFText = (function () {
 
     for (;;) {
       if(budget.passos++>=4000000){falha("Limite de instruções de conteúdo por página atingido.");break;}
-      if(budget.interrompido||(budget.passos%256===0&&parar()))break;
+      if(budget.camadasBloqueada||budget.interrompido||(budget.passos%256===0&&parar()))break;
       lex.skip();
       if (lex.p >= content.length) break;
       var c = content[lex.p];
@@ -2848,6 +2953,8 @@ var PDFText = (function () {
       if (t === "]" || t === ">>" || t === "{" || t === "}") { continue; }
 
       switch (t) {
+        case "BDC":case "BMC":case "DP":case "MP":
+          if(marcaCamada(doc,t,stack,resources))budget.camadasBloqueada=true;break;
         case "q":
           if(ctmStack.length>=1024){falha("Limite de estados gráficos aninhados atingido.");budget.passos=4000000;break;}
           ctmStack.push(estadoGrafico());break;
@@ -3121,7 +3228,16 @@ var PDFText = (function () {
 
       // Recursos por página e por formulário: cache por dicionário, não por nome.
       var res=doc.resolve(pg.dict.Resources!==undefined?pg.dict.Resources:pg.inh.Resources);
-      var resDict=isDict(res)?res.__d:null,budget={
+      var resDict=isDict(res)?res.__d:null;
+      var camada=await doc.pageOptionalContent(pg,buf,resDict,!!falhas.length,opts.cancelado);
+      if(camada.cancelado){interrompido=true;break;}
+      if(camada.bloqueado){
+        out.push({n:n,lines:[],falhas:[CAMADAS_AVISO],camadasBloqueada:true,glifosRecuperados:0,codigosUnicodeDiretos:0});
+        if(opts.onPage)opts.onPage(out.length,wanted?wanted.size:pages.length,n);
+        if(opts.cancelado)await new Promise(function(r){setTimeout(r,0);});
+        continue;
+      }
+      var budget={
         fontes:new Map(),ativos:new Set(),falhas:new Set(),forms:0,bytes:0,passos:0,
         cancelado:opts.cancelado,interrompido:false
       };
@@ -3136,7 +3252,11 @@ var PDFText = (function () {
       }
       budget.falhas.forEach(function(f){falhas.push(f);});
       if(budget.interrompido)interrompido=true;
-      out.push({n:n,lines:assemble(items),falhas:falhas,glifosRecuperados:glifosRecuperados,codigosUnicodeDiretos:codigosUnicodeDiretos});
+      if(budget.camadasBloqueada){
+        // Defesa adicional se o fluxo incompleto não permitiu a inspeção prévia.
+        items.length=0;
+        out.push({n:n,lines:[],falhas:[CAMADAS_AVISO],camadasBloqueada:true,glifosRecuperados:0,codigosUnicodeDiretos:0});
+      }else out.push({n:n,lines:assemble(items),falhas:falhas,glifosRecuperados:glifosRecuperados,codigosUnicodeDiretos:codigosUnicodeDiretos});
       if (opts.onPage) opts.onPage(out.length, wanted ? wanted.size : pages.length, n);
       if(interrompido)break;
       // Entrega o controle à interface entre páginas; Cancelar não espera o PDF inteiro.
@@ -3151,7 +3271,8 @@ var PDFText = (function () {
      em bitmaps, e num telemóvel isso não cabe na memória de uma só vez. Quem
      chama pede uma página, trata dela e deixa-a ir. */
   async function openImages(bytes,opts) {
-    var preparado=await prepararDoc(bytes,opts||{},false),doc=preparado.doc,pages=preparado.pages;
+    opts=opts||{};
+    var preparado=await prepararDoc(bytes,opts,false),doc=preparado.doc,pages=preparado.pages;
 
     function medida(pg){
       var mb=doc.resolve(pg.dict.MediaBox!==undefined?pg.dict.MediaBox:pg.inh.MediaBox),caixa=[0,0,612,792];
@@ -3177,11 +3298,15 @@ var PDFText = (function () {
         var pg = pages[n - 1];
         if (!pg) return null;
         if(doc.pageRedaction(pg))return {n:n,images:[],ocrBloqueado:true,redacaoBloqueada:true,avisos:[REDACAO_AVISO]};
+        var fonte=await doc.pageContent(pg),res=doc.resolve(pg.dict.Resources!==undefined?pg.dict.Resources:pg.inh.Resources);
+        var camada=await doc.pageOptionalContent(pg,fonte.texto||"",isDict(res)?res.__d:null,!!fonte.erro,opts.cancelado);
+        if(camada.cancelado)return {n:n,images:[],ocrBloqueado:true,avisos:["OCR não aplicado: inspeção interrompida."]};
+        if(camada.bloqueado)return {n:n,images:[],ocrBloqueado:true,camadasBloqueada:true,avisos:[CAMADAS_AVISO]};
         var m = medida(pg);
         if(m.erro||!(m.width>0&&m.height>0))return {n:n,images:[],ocrBloqueado:true,avisos:["OCR não aplicado: "+(m.erro||"área visível da página inválida.")]};
-        var achado=await doc.pageImages(pg,64,m),achadas=achado.achadas;
+        var achado=await doc.pageImages(pg,64,m,fonte),achadas=achado.achadas;
         var imagens=[],totalBytes=0,totalPixels=0;
-        if(achado.bloqueado)return {n:n,images:[],ocrBloqueado:true,avisos:achado.falhas};
+        if(achado.bloqueado)return {n:n,images:[],ocrBloqueado:true,camadasBloqueada:achado.camadasBloqueada,avisos:achado.falhas};
         if(opcoes.somenteImagemGrande&&!achadas.some(function(a){return imagemSubstancial(a,m);}))
           return {n:n,images:[],ocrIgnorado:'sem-imagem-grande',avisos:[]};
         for (var i = 0; i < achadas.length; i++) {
@@ -3317,7 +3442,7 @@ var MarkdownLiteral=(function(){
 var MapaPaginas=(function(){
   function novo(){return {texto:"",intervalos:[]};}
   function marcar(doc,p,ini,fim){
-    if(p&&!p.redacaoBloqueada&&Number.isSafeInteger(p.n)&&p.n>0&&fim>ini)
+    if(p&&!p.redacaoBloqueada&&!p.camadasBloqueada&&Number.isSafeInteger(p.n)&&p.n>0&&fim>ini)
       doc.intervalos.push({n:p.n,ini:ini,fim:fim,ocr:!!p.ocr,parcial:!!(p.falhas&&p.falhas.length)});
   }
   function marcarTempo(doc,p,ini,fim){
@@ -6799,7 +6924,8 @@ var Tubo = (function () {
   function provenienciaPDF(res,ocrInfo,wanted,avisosLeitura,hifens,md){
     function literalNota(v){v=Nomes.meta(v);return md?MarkdownLiteral.text(v):v;}
     var omitidas=res.pages.filter(function(p){return p.redacaoBloqueada;}).map(function(p){return p.n;});
-    var linhas=[], nums=res.pages.filter(function(p){return !p.redacaoBloqueada;}).map(function(p){return p.n;}), parcial=!!res.cancelado||avisosLeitura.length>0||omitidas.length>0;
+    var camadas=res.pages.filter(function(p){return p.camadasBloqueada;}).map(function(p){return p.n;});
+    var linhas=[], nums=res.pages.filter(function(p){return !p.redacaoBloqueada&&!p.camadasBloqueada;}).map(function(p){return p.n;}), parcial=!!res.cancelado||avisosLeitura.length>0||omitidas.length>0||camadas.length>0;
     if(wanted){
       linhas.push('Páginas solicitadas: '+paginasEmFaixas(Array.from(wanted))+'; documento com '+res.numPages+' página(s).');
       var fora=Array.from(wanted).filter(function(n){return n>res.numPages;});
@@ -6810,9 +6936,10 @@ var Tubo = (function () {
       'Conversão interrompida antes de processar todas as páginas previstas.');
     if(res.cancelado||wanted)linhas.push('Páginas processadas pelo extrator: '+paginasEmFaixas(nums)+' ('+nums.length+' de '+res.numPages+' no documento).');
     if(omitidas.length)linhas.push('Páginas omitidas integralmente por anotação de ocultação (/Redact) explícita: '+paginasEmFaixas(omitidas)+'. Não foi extraído texto nem aplicado OCR nessas páginas. Utilize uma cópia com ocultação já aplicada e conferida. Este conversor não verifica anonimização nem detecta todas as tarjas.');
+    if(camadas.length)linhas.push('Páginas omitidas por camada opcional (/OC, OCG ou OCMD) com visibilidade não confirmada: '+paginasEmFaixas(camadas)+'. Nenhum texto ou OCR dessas páginas foi exportado; solicite cópia autorizada com apenas o conteúdo visível incorporado e conferido. Não é verificação universal de visibilidade ou anonimização.');
     var ocr=res.pages.filter(function(p){return p.ocr;}).map(function(p){return p.n;});
     var mistas=res.pages.filter(function(p){return p.ocrMista;}).map(function(p){return p.n;});
-    var sem=res.pages.filter(function(p){return !p.redacaoBloqueada&&!p.lines.some(function(l){return l.text.trim();});}).map(function(p){return p.n;});
+    var sem=res.pages.filter(function(p){return !p.redacaoBloqueada&&!p.camadasBloqueada&&!p.lines.some(function(l){return l.text.trim();});}).map(function(p){return p.n;});
     if(ocr.length)linhas.push('OCR aplicado nas páginas: '+paginasEmFaixas(ocr)+'. O reconhecimento pode conter erros; confira o original.');
     if(mistas.length)linhas.push('Páginas mistas (texto nativo preservado, linhas OCR não idênticas acrescentadas): '+paginasEmFaixas(mistas)+'. Confira a ordem de leitura e possíveis duplicações; apenas linhas OCR equivalentes ao texto nativo após normalizar espaços e maiúsculas/minúsculas são suprimidas.');
     var extras=res.pages.filter(function(p){return p.ocrMistoExtra;}).map(function(p){return p.n;});
@@ -6852,6 +6979,7 @@ var Tubo = (function () {
     var avisosLeitura=res.pages.filter(function(p){return p.falhas&&p.falhas.length;}).map(function(p){return "Página "+p.n+": "+Array.from(new Set(p.falhas)).join(" ");});
     var caracteresExtraidos=semTexto?0:text.length,palavrasExtraidas=semTexto?0:text.trim().split(/\s+/).length;
     if(semTexto&&res.pages.some(function(p){return p.redacaoBloqueada;}))text='Nenhum texto disponível para exportação. Páginas com anotação de ocultação explícita foram omitidas; confira as notas.';
+    else if(semTexto&&res.pages.some(function(p){return p.camadasBloqueada;}))text='Nenhum texto disponível para exportação. Páginas com camada opcional de visibilidade não confirmada foram omitidas; confira as notas.';
     else if(semTexto) text=avisosLeitura.length?'Nenhum texto pôde ser extraído. Existem falhas de leitura; confira o arquivo original.':'Nenhum texto pôde ser extraído deste PDF. Confira se é uma página escaneada; tente a opção OCR local e revise o resultado.';
     var origem=provenienciaPDF(res,ocrInfo,wanted,avisosLeitura,hifenStatsUltimo,op.formato==='md');
     if(semTexto)mapaOrigem=[];
@@ -6867,7 +6995,7 @@ var Tubo = (function () {
     var head=document.createElement('div'); head.className='card-head';
     var h2=document.createElement('h2'); h2.className='fname'; h2.textContent=name;
     var meta=document.createElement('span'); meta.className='meta';
-    var omitidas=res.pages.filter(function(p){return p.redacaoBloqueada;}).length;
+    var omitidas=res.pages.filter(function(p){return p.redacaoBloqueada||p.camadasBloqueada;}).length;
     meta.textContent=(res.pages.length-omitidas)+' de '+res.numPages+' página'+(res.numPages>1?'s':'')+(omitidas?' · '+omitidas+' omitida(s)':'')+' · '+fmtBytes(file.size);
     head.appendChild(h2); head.appendChild(meta); el.appendChild(head);
     if(res.cancelado){
@@ -7152,7 +7280,7 @@ var Tubo = (function () {
   function paginasSemTexto(res){
     var fora=[];
     for(var i=0;i<res.pages.length;i++){
-      if(res.pages[i].redacaoBloqueada)continue;
+      if(res.pages[i].redacaoBloqueada||res.pages[i].camadasBloqueada)continue;
       var soma=0, ls=res.pages[i].lines;
       for(var j=0;j<ls.length;j++) soma+=ls[j].text.length;
       if(soma<MIN_TEXTO_PAGINA) fora.push(i);
@@ -7172,7 +7300,7 @@ var Tubo = (function () {
   // Substitui, nas páginas sem texto, as linhas vazias pelo que o OCR conseguir ler.
   async function passarOcr(bytes,res,file,op){
     var baixos=new Set(paginasSemTexto(res)),misto=!!op.ocrMisto;
-    var alvo=misto?res.pages.map(function(p,i){return p.redacaoBloqueada?-1:i;}).filter(function(i){return i>=0;}):Array.from(baixos);
+    var alvo=misto?res.pages.map(function(p,i){return p.redacaoBloqueada||p.camadasBloqueada?-1:i;}).filter(function(i){return i>=0;}):Array.from(baixos);
     var total=baixos.size,extras=0,inspecionadas=0;
     alvo.forEach(function(idx){res.pages[idx].ocrEstado=baixos.has(idx)?'pendente':'inspecao-pendente';});
     if(!alvo.length)return {feitas:0,total:0,erro:null,misto:misto,extras:0,inspecionadas:0};
@@ -7198,8 +7326,8 @@ var Tubo = (function () {
         var pg=await doc.page(n,{somenteImagemGrande:extra});
         if(cancelar)break;
         if(extra)inspecionadas++;
-        if(pg&&pg.redacaoBloqueada){
-          res.pages[idx].lines=[];res.pages[idx].redacaoBloqueada=true;delete res.pages[idx].ocrEstado;
+        if(pg&&(pg.redacaoBloqueada||pg.camadasBloqueada)){
+          res.pages[idx].lines=[];res.pages[idx].glifosRecuperados=0;res.pages[idx].codigosUnicodeDiretos=0;if(pg.redacaoBloqueada)res.pages[idx].redacaoBloqueada=true;if(pg.camadasBloqueada)res.pages[idx].camadasBloqueada=true;delete res.pages[idx].ocrEstado;delete res.pages[idx].ocr;delete res.pages[idx].ocrMista;delete res.pages[idx].ocrMistoExtra;
           (pg.avisos||[]).forEach(function(a){res.pages[idx].falhas.push(a);});
           if(!extra)total--;
           continue;
