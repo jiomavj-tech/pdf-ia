@@ -37,3 +37,26 @@ assert.equal(JSON.parse(titulo),title);
 const amb=P.frontMatter({titulo:'true'},P.etiquetar('tilápia'));
 assert.match(amb,/titulo: "true"/);
 console.log('Metadados YAML e IDs/nome de saída seguros aprovados.');
+
+const encoding=vm.createContext({TextDecoder,TextEncoder,Uint8Array});
+vm.runInContext(html.slice(html.indexOf('var LegendasEntrada='),html.indexOf('var Legendas =')),encoding);
+const E=encoding.LegendasEntrada;
+const original='1\r\n00:00:01,500 --> 00:00:03,250\r\nAção café — 😀\r\n';
+const utf8=Buffer.from(original,'utf8'),le=Buffer.from(original,'utf16le'),be=Buffer.from(le).swap16();
+const amostras=[utf8,Buffer.concat([Buffer.from([0xEF,0xBB,0xBF]),utf8]),Buffer.concat([Buffer.from([0xFF,0xFE]),le]),Buffer.concat([Buffer.from([0xFE,0xFF]),be])];
+for(const bytes of amostras){
+  const dec=E.decodificar(bytes);
+  assert.equal(dec,original);
+  assert.deepEqual(Buffer.from(dec,'utf8'),utf8);
+  assert.equal(L.ler(dec).falas[0].texto,'Ação café — 😀');
+}
+for(const bytes of [Buffer.from([0xe7,0xe3,0x6f]),Buffer.from([0xc3,0x28]),Buffer.from([0xFF,0xFE,0x41]),Buffer.from([0xFF,0xFE,0x00,0x00]),le]){
+  assert.throws(()=>E.decodificar(bytes),/codificação|UTF-32|NUL/);
+}
+assert.throws(()=>E.validarTexto('a\uD800'),/Unicode inválido/);
+assert.throws(()=>E.validarTexto('a\uDC00'),/Unicode inválido/);
+assert.doesNotThrow(()=>E.validarUnicode('\n '));
+assert.throws(()=>E.checarLote(E.MAX_ITENS,0,'a'),/500 itens/);
+assert.throws(()=>E.checarLote(0,E.MAX_CARACTERES,'a'),/milhões/);
+assert.doesNotThrow(()=>E.checarLote(E.MAX_ITENS-1,E.MAX_CARACTERES-1,'a'));
+console.log('UTF-8/UTF-16 BOM byte a byte, entradas inválidas, surrogate e limites de lote aprovados.');
