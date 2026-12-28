@@ -445,3 +445,24 @@ for(const mode of ['outside','crossing','nearEdge','stroke','formOutside','malfo
 assert.equal(auditContext.hiddenDecode,0);
 await auditContext.PDFText.extract(Uint8Array.from(cropPDF('none')));assert.equal(auditContext.hiddenDecode,1);
 console.log('CropBox explícito: dentro/fora/cruzado, bbox/widths ausentes, Tr3, Identity-H, Form, crop inválido, páginas normais, seleção e OCR imagem preservados; marcador externo não chega ao decoder.');
+
+// A replacement/alternative cannot be proven equivalent to the painted text.
+function markedContentPDF(content){
+ const objs=['<< /Type /Catalog /Pages 2 0 R >>','<< /Type /Pages /Kids [3 0 R] /Count 1 >>','<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>','<< /Length '+content.length+' >>\nstream\n'+content+'\nendstream','<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>'];
+ let pdf='%PDF-1.4\n',offsets=[];
+ objs.forEach((o,i)=>{offsets.push(pdf.length);pdf+=(i+1)+' 0 obj\n'+o+'\nendobj\n';});
+ let start=pdf.length;pdf+='xref\n0 6\n0000000000 65535 f \n'+offsets.map(x=>String(x).padStart(10,'0')+' 00000 n \n').join('')+'trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n'+start+'\n%%EOF\n';
+ return Uint8Array.from(Buffer.from(pdf,'latin1'));
+}
+const props='<< /ActualText (ALTERNATIVA_NAO_VISUAL) /Alt (OUTRA_ALTERNATIVA) /E (EXPANSAO_NAO_VISUAL) >>';
+const painted='BT /F1 12 Tf 1 0 0 1 50 250 Tm (TEXTO VISIVEL) Tj ET';
+for(const [content,expected] of [
+ ['/Span '+props+' BDC '+painted+' EMC','TEXTO VISIVEL'],
+ ['/Span '+props+' BDC /Span '+props+' BDC '+painted+' EMC EMC','TEXTO VISIVEL'],
+ ['/Span '+props+' BDC EMC','']
+]){
+ const r=await PDFText.extract(markedContentPDF(content));
+ assert.equal(r.pages[0].lines.map(l=>l.text).join('\n'),expected);
+ assert(!/ALTERNATIVA_NAO_VISUAL|OUTRA_ALTERNATIVA|EXPANSAO_NAO_VISUAL/.test(JSON.stringify(r)));
+}
+console.log('ActualText/Alt/E: alternativas não visuais não são usadas, simples/aninhado/vazio.');

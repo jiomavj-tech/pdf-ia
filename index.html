@@ -807,7 +807,7 @@
     <div class="progress" id="ytProgress" hidden>
       <span id="ytProgressText" role="status" aria-live="polite">A limpar…</span>
       <div class="bar"><i id="ytProgressBar"></i></div>
-      <button type="button" class="ghost" id="ytCancelar" hidden style="margin-top:10px">Cancelar</button>
+      <button type="button" class="ghost" id="ytCancelar" hidden style="margin-top:10px;min-height:44px">Cancelar</button>
     </div>
 
     <div class="batch" id="ytBatch" hidden>
@@ -909,8 +909,7 @@
       <p class="pro-aviso">
         <b>Isto quebra o modo avião.</b> O YouTube não deixa esta página pedir a legenda
         diretamente — a página do vídeo não devolve cabeçalho CORS e o endereço antigo de
-        legendas responde vazio. A única saída é um repetidor seu, e o que você mandar para lá
-        sai do aparelho. Deixe vazio para continuar 100% offline: colar a transcrição sempre funciona.
+        legendas responde vazio. O repetidor é opcional: só ao clicar em Buscar ou Abrir playlist, sai do aparelho o endereço YouTube escolhido (sem parâmetros adicionais) e o idioma. PDFs, arquivos e transcrições não são enviados. Deixe vazio para trabalhar offline.
       </p>
       <label class="yt-rotulo" for="proRepetidor">Endereço do repetidor</label>
       <div class="yt-linha">
@@ -920,7 +919,7 @@
         <button type="button" id="proApagar" class="ghost">Apagar</button>
       </div>
       <p class="yt-ajuda"><code>{url}</code> é trocado pelo endereço do vídeo. O repetidor tem de
-        devolver o texto da legenda em <code>.srt</code>, <code>.vtt</code> ou <code>json3</code>.
+        devolver texto de legenda ou JSON compatível. Respostas com erro, redirecionamento, formato inválido ou acima dos limites são rejeitadas. Cada pedido pode ser cancelado e tem limite de 30 segundos.
         <span class="pro-guardado" id="proEstado"></span></p>
     </div>
 
@@ -930,7 +929,7 @@
     <p>O leitor de PDF e o de legendas estão embutidos neste arquivo: PDFs e transcrições coladas nunca saem do seu computador, e tudo funciona em modo avião. Há duas exceções, ambas opcionais e ambas desligadas de origem: o repetidor do separador profissional, e o leitor de páginas escaneadas, que da primeira vez baixa ~5&nbsp;MB deste mesmo site. Nem um nem outro envia o que você abriu — e enquanto não os ligar, não há requisição de rede nenhuma.</p>
     <p>No .md, endereços e marcação do texto extraído ficam literais; somente os links da fonte YouTube reconhecida são clicáveis. O .txt mantém o texto extraído. PDFs protegidos só são convertidos se a abertura por usuário e a permissão geral de extração estiverem confirmadas; OCR não contorna restrições. Só a árvore de páginas da referência cruzada atual é lida; PDFs com índice atual incerto devem ser exportados novamente por quem tem autorização. Páginas com anotação explícita de ocultação (/Redact), uso de camada opcional ou CropBox reduzido com visibilidade do texto não confirmada são omitidas; isso não verifica se um PDF está anonimizado. Renderizadores externos podem interpretar Markdown de outras formas. A estimativa de tokens usa a média de ~4 caracteres por token; linhas Markdown com marcação literal protegida podem gerar blocos acima do alvo. PDFs escaneados não têm texto embutido: para esses, ligue «Ler páginas escaneadas» nas opções.</p>
     <p class="direitos">© 2026 Jeovani · Todos os direitos reservados. Usar é livre; copiar, redistribuir, hospedar ou vender exige autorização.
-      <span class="versao">versão <b id="versaoApp">58</b><span id="versaoEstado"></span></span></p>
+      <span class="versao">versão <b id="versaoApp">59</b><span id="versaoEstado"></span></span></p>
   </footer>
 
   <div class="avisos" id="avisos" role="status" aria-live="polite" aria-atomic="false"></div>
@@ -6323,52 +6322,118 @@ var Tubo = (function () {
     } catch (e) { return false; }
   }
 
-  function viaRepetidor(url, lang) {
-    var molde = repetidor();
-    if (!molde) return null;
-    if (molde.indexOf('{url}') >= 0) {
-      var pronto = molde.replace('{url}', encodeURIComponent(url));
-      return molde.indexOf('{lang}') >= 0
-        ? pronto.replace('{lang}', encodeURIComponent(lang || 'pt')) : pronto;
-    }
-    // molde sem marcador: junta-se ?url= respeitando o que já lá esteja
-    return molde + (molde.indexOf('?') >= 0 ? '&' : '?') + 'url=' + encodeURIComponent(url)
-         + '&lang=' + encodeURIComponent(lang || 'pt');
+  function falha(msg,codigo){var e=new Error(msg);e.codigo=codigo||'desconhecido';return e;}
+  function listaValida(id){return typeof id==='string'&&/^[A-Za-z0-9_-]{12,128}$/.test(id);}
+  // Only a canonical YouTube video/playlist address, never the raw pasted URL.
+  function fonteRede(url){
+    var v=linkFonte({url:url}),u;
+    if(v)return {url:v,videoId:idDoVideo(v)};
+    try{var raw=String(url||'').trim();u=new URL(/^https?:\/\//i.test(raw)?raw:'https://'+raw);}catch(e){return null;}
+    if(u.protocol!=='https:'&&u.protocol!=='http:'||u.username||u.password||u.port)return null;
+    if(['youtube.com','www.youtube.com','m.youtube.com','music.youtube.com'].indexOf(u.hostname)<0||u.pathname!=='/playlist')return null;
+    var ids=u.searchParams.getAll('list');
+    return ids.length===1&&listaValida(ids[0])?{url:urlDaLista(ids[0]),playlist:ids[0]}:null;
   }
-
-  function falha(msg, codigo) {
-    var e = new Error(msg); e.codigo = codigo || 'desconhecido'; return e;
+  function montarAlvo(molde,url,lang){
+    if(typeof molde!=='string'||molde.length>4096||!/^https:\/\//i.test(molde)||/[\r\n\t\\]/.test(molde))return null;
+    var partes=molde.match(/^https:\/\/([^/?#]+)/i);
+    if(!partes||/[{}]/.test(partes[1]))return null;
+    var alvo;
+    try{
+      alvo=new URL(molde.replaceAll('{url}',encodeURIComponent(url)).replaceAll('{lang}',encodeURIComponent(lang||'pt')));
+      if(alvo.protocol!=='https:'||alvo.username||alvo.password||alvo.hash)return null;
+      if(!molde.includes('{url}'))alvo.searchParams.set('url',url);
+      if(!molde.includes('{lang}'))alvo.searchParams.set('lang',lang||'pt');
+    }catch(e){return null;}
+    return alvo.href;
   }
-
-  /* Fala com o repetidor. O nosso devolve JSON — com título, canal, duração e
-     a lista de vídeos quando é playlist. Mas aceita-se também um repetidor
-     simples que devolva só o texto da legenda, porque essa é a forma mais fácil
-     de alguém montar o seu à pressa e não vale a pena excluí-la. */
-  async function buscar(url, lang) {
-    var alvo = viaRepetidor(url, lang);
-    if (!alvo) throw falha('Nenhum repetidor configurado — o navegador não deixa este arquivo falar com o YouTube.', 'sem-repetidor');
-
-    var r, texto;
-    try {
-      r = await fetch(alvo, { credentials: 'omit' });
-      texto = await r.text();
-    } catch (e) {
-      throw falha('Não foi possível falar com o repetidor. Verifique o endereço e se ele está no ar.', 'repetidor-inacessivel');
+  function moldeValido(m){return !!montarAlvo(m,'https://www.youtube.com/watch?v=abcdefghijk','pt');}
+  function viaRepetidor(url,lang){
+    var fonte=fonteRede(url);return fonte?montarAlvo(repetidor(),fonte.url,lang):null;
+  }
+  async function lerResposta(r,sinal){
+    var limite=LegendasEntrada.MAX_ARQUIVO,bytes=0,partes=[],decoder=new TextDecoder('utf-8',{fatal:true});
+    var tam=r.headers.get('content-length');
+    if(tam&&/^\d+$/.test(tam)&&Number(tam)>limite)throw falha('Resposta maior que 64 MB.','resposta-limite');
+    if(!r.body||typeof r.body.getReader!=='function')throw falha('Não foi possível ler a resposta com limite seguro.','resposta-estranha');
+    var leitor=r.body.getReader(),fim=false,chars=0;
+    try{
+      while(true){
+        if(sinal.aborted)throw falha('Busca cancelada.','cancelado');
+        var parte=await leitor.read();
+        if(parte.done){fim=true;break;}
+        bytes+=parte.value.byteLength;
+        if(bytes>limite)throw falha('Resposta maior que 64 MB.','resposta-limite');
+        var t=decoder.decode(parte.value,{stream:true});chars+=t.length;
+        if(chars>LegendasEntrada.MAX_CARACTERES)throw falha('Resposta acima de 32 milhões de caracteres.','resposta-limite');
+        if(t)partes.push(t);
+      }
+      partes.push(decoder.decode());return partes.join('');
+    }finally{if(!fim)leitor.cancel().catch(function(){});leitor.releaseLock();}
+  }
+  function metadados(d){
+    var out={titulo:Nomes.meta(d.titulo),canal:Nomes.meta(d.canal)};
+    if(d.duracao!=null){
+      if(typeof d.duracao!=='number'||!Number.isFinite(d.duracao)||d.duracao<0)throw falha('Duração inválida na resposta.','resposta-estranha');
+      out.duracao=d.duracao;
     }
-
-    var dados = null;
-    try { dados = JSON.parse(texto); } catch (e) {}
-
-    if (dados && typeof dados === 'object' && !Array.isArray(dados)) {
-      if (dados.erro) throw falha(dados.erro, dados.codigo);
-      if (dados.tipo === 'playlist') return dados;
-      if (dados.legenda) return dados;
-      throw falha('O repetidor respondeu num formato que não reconheço.', 'resposta-estranha');
+    return out;
+  }
+  function interpretarResposta(texto,contentType,fonte){
+    var json=/json/i.test(contentType)||/^\s*[\[{]/.test(texto),dados;
+    if(json){try{dados=JSON.parse(texto);}catch(e){throw falha('JSON inválido na resposta.','resposta-estranha');}}
+    if(json&&(!dados||typeof dados!=='object'||Array.isArray(dados)))throw falha('JSON inválido na resposta.','resposta-estranha');
+    if(dados&&dados.erro)throw falha('O repetidor informou um erro.','repetidor-falhou');
+    if(fonte.playlist){
+      if(!dados||dados.tipo!=='playlist'||!Array.isArray(dados.videos)||!dados.videos.length||dados.videos.length>LegendasEntrada.MAX_ITENS||dados.playlist!=null&&dados.playlist!==fonte.playlist)
+        throw falha('Lista inválida ou acima de 500 vídeos.','resposta-estranha');
+      var vistos=new Set(),videos=[];
+      dados.videos.forEach(function(v){
+        if(!v||typeof v!=='object'||Nomes.videoId(v.videoId)!==v.videoId||!v.videoId)throw falha('Identificador de vídeo inválido na lista.','resposta-estranha');
+        var item=Object.assign({videoId:v.videoId},metadados(v));
+        if(!vistos.has(v.videoId)){vistos.add(v.videoId);videos.push(item);}
+      });
+      return {tipo:'playlist',playlist:fonte.playlist,videos:videos};
     }
-
-    if (!r.ok) throw falha('O repetidor respondeu ' + r.status + '.', 'repetidor-falhou');
-    if (!texto.trim()) throw falha('O repetidor devolveu texto vazio.', 'legenda-vazia');
-    return { tipo: 'video', legenda: texto };
+    if((dados&&dados.tipo==='playlist')||dados&&dados.videoId!=null&&dados.videoId!==fonte.videoId)
+      throw falha('A resposta não corresponde ao vídeo pedido.','resposta-estranha');
+    var legenda=texto;
+    if(dados){
+      if(Array.isArray(dados.events)){if(!Legendas.ler(texto).falas.length)throw falha('JSON3 sem falas reconhecidas.','resposta-estranha');legenda=texto;}
+      else if((!dados.tipo||dados.tipo==='video')&&typeof dados.legenda==='string')legenda=dados.legenda;
+      else throw falha('Formato de legenda não reconhecido.','resposta-estranha');
+    }
+    if(/text\/html/i.test(contentType)||/^\s*(?:<!doctype\s+html|<html\b)/i.test(legenda))throw falha('O repetidor devolveu uma página HTML, não uma legenda.','resposta-estranha');
+    LegendasEntrada.validarTexto(legenda);
+    return Object.assign({tipo:'video',videoId:fonte.videoId,legenda:legenda},metadados(dados||{}));
+  }
+  async function buscar(url,lang,sinal){
+    var fonte=fonteRede(url),molde=repetidor();
+    if(!molde)throw falha('Nenhum repetidor configurado.','sem-repetidor');
+    var alvo=fonte&&montarAlvo(molde,fonte.url,lang);
+    if(!alvo)throw falha('Endereço de repetidor ou fonte inválido.','repetidor-invalido');
+    if(sinal&&sinal.aborted)throw falha('Busca cancelada.','cancelado');
+    var controlador=new AbortController(),tempo=false;
+    function abortar(){controlador.abort();}
+    if(sinal)sinal.addEventListener('abort',abortar,{once:true});
+    var prazo=setTimeout(function(){tempo=true;abortar();},30000);
+    var r;
+    try{
+      r=await fetch(alvo,{method:'GET',credentials:'omit',redirect:'error',cache:'no-store',referrerPolicy:'no-referrer',signal:controlador.signal});
+      if(!r.ok||r.redirected)throw falha('O repetidor não retornou uma resposta HTTP válida.','repetidor-falhou');
+      var texto=await lerResposta(r,controlador.signal);
+      if(controlador.signal.aborted)throw falha('Busca cancelada.','cancelado');
+      return interpretarResposta(texto,r.headers.get('content-type')||'',fonte);
+    }catch(e){
+      if(tempo)throw falha('O repetidor excedeu 30 segundos.','tempo-esgotado');
+      if(controlador.signal.aborted)throw falha('Busca cancelada.','cancelado');
+      if(e&&e.codigo)throw e;
+      throw falha('Não foi possível ler a resposta do repetidor. Confira o endereço, a rede e o formato UTF-8.','repetidor-inacessivel');
+    }finally{
+      clearTimeout(prazo);if(sinal)sinal.removeEventListener('abort',abortar);
+      controlador.abort();
+      if(r&&r.body&&!r.body.locked)r.body.cancel().catch(function(){});
+    }
   }
 
   /* ---------- Markdown final ---------- */
@@ -6546,7 +6611,7 @@ var Tubo = (function () {
   return {
     idDoVideo: idDoVideo, idDaLista: idDaLista, ehPlaylist: ehPlaylist,
     urlDoVideo: urlDoVideo, urlDaLista: urlDaLista, acharEnderecos: acharEnderecos,
-    repetidor: repetidor, guardarRepetidor: guardarRepetidor, viaRepetidor: viaRepetidor,
+    repetidor: repetidor, guardarRepetidor: guardarRepetidor, viaRepetidor: viaRepetidor, moldeValido:moldeValido,
     buscar:buscar,markdown:function(meta,limpo,tags,opts,P){return markdownDetalhado(meta,limpo,tags,opts,P).texto;},
     texto:function(meta,limpo,tags,opts,P){return textoDetalhado(meta,limpo,tags,opts,P).texto;},
     markdownDetalhado:markdownDetalhado,textoDetalhado:textoDetalhado,nomeArquivo:nomeArquivo,hms:hms
@@ -8075,23 +8140,23 @@ var Tubo = (function () {
     if (!campo) return;
     function pintar() {
       var v = Tubo.repetidor();
-      if (estado) estado.textContent = v ? 'guardado — a busca automática está ligada' : 'vazio — modo avião';
+      if (estado) estado.textContent = v ? 'guardado — busca somente ao clicar' : 'vazio — modo avião';
     }
     campo.value = Tubo.repetidor();
     pintar();
     var guardar = $('proGuardar'), apagar = $('proApagar');
     if (guardar) guardar.addEventListener('click', function () {
       var v = campo.value.trim();
-      if (v && !/^https:\/\//i.test(v)) {
-        aviso('O repetidor tem de começar por https://', 'Sem isso o navegador bloqueia o pedido.', true);
+      if (v && !Tubo.moldeValido(v)) {
+        aviso('Endereço inválido', 'Use HTTPS, sem credenciais no endereço nem fragmento.', true);
         return;
       }
-      Tubo.guardarRepetidor(v); pintar();
+      if(!Tubo.guardarRepetidor(v)){aviso('Não foi possível guardar','O navegador bloqueou a configuração local.',true);return;} pintar();desenharLote();
       aviso(v ? 'Repetidor guardado' : 'Repetidor apagado',
             v ? 'A partir de agora o botão «Buscar» tenta ir à rede.' : 'Voltou ao modo 100% offline.');
     });
     if (apagar) apagar.addEventListener('click', function () {
-      campo.value = ''; Tubo.guardarRepetidor(''); pintar();
+      if(!Tubo.guardarRepetidor('')){aviso('Não foi possível apagar','O navegador bloqueou a configuração local.',true);return;}campo.value = ''; pintar();desenharLote();
       aviso('Repetidor apagado', 'Voltou ao modo 100% offline.');
     });
   })();
@@ -8131,11 +8196,13 @@ var Tubo = (function () {
   var ytLoteEl = $('ytLote'), ytListaEl = $('ytLista'), ytResumoEl = $('ytResumo'),
       ytAvisoEl = $('ytAviso'), ytResultsEl = $('ytResults'),
       ytProg = $('ytProgress'), ytProgTxt = $('ytProgressText'), ytProgBar = $('ytProgressBar');
-  var ytCancelar=$('ytCancelar');
+  var ytCancelar=$('ytCancelar'), ytRedeController=null;
+  function comecarRedeYT(){ytARodar=true;ytRedeController=new AbortController();comecarLocalYT();return ytRedeController.signal;}
+  function encerrarRedeYT(){ytRedeController=null;ytARodar=false;encerrarLocalYT();}
   function ytOcupado(){return ytARodar||ytImportando;}
   function travarYT(){
     var ocup=ytOcupado();
-    ['ytFile','ytAdd','ytUsarCola','ytLimparLote','ytBuscarTudo'].forEach(function(id){
+    ['ytFile','ytAdd','ytUsarCola','ytLimparLote','ytBuscarTudo','proGuardar','proApagar','proRepetidor'].forEach(function(id){
       var e=$(id);if(e)e.disabled=ocup;
     });
     if(ocup){
@@ -8152,7 +8219,8 @@ var Tubo = (function () {
   ytCancelar.addEventListener('click',function(){
     if(!ytOcupado())return;
     ytCancelado=true;ytCancelar.disabled=true;ytCancelar.textContent='A parar…';
-    ytProgTxt.textContent='Parando após a etapa atual…';
+    if(ytRedeController){ytRedeController.abort();ytProgTxt.textContent='Cancelando a solicitação…';}
+    else ytProgTxt.textContent='Parando após a etapa atual…';
   });
 
 
@@ -8193,41 +8261,31 @@ var Tubo = (function () {
   /* Uma busca só. O repetidor devolve, além da legenda, o título verdadeiro do
      vídeo, o canal e a duração — que é bem melhor do que adivinhar o título
      pela primeira frase da transcrição. */
-  async function buscarItem(it) {
-    var dados = await Tubo.buscar(it.url, 'pt');
-    if (dados.tipo === 'playlist') throw new Error('Este endereço é uma playlist, não um vídeo.');
-    it.legenda = typeof dados.legenda==='string'?dados.legenda:'';
-    if (!it.legenda.trim()) throw new Error('O repetidor devolveu a legenda vazia.');
-    if (dados.titulo) it.titulo = Nomes.meta(dados.titulo);
-    if (dados.canal) it.canal = Nomes.meta(dados.canal);
-    if (dados.duracao != null) it.duracao = dados.duracao;
-    if (Nomes.videoId(dados.videoId) && !it.videoId) {
-      it.videoId = dados.videoId; it.url = Tubo.urlDoVideo(dados.videoId);
-    }
+  async function buscarItem(it,sinal) {
+    var dados=await Tubo.buscar(it.url,'pt',sinal);
+    if(sinal.aborted||ytCancelado)throw new Error('Busca cancelada.');
+    if(dados.tipo!=='video'||!dados.videoId||it.videoId&&it.videoId!==dados.videoId)throw new Error('A resposta não corresponde ao vídeo.');
+    LegendasEntrada.validarTexto(dados.legenda);
+    LegendasEntrada.checarLote(ytLote.length-1,ytLote.reduce(function(n,o){return n+(o===it?0:o.legenda.length);},0),dados.legenda);
+    it.legenda=dados.legenda;
+    if(dados.titulo)it.titulo=dados.titulo;
+    if(dados.canal)it.canal=dados.canal;
+    if(dados.duracao!=null)it.duracao=dados.duracao;
+    it.videoId=dados.videoId;it.url=Tubo.urlDoVideo(dados.videoId);
     return it;
   }
 
-  /* Uma playlist não é convertível: é uma lista de vídeos. Assim que o
-     repetidor a expande, o item da playlist sai da lista e no lugar dele
-     entram os vídeos, já com o título certo — cada um à espera da sua legenda. */
-  async function expandirPlaylist(it) {
-    var dados = await Tubo.buscar(it.url || it.playlist, 'pt');
-    if (dados.tipo !== 'playlist') throw new Error('O repetidor não devolveu uma playlist.');
-
-    var jaTem = {};
-    ytLote.forEach(function (o) { if (o.videoId) jaTem[o.videoId] = true; });
-
-    var pos = ytLote.indexOf(it);
-    var novos = dados.videos.filter(function (v) { return !jaTem[v.videoId]; }).map(function (v) {
-      return {
-        id: ++ytSeq, url: Tubo.urlDoVideo(v.videoId), videoId: v.videoId,
-        playlist: dados.playlist || it.playlist, titulo: v.titulo || '', rotulo: '',
-        canal: '', duracao: v.duracao == null ? null : v.duracao, legenda: '', origem: 'playlist'
-      };
-    });
-    ytLote.splice(pos < 0 ? ytLote.length : pos, pos < 0 ? 0 : 1);
-    var onde = pos < 0 ? ytLote.length : pos;
-    Array.prototype.splice.apply(ytLote, [onde, 0].concat(novos));
+  async function expandirPlaylist(it,sinal){
+    var dados=await Tubo.buscar(it.url||Tubo.urlDaLista(it.playlist),'pt',sinal);
+    if(sinal.aborted||ytCancelado)throw new Error('Busca cancelada.');
+    if(dados.tipo!=='playlist'||dados.playlist!==it.playlist)throw new Error('A resposta não corresponde à playlist.');
+    var jaTem=new Set(ytLote.map(function(o){return o.videoId;}));
+    var novos=dados.videos.filter(function(v){return !jaTem.has(v.videoId);});
+    var pos=ytLote.indexOf(it);
+    if(pos<0||!novos.length)throw new Error('Nenhum vídeo novo; a lista original foi mantida.');
+    if(ytLote.length-1+novos.length>LegendasEntrada.MAX_ITENS)throw new Error('Limite de 500 itens por lote; divida a lista.');
+    novos=novos.map(function(v){return {id:++ytSeq,url:Tubo.urlDoVideo(v.videoId),videoId:v.videoId,playlist:it.playlist,titulo:v.titulo,rotulo:'',canal:v.canal,duracao:v.duracao==null?null:v.duracao,legenda:'',origem:'playlist'};});
+    Array.prototype.splice.apply(ytLote,[pos,1].concat(novos));
     return novos.length;
   }
 
@@ -8292,17 +8350,17 @@ var Tubo = (function () {
         if (Tubo.repetidor()) {
           exp.textContent = 'Abrir a playlist em vídeos';
           exp.addEventListener('click', async function () {
-            if(ytOcupado())return;ytARodar=true;travarYT();
+            if(ytOcupado())return;var sinal=comecarRedeYT();ytProgTxt.textContent='Abrindo playlist…';
             exp.disabled = true; exp.textContent = 'A abrir…';
             try {
-              var quantos = await expandirPlaylist(it);
+              var quantos = await expandirPlaylist(it,sinal);
               desenharLote();
               aviso(quantos + ' vídeo(s) da playlist na lista',
                     'Agora use «Buscar todas pelo repetidor».');
             } catch (e) {
               exp.disabled = false; exp.textContent = 'Abrir a playlist em vídeos';
-              aviso('Não deu para abrir a playlist', (e && e.message) || 'erro desconhecido', true);
-            }finally{ytARodar=false;desenharLote();}
+              aviso(ytCancelado?'Busca interrompida':'Não deu para abrir a playlist', (e && e.message) || 'erro desconhecido', !ytCancelado);
+            }finally{encerrarRedeYT();}
           });
         } else {
           exp.className = 'ghost'; exp.disabled = true;
@@ -8336,16 +8394,16 @@ var Tubo = (function () {
           busca.type = 'button'; busca.className = 'ghost';
           busca.style.marginTop = '8px'; busca.textContent = 'Buscar pelo repetidor';
           busca.addEventListener('click', async function () {
-            if(ytOcupado())return;ytARodar=true;travarYT();
+            if(ytOcupado())return;var sinal=comecarRedeYT();ytProgTxt.textContent='Buscando legenda…';
             busca.disabled = true; busca.textContent = 'A buscar…';
             try {
-              await buscarItem(it);
+              await buscarItem(it,sinal);
               desenharLote();
               aviso('Legenda recebida', it.titulo || it.url);
             } catch (e) {
               busca.disabled = false; busca.textContent = 'Buscar pelo repetidor';
-              aviso('Não deu para buscar', (e && e.message) || 'erro desconhecido', true);
-            }finally{ytARodar=false;desenharLote();}
+              aviso(ytCancelado?'Busca interrompida':'Não deu para buscar', (e && e.message) || 'erro desconhecido', !ytCancelado);
+            }finally{encerrarRedeYT();}
           });
           corpo.appendChild(busca);
         }
@@ -8410,6 +8468,7 @@ var Tubo = (function () {
                  titulo: a.playlist && !a.videoId ? 'Playlist ' + a.playlist : '' });
     });
     desenharLote();
+    if(ytLote.length>=LegendasEntrada.MAX_ITENS)aviso('Limite de 500 itens por lote','Confira os links admitidos; divida os demais em outro lote.',true);
     return novos;
   }
 
@@ -8704,22 +8763,21 @@ var Tubo = (function () {
     });
     if (!pendentes.length || ytARodar || ytImportando) return;
 
-    ytARodar = true; b.disabled = true;travarYT();
-    ytProg.hidden = false; ytProgBar.style.width = '0%';
+    var sinal=comecarRedeYT();b.disabled=true;
     var feitos = 0, falhas = [];
 
-    for (var i = 0; i < pendentes.length; i++) {
+    try{for (var i = 0; i < pendentes.length&&!sinal.aborted; i++) {
       var it = pendentes[i];
       ytProgTxt.textContent = 'A buscar legenda ' + (i + 1) + ' de ' + pendentes.length + '…';
       ytProgBar.style.width = Math.round(i / pendentes.length * 100) + '%';
-      try { await buscarItem(it); feitos++; }
-      catch (e) { falhas.push((it.titulo || it.videoId || it.url) + ': ' + ((e && e.message) || 'erro')); }
+      try { await buscarItem(it,sinal); feitos++; }
+      catch (e) { if(sinal.aborted)break;falhas.push((it.titulo || it.videoId || 'Vídeo') + ': ' + ((e && e.message) || 'erro')); }
       desenharLote();
     }
 
-    ytProg.hidden = true; ytARodar = false;
-    desenharLote();
-    if (feitos) aviso(feitos + ' legenda(s) recebidas',
+    }finally{encerrarRedeYT();}
+    if(sinal.aborted)aviso('Busca interrompida',feitos+' legenda(s) recebida(s); as demais continuam na lista.');
+    else if (feitos) aviso(feitos + ' legenda(s) recebidas',
                       falhas.length ? falhas.length + ' falharam — veja a lista' : 'Pode converter.');
     if (falhas.length) {
       ytResultsEl.appendChild(errorCard('Não deu para buscar ' + falhas.length + ' legenda(s)',

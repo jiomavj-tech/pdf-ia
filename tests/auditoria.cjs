@@ -80,5 +80,20 @@ const root=path.resolve(__dirname,'..');
    assert.equal(await p.locator('#ytResults .busca-trecho mark').textContent(),'<img src=x onerror=alert(1)>');
    assert.equal(await p.locator('#ytResults img').count(),0);
    console.log('Markup de entrada permanece texto literal; nenhum elemento executado.');
+   await p.locator('#ytLimparLote').click();
+   await p.setViewportSize({width:320,height:720});
+   await p.locator('#aba-pro').click();await p.locator('#proRepetidor').fill('https://repetidor.invalid/?url={url}');await p.locator('#proGuardar').click();
+   await p.evaluate(()=>{window.fetch=(_u,o)=>new Promise((_,reject)=>o.signal.addEventListener('abort',()=>reject(Error('aborted')),{once:true}));});
+   await p.locator('#aba-yt').click();if(!(await p.locator('#ytUrl2').isVisible()))await p.locator('.yt-outras > summary').click();
+   await p.locator('#ytUrl2').fill('https://youtu.be/abcdefghijk');await p.locator('#ytAdd').click();
+   await p.getByRole('button',{name:'Buscar pelo repetidor',exact:true}).click();
+   await p.locator('#ytCancelar').waitFor();
+   const netAudit=await p.evaluate(async()=>{const a=await axe.run(document,{runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa']}});return a.violations.map(v=>({id:v.id,nodes:v.nodes.map(n=>n.target)}));});
+   console.log('AXE_REPETIDOR',JSON.stringify(netAudit));assert.deepEqual(netAudit,[]);
+   assert((await p.locator('#ytCancelar').boundingBox()).height>=44);
+   await p.locator('#ytCancelar').focus();await p.keyboard.press('Enter');await p.waitForFunction(()=>document.querySelector('#ytProgress').hidden);
+   assert.equal(await p.locator('#ytLista textarea').inputValue(),'');
+   await p.locator('#aba-pro').click();await p.locator('#proApagar').click();
+
  }finally{if(b)await b.close();server.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});
