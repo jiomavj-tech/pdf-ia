@@ -940,7 +940,7 @@
       <p>PDFs protegidos só são convertidos se a abertura por usuário e a permissão geral de extração estiverem confirmadas; OCR não contorna restrições. Só a árvore de páginas da referência cruzada atual é lida. Alguns casos de ocultação explícita, camadas opcionais, CropBox, recorte de texto (Tr 7) e extensão declarada fora de BBox de formulário levam à omissão da página com nota. <b>Não é um verificador de anonimização ou da aparência visível.</b> Use uma cópia autorizada com apenas o conteúdo visível incorporado e conferido quando houver material sigiloso ou ocultado. Confira a conversão no original.</p>
     </details>
     <p class="direitos">© 2026 Jeovani · Todos os direitos reservados. Usar é livre; copiar, redistribuir, hospedar ou vender exige autorização.
-      <span class="versao">versão <b id="versaoApp">72</b><span id="versaoEstado"></span></span></p>
+      <span class="versao">versão <b id="versaoApp">73</b><span id="versaoEstado"></span></span></p>
   </footer>
 
   <div class="avisos" id="avisos" role="status" aria-live="polite" aria-atomic="false"></div>
@@ -3219,9 +3219,22 @@ var PDFText = (function () {
       return true;
     }
 
+    // A consulta ao sinal, sem devolver controle ao navegador, não permite
+    // que o clique de cancelar aconteça durante uma página longa. Ceder
+    // em intervalos de tempo, apenas onde há cancelamento configurado;
+    // não alterar resultados ou o limite de instruções na leitura completa.
+    var agora=typeof performance!=="undefined"&&typeof performance.now==="function"?function(){return performance.now();}:Date.now;
+    var ultimaPausa=agora();
     for (;;) {
       if(budget.passos++>=4000000){falha("Limite de instruções de conteúdo por página atingido.");break;}
-      if(budget.recorteBloqueado||budget.camadasBloqueada||budget.textoRecorteBloqueado||budget.interrompido||(budget.passos%256===0&&parar()))break;
+      if(budget.recorteBloqueado||budget.camadasBloqueada||budget.textoRecorteBloqueado||budget.interrompido)break;
+      if(budget.cancelado&&(budget.passos===1||budget.passos%256===0)){
+        if(parar())break;
+        if(agora()-ultimaPausa>=12){
+          await new Promise(function(r){setTimeout(r,0);});ultimaPausa=agora();
+          if(parar())break;
+        }
+      }
       lex.skip();
       if (lex.p >= content.length) break;
       var c = content[lex.p];
@@ -3504,7 +3517,7 @@ var PDFText = (function () {
     opts=opts||{};
     var preparado=await prepararDoc(bytes,opts,true),doc=preparado.doc,pages=preparado.pages;
     var wanted = opts.pages || null;                  // Set de números 1-based
-    var out = [], interrompido=false;
+    var out = [], interrompido=false,paginaInterrompida=null;
 
     for (var pi = 0; pi < pages.length; pi++) {
       if(opts.cancelado&&opts.cancelado()){interrompido=true;break;}
@@ -3568,8 +3581,11 @@ var PDFText = (function () {
         }catch(e){falhas.push("O processamento de parte da página falhou.");if(budget.recorte)budget.recorteBloqueado=true;}
       }
       budget.falhas.forEach(function(f){falhas.push(f);});
-      if(budget.interrompido)interrompido=true;
-      if(budget.recorte&&interrompido){items.length=0;break;}
+      if(budget.interrompido){
+        // A parte não inspecionada pode conter regras de visibilidade.
+        // Só preservar páginas terminadas, não exportar prefixo incompleto.
+        interrompido=true;paginaInterrompida=n;items.length=0;break;
+      }
       if(budget.textoRecorteBloqueado){
         items.length=0;
         out.push({n:n,lines:[],falhas:[TEXTO_RECORTE_AVISO],textoRecorteBloqueado:true,glifosRecuperados:0,codigosUnicodeDiretos:0});
@@ -3594,7 +3610,9 @@ var PDFText = (function () {
       if(opts.cancelado) await new Promise(function(r){setTimeout(r,0);});
     }
 
-    return { numPages: pages.length, pages: out, cancelado:interrompido };
+    var resultado={numPages:pages.length,pages:out,cancelado:interrompido};
+    if(paginaInterrompida!==null)resultado.paginaInterrompida=paginaInterrompida;
+    return resultado;
   }
 
   /* Abre o documento uma vez e devolve as imagens de cada página a pedido.
@@ -7509,6 +7527,7 @@ var Tubo = (function () {
     if(res.cancelado)linhas.push(res.ocrCancelado?
       'Conversão interrompida durante OCR; o reconhecimento de imagens não foi concluído.':
       'Conversão interrompida antes de processar todas as páginas previstas.');
+    if(Number.isSafeInteger(res.paginaInterrompida)&&res.paginaInterrompida>0)linhas.push('Página '+res.paginaInterrompida+' interrompida durante a leitura: não exportada. Apenas páginas concluídas anteriormente foram mantidas.');
     if(res.cancelado||wanted)linhas.push('Páginas processadas pelo extrator: '+paginasEmFaixas(nums)+' ('+nums.length+' de '+res.numPages+' no documento).');
     if(omitidas.length)linhas.push('Páginas omitidas integralmente por anotação de ocultação (/Redact) explícita: '+paginasEmFaixas(omitidas)+'. Não foi extraído texto nem aplicado OCR nessas páginas. Utilize uma cópia com ocultação já aplicada e conferida. Este conversor não verifica anonimização nem detecta todas as tarjas.');
     if(camadas.length)linhas.push('Páginas omitidas por camada opcional (/OC, OCG ou OCMD) com visibilidade não confirmada: '+paginasEmFaixas(camadas)+'. Nenhum texto ou OCR dessas páginas foi exportado; solicite cópia autorizada com apenas o conteúdo visível incorporado e conferido. Não é verificação universal de visibilidade ou anonimização.');

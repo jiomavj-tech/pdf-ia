@@ -38,13 +38,13 @@ const root=path.resolve(__dirname,'..');
     await p.goto(url+'/pdf-ia/');await p.evaluate(()=>navigator.serviceWorker.ready);
     await p.waitForFunction(()=>navigator.serviceWorker.controller!==null);
     assert((await p.evaluate(()=>caches.keys())).includes('outro-app-v1'));
-    assert.equal(await p.locator('#versaoApp').textContent(),'72');
+    assert.equal(await p.locator('#versaoApp').textContent(),'73');
     assert(await p.locator('#batch').isHidden());assert(await p.locator('#ytBatch').isHidden());
     assert(await p.evaluate(async()=>{const cache=await caches.open('pdf-ia-ocr-r1');return (await(await cache.match('/pdf-ia/ocr/worker.min.js')).text())==='motor anterior' && !(await cache.match('/pdf-ia/ocr/private-file.pdf'));}));
     assert(await p.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1));
     await c.setOffline(true);await p.goto(url+'/pdf-ia/?offline=1');
     assert.equal(await p.evaluate(()=>fetch('ocr/worker.min.js').then(r=>r.text())),'motor anterior');
-    assert.equal(await p.locator('#versaoApp').textContent(),'72');
+    assert.equal(await p.locator('#versaoApp').textContent(),'73');
     assert(await p.locator('#batch').isHidden());assert(await p.locator('#ytBatch').isHidden());
     await p.locator('#file').setInputFiles({name:'teste.pdf',mimeType:'application/pdf',buffer:pdf});
     await p.locator('#pages').fill('0');await p.locator('#btnConverter').click();
@@ -823,6 +823,32 @@ const root=path.resolve(__dirname,'..');
     const prepOcrOut=await prepOcrDl;assert.equal(prepOcrOut.suggestedFilename(),'preparo-moderado-parcial.txt');
     assert.equal(fs.readFileSync(await prepOcrOut.path(),'utf8'),prepOcr);
     await p.locator('#filaLimpar').click();await p.locator('#pdfPadrao').click();
+    // Cancel during a long single-page operator stream, not only between pages.
+    const {contentCancelPDF}=require('./content-cancel-fixture.cjs');
+    await p.locator('#file').setInputFiles({name:'fluxo-longo.pdf',mimeType:'application/pdf',buffer:contentCancelPDF()});
+    await p.evaluate(()=>{
+      window.contentCancelTimer=false;window.contentCancelResult=null;
+      const native=PDFText.extract;PDFText.extract=async function(...a){const r=await native(...a);window.contentCancelResult={cancelado:r.cancelado,paginas:r.pages.map(x=>x.n),interrompida:r.paginaInterrompida};return r;};
+      window.restoreContentCancel=()=>PDFText.extract=native;
+      const el=document.querySelector('#progressText'),obs=new MutationObserver(()=>{
+        if(el.textContent.includes('página 1 (1/2)')){obs.disconnect();setTimeout(()=>{window.contentCancelTimer=true;document.querySelector('#btnCancel').click();},25);}
+      });obs.observe(el,{childList:true,characterData:true,subtree:true});
+    });
+    await p.locator('#btnConverter').click();await p.waitForFunction(()=>document.querySelector('#progress').hidden&&document.querySelector('#results').textContent.includes('Conversão cancelada'));
+    assert(await p.evaluate(()=>window.contentCancelTimer));
+    const ccResult=await p.evaluate(()=>window.contentCancelResult);assert(ccResult.cancelado);assert.deepEqual(ccResult.paginas,[1]);
+    const ccText=await p.locator('#results pre').textContent();assert.match(ccText,/PRIMEIRA PAGINA COMPLETA/);
+    assert(!/INICIO DA PAGINA INTERROMPIVEL|FINAL DA PAGINA INTERROMPIVEL/.test(ccText));
+    assert.match(ccText,/Conversão interrompida antes de processar/);
+    if(ccResult.interrompida)assert.match(ccText,/Página 2 interrompida durante a leitura: não exportada/);
+    const ccDl=p.waitForEvent('download');await p.locator('#results article').filter({has:p.locator('pre')}).getByRole('button',{name:/Baixar/}).click();
+    const ccOut=await ccDl;assert.equal(ccOut.suggestedFilename(),'fluxo-longo-parcial.txt');assert.equal(fs.readFileSync(await ccOut.path(),'utf8'),ccText);
+    await p.evaluate(()=>window.restoreContentCancel());assert.equal(await p.locator('#filaLista li').count(),1);
+    // Reprocessar funciona normalmente e não perde o arquivo original.
+    await p.locator('#btnConverter').click();await p.waitForFunction(()=>document.querySelector('#progress').hidden&&document.querySelector('#results pre'));
+    assert.match(await p.locator('#results pre').textContent(),/INICIO DA PAGINA INTERROMPIVEL/);
+    assert.match(await p.locator('#results pre').textContent(),/FINAL DA PAGINA INTERROMPIVEL/);
+    await p.locator('#filaLimpar').click();
     // Busca em resultado inteiro sem expandir a prévia de 3000 caracteres.
     const {searchResultPDF}=require('./xref-fixture.cjs');
     const searchPdf=searchResultPDF();
@@ -1292,7 +1318,7 @@ const root=path.resolve(__dirname,'..');
     draft=p.locator('#ytLista textarea');await draft.fill(badDraft);await draft.press('Tab');
     assert.equal(await draft.inputValue(),badDraft);
     await p.evaluate(()=>{LegendasEntrada.admitir=window.__admitirOriginal;Legendas.ler=window.__lerOriginal;});
-    await p.reload();assert.equal(await p.locator('#versaoApp').textContent(),'72');
+    await p.reload();assert.equal(await p.locator('#versaoApp').textContent(),'73');
     assert.equal(await p.locator('#ytLista .yt-item').count(),0);assert.equal(await p.locator('#ytCola').inputValue(),'');
     assert(!JSON.stringify(await p.evaluate(()=>({...localStorage}))).includes('MARCADOR_INVALIDO'));
     console.log('Colagem local: limite/Unicode antes de parser, rascunho intacto em redraw, exclusão de conversão, correção, preflight preserva resultados e reload sem persistência.');

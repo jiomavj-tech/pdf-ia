@@ -97,9 +97,9 @@ for(const kind of ['count','bytes']){
 let chamadas=-1,pronto=false;
 const stopped=await PDFText.extract(Uint8Array.from(formsPDF()),{onPreparacao:etapa=>{if(etapa==="Preparação concluída")pronto=true;},cancelado:()=>pronto&&++chamadas>=4});
 assert(stopped.cancelado);
-assert(stopped.pages[0].lines.some(l=>l.text==='Cabecalho A'));
-assert(!stopped.pages[0].lines.some(l=>l.text==='Rodape A'));
-assert.match(stopped.pages[0].falhas.join(' '),/conteúdo da página não foi processada devido à interrupção/);
+assert.equal(stopped.pages.length,0);
+assert.equal(stopped.paginaInterrompida,1);
+assert(!JSON.stringify(stopped).includes('Cabecalho A'));assert(!JSON.stringify(stopped).includes('Rodape A'));
 console.log('Form XObjects: texto, coordenadas/escopos, repetição, rotação pontual, ciclo, matriz/recursos, limites e interrupção aprovados.');
 
 // OCR: Do realmente invocado, ordem de pintura e visibilidade conservadora.
