@@ -37,11 +37,13 @@ const root=path.resolve(__dirname,'..');
     await p.waitForFunction(()=>navigator.serviceWorker.controller!==null);
     assert((await p.evaluate(()=>caches.keys())).includes('outro-app-v1'));
     assert.equal(await p.locator('#versaoApp').textContent(),'34');
+    assert(await p.locator('#batch').isHidden());assert(await p.locator('#ytBatch').isHidden());
     assert(await p.evaluate(async()=>{const cache=await caches.open('pdf-ia-ocr-r1');return (await(await cache.match('/pdf-ia/ocr/worker.min.js')).text())==='motor anterior' && !(await cache.match('/pdf-ia/ocr/private-file.pdf'));}));
     assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
     await c.setOffline(true);await p.goto(url+'/pdf-ia/?offline=1');
     assert.equal(await p.evaluate(()=>fetch('ocr/worker.min.js').then(r=>r.text())),'motor anterior');
     assert.equal(await p.locator('#versaoApp').textContent(),'34');
+    assert(await p.locator('#batch').isHidden());assert(await p.locator('#ytBatch').isHidden());
     await p.locator('#file').setInputFiles({name:'teste.pdf',mimeType:'application/pdf',buffer:pdf});
     await p.locator('#pages').fill('0');await p.locator('#btnConverter').click();
     assert.match(await p.locator('#results').textContent(),/Intervalo de páginas inválido/);
@@ -157,7 +159,7 @@ const root=path.resolve(__dirname,'..');
       {name:'valido2.pdf',mimeType:'application/pdf',buffer:pdf},
       {name:'truncado.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.4\ntruncado')}
     ]);
-    await p.locator('#btnConverter').click();await p.locator('#batch').waitFor({state:'visible'});
+    await p.locator('#btnConverter').click();await p.waitForFunction(()=>document.querySelector('#progress').hidden&&!document.querySelector('#batch').hidden);
     assert.match(await p.locator('#batchCount').textContent(),/Lote parcial/);
     const lotePDFWait=p.waitForEvent('download');await p.locator('#btnZip').click();
     const lotePDF=await lotePDFWait;assert.match(lotePDF.suggestedFilename(),/pdf-convertidos-parcial-/);

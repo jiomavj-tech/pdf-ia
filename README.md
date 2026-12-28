@@ -459,4 +459,4 @@ A auditoria axe identificou contraste deficiente e semântica de lista nos passo
 
 - V33: importação e conversão local de transcrições bloqueiam alterações concorrentes na fila e permitem cancelar entre arquivos/entradas. A fila permanece intacta; conversão interrompida ou com falhas identifica ZIP e arquivo conjunto como parciais.
 
-- V34: notas de extração separadas do texto em TXT/MD informam páginas selecionadas, ausentes ou sem texto, OCR/misto e interrupções/falhas. Conversão nativa completa não recebe nota desnecessária; resultado parcial é identificado também no arquivo e no ZIP/junção.
+- V34: notas de extração separadas do texto em TXT/MD informam páginas selecionadas, ausentes ou sem texto, OCR/misto e interrupções/falhas. Barras de download só aparecem quando disponíveis. Conversão nativa completa não recebe nota desnecessária; resultado parcial é identificado também no arquivo e no ZIP/junção.
