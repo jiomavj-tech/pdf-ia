@@ -41,7 +41,7 @@ const root=path.resolve(__dirname,'..');
     await p.goto(url+'/pdf-ia/');await p.evaluate(()=>navigator.serviceWorker.ready);
     await p.waitForFunction(()=>navigator.serviceWorker.controller!==null);
     assert((await p.evaluate(()=>caches.keys())).includes('outro-app-v1'));
-    assert.equal(await p.locator('#versaoApp').textContent(),'88');
+    assert.equal(await p.locator('#versaoApp').textContent(),'89');
     const guard=()=>p.evaluate(()=>{const e=new Event('beforeunload',{cancelable:true});window.dispatchEvent(e);return e.defaultPrevented;});
     assert.equal(await guard(),false);assert(await p.locator('#sessaoLocalAviso').isHidden());
     await p.locator('#aba-yt').click();if(!(await p.locator('#ytCola').isVisible()))await p.locator('.yt-outras>summary').click();
@@ -70,7 +70,7 @@ const root=path.resolve(__dirname,'..');
     assert(await p.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1));
     await c.setOffline(true);await p.goto(url+'/pdf-ia/?offline=1');
     assert.equal(await p.evaluate(async()=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await (await fetch('ocr/worker.min.js')).arrayBuffer())),x=>x.toString(16).padStart(2,'0')).join('')),shaWorker);
-    assert.equal(await p.locator('#versaoApp').textContent(),'88');
+    assert.equal(await p.locator('#versaoApp').textContent(),'89');
     assert(await p.locator('#batch').isHidden());assert(await p.locator('#ytBatch').isHidden());
     // Offline after verified precache, isolated original demo PDF/VTT.
     await p.locator('#demoLocal summary').click();
@@ -1464,13 +1464,60 @@ const root=path.resolve(__dirname,'..');
     assert.match(await p.locator('#ytLista').textContent(),/01 pronto/i);
     assert(!await p.locator('#ytUsarCola').isDisabled());
     assert(await p.locator('#ytCancelar').isHidden());
+    // Imported one accepted source, then conversion of that source completes.
+    // Do not confuse import interruption with a partial conversion.
+    await p.locator('#ytConverter').click();
+    await p.waitForFunction(()=>document.querySelector('#ytProgress').hidden&&document.querySelector('#ytResults pre'));
+    assert(await p.locator('#ytBatch').isHidden());
+    assert(!/Conversão interrompida|Conversão com falhas/.test(await p.locator('#ytResults').textContent()));
+    await p.evaluate(()=>{
+      const caixa=document.querySelector('#ytResults'),original=caixa.appendChild;
+      caixa.appendChild=function(no){
+        const r=original.call(this,no);
+        if(no.querySelector&&no.querySelector('pre')){
+          caixa.appendChild=original;const b=document.querySelector('#ytCancelar');b.click();window.ytUltimoCancelou=b.disabled;
+        }
+        return r;
+      };
+    });
+    await p.locator('#ytConverter').click();
+    await p.waitForFunction(()=>window.ytUltimoCancelou&&document.querySelector('#ytProgress').hidden&&document.querySelector('#ytResults pre'));
+    assert(await p.locator('#ytBatch').isHidden());
+    assert(!/Conversão interrompida|Conversão com falhas/.test(await p.locator('#ytResults').textContent()));
     await p.locator('#ytLimparLote').click();
 
-    // Conversão: interromper precisamente após dois resultados e conferir fila/ZIP.
+    // Conversão: interromper antes do primeiro, após um e após dois resultados e conferir fila/ZIP.
     const diversos=JSON.stringify({tipo:'lote',videos:Array.from({length:20},(_,i)=>({legenda:'Transcrição local número '+i+'. Café e ação.',titulo:'Ensaio '+i}))});
     await p.locator('#ytFile').setInputFiles(arquivo('cancelar.lote.json',Buffer.from(diversos)));
     await p.waitForFunction(()=>document.querySelectorAll('#ytLista .yt-item').length===20);
     await p.locator('#ytBlocos').selectOption('0');
+    await p.evaluate(()=>{
+      const texto=document.querySelector('#ytProgressText'),o=new MutationObserver(()=>{
+        if(texto.textContent.includes('A limpar Ensaio 0')){o.disconnect();document.querySelector('#ytCancelar').click();}
+      });o.observe(texto,{childList:true,subtree:true,characterData:true});
+    });
+    await p.locator('#ytConverter').click();
+    await p.waitForFunction(()=>document.querySelector('#ytProgress').hidden&&document.querySelector('#ytResults').textContent.includes('Conversão interrompida'));
+    assert.equal(await p.locator('#ytResults pre').count(),0);assert(await p.locator('#ytBatch').isHidden());
+    assert.equal(await p.locator('#ytLista .yt-item').count(),20);
+    await p.evaluate(()=>{
+      const container=document.querySelector('#ytResults'),o=new MutationObserver(()=>{
+        if(container.querySelectorAll('article pre').length>=1){o.disconnect();document.querySelector('#ytCancelar').click();}
+      });o.observe(container,{childList:true});
+    });
+    await p.locator('#ytConverter').click();
+    await p.waitForFunction(()=>document.querySelector('#ytProgress').hidden&&document.querySelector('#ytResults').textContent.includes('Conversão interrompida'));
+    assert.equal(await p.locator('#ytResults pre').count(),1);assert(await p.locator('#ytBatch').isVisible());
+    assert.match(await p.locator('#ytBatchCount').textContent(),/Lote parcial · 1 arquivo convertido/);
+    const primeiroTexto=await p.locator('#ytResults pre').textContent(),parcialUm=await zipBytes('#ytZip');
+    assert.equal(parcialUm.length,2);assert.equal(parcialUm[0][0],'LEIA-ME-lote-parcial.txt');
+    assert.match(parcialUm[0][1],/1 transcrição com resultado de 20/);
+    assert.match(parcialUm[0][1],/não descreve fontes não importadas/);
+    assert.equal(parcialUm[1][1],primeiroTexto);
+    assert(!/Ensaio 1|Transcrição local número 1/.test(JSON.stringify(parcialUm)));
+    const umJoinWait=p.waitForEvent('download');await p.locator('#ytJoin').click();const umJoin=await umJoinWait;
+    assert.equal(umJoin.suggestedFilename(),'playlist-parcial.txt');
+    const umJoinTexto=fs.readFileSync(await umJoin.path(),'utf8');assert(umJoinTexto.includes(parcialUm[0][1]));assert(umJoinTexto.includes(primeiroTexto.replace(/^---\n[\s\S]*?\n---\n+/,'')));
     const lock=await p.evaluate(()=>{
       const container=document.querySelector('#ytResults');
       const observer=new MutationObserver(()=>{
@@ -1491,22 +1538,30 @@ const root=path.resolve(__dirname,'..');
     const pq=p.waitForEvent('download');await p.locator('#ytZip').click();
     const parcial=await pq;assert.match(parcial.suggestedFilename(),/transcricoes-parcial-/);
     const nomes=await p.evaluate(bytes=>ReadZip.listar(new Uint8Array(bytes)).map(i=>i.nome),Array.from(fs.readFileSync(await parcial.path())));
-    assert.equal(nomes.length,2);
+    assert.equal(nomes.length,3);assert.equal(nomes[0],'LEIA-ME-lote-parcial.txt');
+    const doisTextos=await p.locator('#ytResults article pre').allTextContents();
+    const doisZip=await zipBytes('#ytZip');assert.deepEqual(doisZip.slice(1).map(x=>x[1]),doisTextos);
+    assert.match(doisZip[0][1],/2 transcrições com resultado de 20/);
     const pj=p.waitForEvent('download');await p.locator('#ytJoin').click();
     const arquivoParcial=await pj;assert.equal(arquivoParcial.suggestedFilename(),'playlist-parcial.txt');
-    assert.match(fs.readFileSync(await arquivoParcial.path(),'utf8'),/Playlist parcialmente convertida/);
+    const juntosParcial=fs.readFileSync(await arquivoParcial.path(),'utf8');
+    assert.match(juntosParcial,/Playlist parcialmente convertida/);assert(juntosParcial.includes(doisZip[0][1]));
     await p.locator('#selecaoYT summary').click();await p.locator('#selecaoYT').getByRole('checkbox').first().uncheck();
     const capFiltered=await zipBytes('#ytZip');
-    assert.equal(capFiltered.length,2);assert.match(capFiltered[0][1],/1 de 2 resultados convertidos/);
+    assert.equal(capFiltered.length,3);assert.match(capFiltered[0][1],/1 de 2 resultados convertidos/);
     assert.match(capFiltered[0][1],/2 de 20 arquivos com resultado/);
-    assert(!capFiltered.some(x=>x[0]===nomes[0]));
-    assert(capFiltered.some(x=>x[0]===nomes[1]));
+    assert.equal(capFiltered[1][0],'LEIA-ME-lote-parcial.txt');assert.equal(capFiltered[1][1],doisZip[0][1]);
+    assert(!capFiltered.some(x=>x[0]===nomes[1]));assert(capFiltered.some(x=>x[0]===nomes[2]));assert.equal(capFiltered[2][1],doisTextos[1]);
+    assert(!/Ensaio 0|Transcrição local número 0/.test(JSON.stringify(capFiltered)));
 
     await p.locator('#ytConverter').click();
     await p.waitForFunction(()=>document.querySelector('#ytProgress').hidden&&document.querySelectorAll('#ytResults article pre').length===20);
     assert(!/Lote parcial/.test(await p.locator('#ytBatchCount').textContent()));
     assert.match(await p.locator('#selecaoYT summary').textContent(),/20 de 20 resultados/);
     assert.equal(await p.locator('#selecaoYT input:checked').count(),20);
+    const completosYT=await zipBytes('#ytZip');assert.equal(completosYT.length,20);assert(!completosYT.some(x=>x[0].startsWith('LEIA-ME-')));
+    assert.deepEqual(completosYT.map(x=>x[1]),await p.locator('#ytResults article pre').allTextContents());
+    console.log('YT_LOTE_PARCIAL',JSON.stringify({zeroSemPacote:true,umParcial:parcialUm.length,doisParciais:doisZip.length,selecaoParcial:capFiltered.length,completos:completosYT.length,umCompletoSemPacote:true,bytesIndividuaisPreservados:true}));
 
     assert(!/Conversão interrompida/.test(await p.locator('#ytResults').textContent()));
     await p.locator('#ytLimparLote').click();
@@ -1522,6 +1577,9 @@ const root=path.resolve(__dirname,'..');
     assert.equal(await p.locator('#ytResults article pre').count(),2);
     assert.match(await p.locator('#ytBatchCount').textContent(),/Lote parcial/);
     assert.match(await p.locator('#ytResults').textContent(),/2 de 3/);
+    const parcialFalha=await zipBytes('#ytZip');assert.equal(parcialFalha.length,3);
+    assert.match(parcialFalha[0][1],/2 transcrições com resultado de 3/);
+    assert(!/sem-fala/.test(parcialFalha[0][1]));
     await p.locator('#ytLimparLote').click();
     // All navigation intercepted: invalid origins never open; direct input uses canonical HTTPS.
     await p.evaluate(()=>{window.__actualOpen=window.open;window.__openCalls=[];window.open=(...args)=>{window.__openCalls.push(args);return null;};});
@@ -1638,7 +1696,7 @@ const root=path.resolve(__dirname,'..');
     draft=p.locator('#ytLista textarea');await draft.fill(badDraft);await draft.press('Tab');
     assert.equal(await draft.inputValue(),badDraft);
     await p.evaluate(()=>{LegendasEntrada.admitir=window.__admitirOriginal;Legendas.ler=window.__lerOriginal;});
-    await p.reload();assert.equal(await p.locator('#versaoApp').textContent(),'88');
+    await p.reload();assert.equal(await p.locator('#versaoApp').textContent(),'89');
     assert.equal(await p.locator('#ytLista .yt-item').count(),0);assert.equal(await p.locator('#ytCola').inputValue(),'');
     assert(!JSON.stringify(await p.evaluate(()=>({...localStorage}))).includes('MARCADOR_INVALIDO'));
     console.log('Colagem local: limite/Unicode antes de parser, rascunho intacto em redraw, exclusão de conversão, correção, preflight preserva resultados e reload sem persistência.');
