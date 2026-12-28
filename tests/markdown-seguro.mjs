@@ -72,7 +72,7 @@ assert(ctx.Tubo.texto(bad,limpo,tags,opts,ctx.Pescaria).includes(malicious));
 const good={...bad,titulo:'Fonte autorizada',canal:'Canal',url:'https://youtu.be/abcdefghijk?si=fixture'};
 const goodMd=ctx.Tubo.markdown(good,limpo,tags,{...opts,frontMatter:false},ctx.Pescaria);
 verify(goodMd,{links:['https://www.youtube.com/watch?v=abcdefghijk','https://www.youtube.com/watch?v=abcdefghijk&t=2s']});
-for(const url of ['https://youtube.com.example.invalid/watch?v=abcdefghijk','https://youtube.com@example.invalid/watch?v=abcdefghijk','https://www.youtube.com/watch?v=zzzzzzzzzzz','https://www.youtube.com/watch?v=abcdefghijk%29','javascript:fixture()']){
+for(const url of ['https://youtube.com.example.invalid/watch?v=abcdefghijk','https://youtube.com@example.invalid/watch?v=abcdefghijk','https://www.youtube.com/watch?v=zzzzzzzzzzz','https://www.youtube.com/watch?v=abcdefghijk%29','https://www.youtube.com/watch?v=abcdefghijk&v=zzzzzzzzzzz','https://youtu.be/abcdefghijkZZ','https://youtu.be/abcdefghijk?v=zzzzzzzzzzz','https://notyoutube.com/watch?v=abcdefghijk','javascript:fixture()']){
  verify(ctx.Tubo.markdown({...good,url},limpo,tags,{...opts,frontMatter:false},ctx.Pescaria));
 }
 const dividir=new Function(html.slice(html.indexOf('  function dividirEmBlocos('),html.indexOf('  var batchResults='))+';return dividirEmBlocos')();

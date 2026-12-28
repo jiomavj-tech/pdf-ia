@@ -72,3 +72,57 @@ assert.equal(N.meta('a'.repeat(497)+'👩‍💻resto'),'a'.repeat(497));
 assert.equal(N.meta('dados válidos � e 😀'),'dados válidos � e 😀');
 assert.equal(N.cortar('x'.repeat(61)+'😀final',62,Infinity),'x'.repeat(61));
 console.log('Metadado e título abreviados em grafemas/Unicode válido; alternativa malformada omitida sem inventar valor.');
+
+// Strict source parser: one canonical address, not a substring or ambiguous identifier.
+const idA='abcdefghijk',idB='lmnopqrstuv',plId='PLabcdefghijklm';
+const canA='https://www.youtube.com/watch?v='+idA,canB='https://www.youtube.com/watch?v='+idB,canPl='https://www.youtube.com/playlist?list='+plId;
+for(const u of [
+ 'https://youtu.be/'+idA+'?si=NAO_ENVIAR',
+ 'youtube.com/watch?v='+idA,
+ 'HTTP://WWW.YOUTUBE.COM/watch?v='+idA+'&t=29',
+ 'https://youtube.com/shorts/'+idA,
+ 'https://m.youtube.com/live/'+idA,
+ 'https://music.youtube.com/watch?v='+idA,
+ 'https://www.youtube.com/embed/'+idA,
+ 'https://youtube.com/v/'+idA
+]){
+ const got=T.acharEnderecos(u);assert.equal(got.length,1,u);assert.equal(got[0].url,canA,u);assert.equal(got[0].videoId,idA);
+}
+for(const u of ['https://www.youtube.com/playlist?list='+plId,'https://youtube.com/watch?list='+plId,plId]){
+ const f=T.acharEnderecos(u)[0];assert.equal(f.url,canPl);assert.equal(f.playlist,plId);assert(T.ehPlaylist(u));
+}
+const mixed=T.acharEnderecos('Veja (https://youtu.be/'+idA+'?si=NAO_ENVIAR), '+canB+'. '+canA);
+assert.deepEqual(Array.from(mixed,f=>f.url),[canA,canB]);
+const rawIds=T.acharEnderecos(idA+', '+idB+' '+plId);
+assert.deepEqual(Array.from(rawIds,f=>f.url),[canA,canB,canPl]);
+const group=T.acharEnderecos(canA+'&list='+plId)[0];assert.equal(group.url,canA);assert.equal(group.playlist,plId);assert.equal(group.tipo,'video');
+assert.equal(T.urlDaLista('bad'),'');
+for(const u of [
+ 'https://youtu.be/'+idA+'ZZ',
+ 'https://youtube.com/shorts/'+idA+'/extra',
+ 'https://notyoutube.com/watch?v='+idA,
+ 'https://youtube.com.example.invalid/watch?v='+idA,
+ 'https://youtube.com@evil.invalid/watch?v='+idA,
+ 'https://user@youtube.com/watch?v='+idA,
+ 'https://youtube.com:443/watch?v='+idA,
+ 'https://%79outube.com/watch?v='+idA,
+ 'https://youtube.com./watch?v='+idA,
+ 'ftp://youtube.com/watch?v='+idA,
+ 'javascript:https://youtube.com/watch?v='+idA,
+ 'https://example.invalid/?url=https://youtube.com/watch?v='+idA,
+ 'https://example.invalid/(https://youtube.com/watch?v='+idA+')',
+ 'https://youtube.com/x/../watch?v='+idA,
+ 'https://youtube.com/watch?v='+idA+'&v='+idB,
+ 'https://youtube.com/watch?v='+idA+'&%76='+idA,
+ 'https://youtu.be/'+idA+'?v='+idB,
+ 'https://youtube.com/watch?v='+idA+'&list=bad',
+ 'https://youtube.com/playlist?list='+plId+'&list='+plId,
+ 'https://youtube.com/playlist?list='+plId+'&v='+idA,
+ 'https://youtube.com/watch?v='+idA+'%00',
+ 'https://youtu.be/abcdefghij',
+ 'palavra não relacionada '+idA
+]){
+ assert.equal(T.acharEnderecos(u).length,0,u);assert.equal(T.idDoVideo(u),null,u);assert.equal(T.idDaLista(u),null,u);
+}
+assert.equal(T.acharEnderecos({toString(){throw Error('não chamar');}}).length,0);
+console.log('Origem YouTube estrita: host/caminho/ID completo, sem esquema→HTTPS, playlist, parâmetros duplicados/conflito, nested e ID truncado rejeitados.');
