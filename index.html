@@ -259,6 +259,9 @@
          font-size:13px;color:var(--muted);max-width:62ch}
   footer p{margin:0 0 8px}
   footer details{margin:0 0 8px}
+  #diagLocalBtn{min-height:44px;margin:4px 0 8px}
+  #diagLocalLista{padding-inline-start:20px;overflow-wrap:anywhere}
+  #diagLocalLista li{margin-bottom:6px}
   footer details>summary{cursor:pointer;font-weight:600;min-height:44px;padding:12px 0;color:var(--ink)}
   .direitos{margin-top:14px;padding-top:12px;border-top:1px solid var(--line);
             font-size:12px;color:var(--muted)}
@@ -938,12 +941,15 @@
     <details id="limitesPrivacidade">
       <summary>Privacidade, modo offline e limites</summary>
       <p>Ao abrir online, o navegador pode buscar o app e suas atualizações. Depois de carregar e guardar o app, a conversão comum funciona em modo avião. O OCR opcional baixa seu leitor e modelo de português (~5&nbsp;MB) deste mesmo site na primeira utilização; confira o texto reconhecido.</p>
+      <button type="button" class="ghost" id="diagLocalBtn">Verificar compatibilidade e cache local</button>
+      <p id="diagLocalStatus" role="status">Verificação opcional, sem abrir documentos, sem enviar informações e sem fazer requisições de rede.</p>
+      <ul id="diagLocalLista" hidden></ul>
       <p>O repetidor opcional só envia ao serviço escolhido o endereço YouTube confirmado e o idioma quando você pede Busca ou abre uma playlist pelo repetidor. Não envia seus PDFs, transcrições importadas ou resultados. Abrir links leva a outros sites. Preferências do app ficam no navegador; não coloque senhas ou chaves secretas no endereço do repetidor.</p>
       <p>No .md, endereços e marcação do texto extraído ficam literais; somente links da fonte YouTube reconhecida são clicáveis. O .txt mantém o texto extraído. Renderizadores externos podem interpretar Markdown de outras formas. A estimativa usa cerca de 4 caracteres por token; proteção de marcação literal pode deixar um bloco acima do alvo.</p>
       <p>PDFs protegidos só são convertidos se a abertura por usuário e a permissão geral de extração estiverem confirmadas; OCR não contorna restrições. Só a árvore de páginas da referência cruzada atual é lida. Alguns casos de ocultação explícita, camadas opcionais, CropBox, recorte de texto (Tr 7) e extensão declarada fora de BBox de formulário levam à omissão da página com nota. <b>Não é um verificador de anonimização ou da aparência visível.</b> Use uma cópia autorizada com apenas o conteúdo visível incorporado e conferido quando houver material sigiloso ou ocultado. Confira a conversão no original.</p>
     </details>
     <p class="direitos">© 2026 Jeovani · Todos os direitos reservados. Usar é livre; copiar, redistribuir, hospedar ou vender exige autorização.
-      <span class="versao">versão <b id="versaoApp">77</b><span id="versaoEstado"></span></span></p>
+      <span class="versao">versão <b id="versaoApp">78</b><span id="versaoEstado"></span></span></p>
   </footer>
 
   <div class="avisos" id="avisos" role="status" aria-live="polite" aria-atomic="false"></div>
@@ -6967,6 +6973,57 @@ var Tubo = (function () {
     if(tem)window.addEventListener('beforeunload',aoSairSessao);
     else window.removeEventListener('beforeunload',aoSairSessao);
   }
+
+  (function(){
+    var botao=document.getElementById('diagLocalBtn'),lista=document.getElementById('diagLocalLista'),status=document.getElementById('diagLocalStatus');
+    function apiTeste(nome,formato){
+      try{var C=window[nome];if(typeof C!=='function')return false;new C(formato);return true;}
+      catch(_){return false;}
+    }
+    function adicionar(titulo,info){
+      var li=document.createElement('li'),b=document.createElement('b');b.textContent=titulo+': ';
+      li.append(b,document.createTextNode(info));lista.appendChild(li);
+    }
+    function tempoLimite(p){
+      return new Promise(function(resolve,reject){
+        var timer=setTimeout(function(){reject(new Error('tempo'));},3000);
+        Promise.resolve(p).then(function(v){clearTimeout(timer);resolve(v);},function(e){clearTimeout(timer);reject(e);});
+      });
+    }
+    botao.addEventListener('click',async function(){
+      if(botao.disabled)return;
+      botao.disabled=true;lista.replaceChildren();lista.hidden=false;status.textContent='Verificando recursos locais…';
+      var deflate=apiTeste('DecompressionStream','deflate'),raw=apiTeste('DecompressionStream','deflate-raw'),compacta=apiTeste('CompressionStream','deflate-raw');
+      adicionar('PDF comprimido',deflate?'API de descompressão disponível; não é teste de todos os PDFs.':'API de descompressão não disponível. PDFs comprimidos podem falhar; tente navegador atualizado ou cópia compatível.');
+      adicionar('Abrir ZIP',raw?'API de descompressão ZIP disponível.':'API de descompressão ZIP não disponível. Arquivos ZIP comprimidos podem falhar; extraia os PDFs antes.');
+      adicionar('Criar ZIP',compacta?'API de compressão disponível.':'Compressão não disponível; o app pode criar ZIP válido sem compactar.');
+      var wasm=typeof WebAssembly==='object'&&typeof Worker==='function';
+      adicionar('OCR',wasm?'APIs básicas Worker/WebAssembly disponíveis. O reconhecimento depende também do motor/modelo.':'APIs básicas do OCR indisponíveis. Tente navegador atualizado; PDFs com texto podem continuar funcionando.');
+      var clipboard=false;try{clipboard=!!(window.isSecureContext&&navigator.clipboard&&typeof navigator.clipboard.writeText==='function');}catch(_){}
+      adicionar('Área de transferência',clipboard?'API de cópia disponível; permissão não verificada.':'API moderna de cópia não disponível; se a cópia falhar, baixe o arquivo.');
+      try{
+        if(location.protocol==='file:'||!window.caches||typeof window.caches.match!=='function'){
+          adicionar('Modo offline','Cache do app não disponível neste contexto. O diagnóstico não altera o funcionamento atual.');
+        }else{
+          var versao=document.getElementById('versaoApp').textContent,raiz=new URL('./',location.href);
+          var nomeCache='pdf-ia-v'+versao;
+          var shell=await tempoLimite(caches.match(new URL('index.html',raiz).href,{cacheName:nomeCache}));
+          var texto='',shellOK=false;
+          if(shell&&shell.ok&&!shell.redirected&&/text\/html/i.test(shell.headers.get('content-type')||'')){
+            texto=await tempoLimite(shell.text());shellOK=texto.includes('<b id="versaoApp">'+versao+'</b>')&&texto.includes('id="btnConverter"')&&texto.includes('id="ytConverter"');
+          }
+          var controlador=false;try{controlador=!!(navigator.serviceWorker&&navigator.serviceWorker.controller);}catch(_){}
+          adicionar('Modo offline',shellOK&&controlador?'Página desta versão encontrada na cache e service worker ativo. Isso não é um teste de modo avião.':'Página desta versão e service worker ativo não foram confirmados juntos. Abra o app online antes de tentar modo avião.');
+          var recursos=['ocr/imagens.js','ocr/por.traineddata.gz','ocr/tesseract-core-lstm.wasm.js','ocr/tesseract-core-simd-lstm.wasm.js','ocr/tesseract.min.js','ocr/worker.min.js'];
+          var respostas=await tempoLimite(Promise.all(recursos.map(function(path){return caches.match(new URL(path,raiz).href,{cacheName:'pdf-ia-ocr-r1'});})));
+          var n=respostas.filter(function(r){return r&&r.ok&&!r.redirected;}).length;
+          adicionar('Cache de OCR',n+' de '+recursos.length+' recursos conhecidos localizados. Há motores alternativos e outros caches internos; presença ou ausência não comprova reconhecimento offline. Faça um teste com documento fictício.');
+        }
+      }catch(_){adicionar('Cache local','Não confirmado: navegador não permitiu concluir a leitura da cache. Abra online se precisar preparar uso offline.');}
+      status.textContent='Diagnóstico concluído localmente. Não testa qualidade de OCR nem certifica modo avião ou instalação em loja.';
+      botao.disabled=false;
+    });
+  })();
 
   function fmtBytes(n){ return n<1024?n+' B':n<1048576?(n/1024).toFixed(0)+' KB':(n/1048576).toFixed(1)+' MB'; }
   function fmtNum(n){ return n.toLocaleString('pt-BR'); }
