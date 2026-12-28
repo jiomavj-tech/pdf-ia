@@ -60,4 +60,20 @@ function paintedScanPDF(visible,hidden,mode='ordered'){
  stream('/Type /XObject /Subtype /Form /BBox [35 215 485 325] /Resources << /XObject << /X 5 0 R >> >>','q 450 0 0 225 35 100 cm /X Do Q')
  ]);
 }
-module.exports={imagesPDF,paintedScanPDF};
+function mixedCandidatePDF(mode='large'){
+ const d={
+  large:'q 200 0 0 200 20 20 cm /Img Do Q',
+  small:'q 100 0 0 100 20 20 cm /Img Do Q',
+  clipped:'q 20 20 50 50 re W n 200 0 0 200 20 20 cm /Img Do Q',
+  repeated:'q 100 0 0 100 20 20 cm /Img Do Q q 100 0 0 100 20 20 cm /Img Do Q',
+  rotated:'q 0 200 -200 0 220 20 cm /Img Do Q',
+  lowres:'q 400 0 0 400 0 0 cm /Img Do Q',
+  blocked:'q 200 0 0 200 20 20 cm /Img Do Q 0 g 20 20 200 200 re f'
+ };
+ return pdf([
+  '<< /Type /Catalog /Pages 2 0 R >>','<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+  '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] /Resources << /XObject << /Img 5 0 R >> >> /Contents 4 0 R >>',
+  stream('',d[mode]),mode==='lowres'?raw(255,1,1):raw(30,250,200)
+ ]);
+}
+module.exports={imagesPDF,paintedScanPDF,mixedCandidatePDF};
