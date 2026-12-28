@@ -22,3 +22,20 @@ const compressed=new Uint8Array(await new Response(new Blob(['A'.repeat(2048)]).
 await assert.rejects(PDFText._inflate(compressed,1024),e=>e.code==='pdf-stream-limit');
 const ok=await PDFText._inflate(compressed,2048);assert.equal(ok.length,2048);
 console.log('PDF protegido, truncado, fluxo corrompido e descompressão limitada aprovados.');
+
+// Proveniência não muda o texto e só é emitida quando pertinente.
+const docHTML=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
+const provenance=new Function('Nomes',docHTML.slice(docHTML.indexOf('  function paginasEmFaixas('),docHTML.indexOf('  function card(file,res,ocrInfo,wanted,op){'))+';return provenienciaPDF')({meta:v=>String(v).replace(/\n/g,' ')});
+const pg=(n,more={})=>({n,lines:[{text:'Texto nativo fictício.'}],...more});
+assert.deepEqual(provenance({pages:[pg(1)],numPages:1},null,null,[]),{nota:'',parcial:false});
+const selected=provenance({pages:[pg(1)],numPages:1},null,new Set([1,2,3,4]),[]);
+assert.match(selected.nota,/solicitadas: 1–4/);assert.match(selected.nota,/inexistentes no PDF: 2–4/);assert(selected.parcial);
+const partial=provenance({pages:[pg(1)],numPages:12,cancelado:true},null,null,[]);
+assert.match(partial.nota,/interrompida antes/);assert.match(partial.nota,/1 de 12/);
+const mix=provenance({pages:[pg(1,{ocr:true,ocrMista:true,ocrEstado:'reconhecido'}),pg(2,{lines:[],ocrEstado:'pendente'})],numPages:2,cancelado:true,ocrCancelado:true},{total:2,feitas:1},null,[]);
+assert.match(mix.nota,/OCR aplicado nas páginas: 1/);
+assert.match(mix.nota,/Páginas mistas.*: 1/);
+assert.match(mix.nota,/OCR não concluído: 2/);
+assert.match(mix.nota,/sem texto extraído: 2/);
+assert.match(mix.nota,/interrompida durante OCR/);assert(mix.parcial);
+console.log('Proveniência PDF: normal sem nota, faixa ausente, OCR misto e cancelamento aprovados.');
