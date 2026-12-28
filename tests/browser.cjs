@@ -38,13 +38,13 @@ const root=path.resolve(__dirname,'..');
     await p.goto(url+'/pdf-ia/');await p.evaluate(()=>navigator.serviceWorker.ready);
     await p.waitForFunction(()=>navigator.serviceWorker.controller!==null);
     assert((await p.evaluate(()=>caches.keys())).includes('outro-app-v1'));
-    assert.equal(await p.locator('#versaoApp').textContent(),'52');
+    assert.equal(await p.locator('#versaoApp').textContent(),'53');
     assert(await p.locator('#batch').isHidden());assert(await p.locator('#ytBatch').isHidden());
     assert(await p.evaluate(async()=>{const cache=await caches.open('pdf-ia-ocr-r1');return (await(await cache.match('/pdf-ia/ocr/worker.min.js')).text())==='motor anterior' && !(await cache.match('/pdf-ia/ocr/private-file.pdf'));}));
     assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
     await c.setOffline(true);await p.goto(url+'/pdf-ia/?offline=1');
     assert.equal(await p.evaluate(()=>fetch('ocr/worker.min.js').then(r=>r.text())),'motor anterior');
-    assert.equal(await p.locator('#versaoApp').textContent(),'52');
+    assert.equal(await p.locator('#versaoApp').textContent(),'53');
     assert(await p.locator('#batch').isHidden());assert(await p.locator('#ytBatch').isHidden());
     await p.locator('#file').setInputFiles({name:'teste.pdf',mimeType:'application/pdf',buffer:pdf});
     await p.locator('#pages').fill('0');await p.locator('#btnConverter').click();
@@ -169,6 +169,41 @@ const root=path.resolve(__dirname,'..');
 
     assert(await p.evaluate(()=>!JSON.stringify(Object.entries(localStorage)).includes('documento de teste')&&!JSON.stringify(Object.entries(sessionStorage)).includes('documento de teste')));
     await p.locator('#filaLimpar').click();assert.equal(await globalPdf.locator('details').count(),0);
+    // ZIP com dois PDFs sintéticos em pastas distintas. Nome CP437 preservado;
+    // caminho de origem somente no rótulo local, não no ZIP exportado.
+    const pathArchive=Buffer.from(await p.evaluate(bodies=>{
+      const enc=new TextEncoder(),all=[],central=[];let off=0;
+      for(let i=0;i<bodies.length;i++){
+        const name=enc.encode(i===0?'pasta-X/relatorio.pdf':'pasta-Z/relatorio.pdf');
+        name[6]=i===0?0x82:0x84; // é / ä CP437; flag EFS desligada
+        const data=new Uint8Array(bodies[i]),crc=MakeZip._crc32(data);
+        const l=new Uint8Array(30),lv=new DataView(l.buffer);lv.setUint32(0,0x04034b50,true);lv.setUint16(4,20,true);lv.setUint32(14,crc,true);lv.setUint32(18,data.length,true);lv.setUint32(22,data.length,true);lv.setUint16(26,name.length,true);
+        const c=new Uint8Array(46),cv=new DataView(c.buffer);cv.setUint32(0,0x02014b50,true);cv.setUint16(4,20,true);cv.setUint16(6,20,true);cv.setUint32(16,crc,true);cv.setUint32(20,data.length,true);cv.setUint32(24,data.length,true);cv.setUint16(28,name.length,true);cv.setUint32(42,off,true);
+        all.push(l,name,data);central.push(c,name);off+=l.length+name.length+data.length;
+      }
+      const bytes=central.reduce((n,a)=>n+a.length,0),end=new Uint8Array(22),ev=new DataView(end.buffer);ev.setUint32(0,0x06054b50,true);ev.setUint16(8,bodies.length,true);ev.setUint16(10,bodies.length,true);ev.setUint32(12,bytes,true);ev.setUint32(16,off,true);
+      return new Blob([...all,...central,end]).arrayBuffer().then(a=>Array.from(new Uint8Array(a)));
+    },[Array.from(pdf),Array.from(segundoPdf)]));
+    await p.locator('#file').setInputFiles({name:'pastas.zip',mimeType:'application/zip',buffer:pathArchive});
+    await p.waitForFunction(()=>document.querySelectorAll('#filaLista li').length===2);
+    assert.match(await p.locator('#filaLista').textContent(),/pasta-é\/relatorio.pdf/);
+    assert.match(await p.locator('#filaLista').textContent(),/pasta-ä\/relatorio.pdf/);
+    await p.locator('#btnConverter').click();await p.locator('#batch').waitFor({state:'visible'});
+    await p.locator('#buscaLotePDF summary').click();
+    const gZip=p.locator('#buscaLotePDF');
+    await gZip.getByRole('searchbox',{name:'Palavra ou frase'}).fill('documento de teste');await gZip.getByRole('searchbox',{name:'Palavra ou frase'}).press('Enter');
+    await p.waitForFunction(()=>document.querySelector('#buscaLotePDF .busca-status').textContent.includes('Ocorrência 1 de 2'));
+    let statZip=await gZip.locator('.busca-status').textContent();assert.match(statZip,/pasta-[éä]\/relatorio.pdf/);
+    await gZip.getByRole('button',{name:'Próxima ocorrência'}).click();
+    const statZip2=await gZip.locator('.busca-status').textContent();assert.match(statZip2,/pasta-[éä]\/relatorio.pdf/);assert.notEqual(statZip.match(/pasta-[éä]/)[0],statZip2.match(/pasta-[éä]/)[0]);
+    await p.locator('#selecaoPDF summary').click();assert.match(await p.locator('#selecaoPDF').textContent(),/pasta-é\/relatorio.pdf/);assert.match(await p.locator('#selecaoPDF').textContent(),/pasta-ä\/relatorio.pdf/);
+    const pathOutput=await zipBytes('#btnZip');
+    assert.deepEqual(pathOutput.map(x=>x[0]),['relatorio.txt','relatorio (2).txt']);
+    assert(!JSON.stringify(pathOutput).includes('pasta-'));
+    assert(await p.evaluate(()=>!JSON.stringify(Object.entries(localStorage)).includes('pasta-é')&&!JSON.stringify(Object.entries(sessionStorage)).includes('pasta-ä')));
+    await p.setViewportSize({width:320,height:700});assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+    await p.setViewportSize({width:390,height:844});
+    await p.locator('#filaLimpar').click();
     await p.locator('input[name=fmt][value=md]').check();
 
     await p.locator('#optPages').check();assert(await p.locator('#optOcrMisto').isDisabled());await p.locator('#optOcr').check();
