@@ -21,3 +21,13 @@ jobs:
       - run: node tests/auditoria.cjs
       - run: node tests/privacidade.cjs
       - run: node tests/reflow.cjs
+  webkit-smoke:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-save --no-package-lock playwright@1.51.1
+      - run: npx playwright install --with-deps webkit
+      - run: node tests/webkit.cjs
