@@ -317,6 +317,7 @@
     word-break:break-all}
   .yt-item-x{background:none;border:none;color:var(--muted);font-size:20px;line-height:1;
     cursor:pointer;padding:0 4px;width:44px;height:44px;flex:none}
+  .yt-item-incluir{display:flex;align-items:center;gap:6px;min-height:44px;font-size:13px;cursor:pointer}
   .yt-item-x:hover{color:var(--ink)}
   .yt-item-cola{width:100%;margin-top:8px;min-height:74px;resize:vertical;
     font-family:var(--mono);font-size:12px;padding:9px;border:1.5px solid var(--line);
@@ -875,7 +876,7 @@
     <p>O leitor de PDF e o de legendas estão embutidos neste arquivo: PDFs e transcrições coladas nunca saem do seu computador, e tudo funciona em modo avião. Há duas exceções, ambas opcionais e ambas desligadas de origem: o repetidor do separador profissional, e o leitor de páginas escaneadas, que da primeira vez baixa ~5&nbsp;MB deste mesmo site. Nem um nem outro envia o que você abriu — e enquanto não os ligar, não há requisição de rede nenhuma.</p>
     <p>A estimativa de tokens usa a média de ~4 caracteres por token, para comparar tamanhos. PDFs escaneados não têm texto embutido: para esses, ligue «Ler páginas escaneadas» nas opções.</p>
     <p class="direitos">© 2026 Jeovani · Todos os direitos reservados. Usar é livre; copiar, redistribuir, hospedar ou vender exige autorização.
-      <span class="versao">versão <b id="versaoApp">30</b><span id="versaoEstado"></span></span></p>
+      <span class="versao">versão <b id="versaoApp">31</b><span id="versaoEstado"></span></span></p>
   </footer>
 
   <div class="avisos" id="avisos" role="status" aria-live="polite" aria-atomic="false"></div>
@@ -5293,19 +5294,24 @@ var Tubo = (function () {
     var limite=Math.max(500,tokensAlvo)*4;          // em caracteres
     if(!tokensAlvo || text.length<=limite) return null;
 
-    var partes=text.split(/\n\n+/), blocos=[], atual='';
-    function fechar(){ if(atual.trim()){ blocos.push(atual.trim()); atual=''; } }
-
-    partes.forEach(function(par){
-      if(par.length>limite){                        // parágrafo maior que o bloco
-        fechar();
-        for(var i=0;i<par.length;i+=limite) blocos.push(par.slice(i,i+limite));
-        return;
+    // Os corpos dos blocos devem reconstruir exatamente o texto original.
+    // Prefira quebras naturais e não separe pares UTF-16 (ex.: emoji).
+    var blocos=[], inicio=0;
+    while(inicio<text.length){
+      var fim=Math.min(text.length,inicio+limite);
+      if(fim<text.length){
+        var janela=text.slice(inicio,fim), minimo=Math.floor(janela.length/2);
+        var corte=janela.lastIndexOf('\n\n')+2;
+        if(corte<=minimo) corte=janela.lastIndexOf('\n')+1;
+        if(corte<=minimo){
+          corte=janela.length;
+          while(corte>minimo&&!/\s/.test(janela.charAt(corte-1))) corte--;
+        }
+        if(corte>minimo) fim=inicio+corte;
+        if(/[\uD800-\uDBFF]/.test(text.charAt(fim-1))&&/[\uDC00-\uDFFF]/.test(text.charAt(fim))) fim--;
       }
-      if(atual.length+par.length+2>limite) fechar();
-      atual+=(atual?'\n\n':'')+par;
-    });
-    fechar();
+      blocos.push(text.slice(inicio,fim)); inicio=fim;
+    }
     if(blocos.length<2) return null;
 
     var largura=String(blocos.length).length;
@@ -5313,7 +5319,7 @@ var Tubo = (function () {
       var n=String(i+1).padStart(largura,'0');
       // Cada bloco leva o contexto mínimo para a IA saber o que está a ler.
       var cabeca = ext==='.md'
-        ? '<!-- '+nomeBase+' · bloco '+(i+1)+' de '+blocos.length+' -->\n\n'
+        ? '<!-- '+nomeBase.replace(/--/g,'—')+' · bloco '+(i+1)+' de '+blocos.length+' -->\n\n'
         : '[ '+nomeBase+' · bloco '+(i+1)+' de '+blocos.length+' ]\n\n';
       return { name:nomeBase+'-bloco-'+n+ext, text:cabeca+b };
     });
@@ -5560,6 +5566,7 @@ var Tubo = (function () {
         setTimeout(function(){cp.textContent='Copiar texto';},1600);
         aviso('Texto copiado: '+name, fmtNum(text.length)+' caracteres na área de transferência');
       },function(){
+        if(mais&&mais.getAttribute('aria-expanded')==='false') mais.click();
         var deu=selectPreview(pre);
         cp.textContent = deu ? 'Selecionado — carregue Ctrl+C' : 'O navegador bloqueou a cópia';
         setTimeout(function(){cp.textContent='Copiar texto';},4000);
@@ -6393,12 +6400,19 @@ var Tubo = (function () {
   function desenharLote() {
     if (!ytListaEl) return;
     ytListaEl.innerHTML = '';
-    if (!ytLote.length) { ytLoteEl.hidden = true; return; }
+    if (!ytLote.length) { ytLoteEl.hidden = true; $('ytConverter').disabled=true; $('ytConverter').textContent='Traga o arquivo do atalho (passo 3)'; return; }
     ytLoteEl.hidden = false;
 
-    var prontos = ytLote.filter(function (i) { return i.legenda.trim(); }).length;
-    ytResumoEl.textContent = ytLote.length + ' vídeo' + (ytLote.length > 1 ? 's' : '') +
-      ' · ' + prontos + ' com transcrição';
+    function atualizarSelecao(){
+      var prontos = ytLote.filter(function(i){return i.legenda.trim();}).length;
+      var selecionados = ytLote.filter(function(i){return i.legenda.trim()&&i.incluir!==false;}).length;
+      ytResumoEl.textContent=ytLote.length+' vídeo(s) · '+prontos+' com transcrição · '+selecionados+' selecionada(s)';
+      var btn=$('ytConverter');
+      btn.disabled=!selecionados||ytARodar;
+      btn.textContent=selecionados?'Converter '+selecionados+' em '+(formatoYT()==='txt'?'.txt':'.md'):
+        prontos?'Selecione as transcrições para converter':'Traga o arquivo do atalho (passo 3)';
+    }
+    atualizarSelecao();
 
     ytLote.forEach(function (it, i) {
       var temLegenda = !!it.legenda.trim();
@@ -6427,6 +6441,14 @@ var Tubo = (function () {
            it.legenda.trim().split(/\s+/).length + ' palavras' + (it.url ? ' · ' + it.url : ''))
         : (it.url || 'sem endereço') + ' — falta a transcrição';
       corpo.appendChild(sub);
+      if(temLegenda){
+        var label=document.createElement('label'); label.className='yt-item-incluir';
+        var incluir=document.createElement('input'); incluir.type='checkbox'; incluir.checked=it.incluir!==false;
+        incluir.setAttribute('aria-label','Incluir '+tit.textContent+' na conversão');
+        incluir.addEventListener('change',function(){it.incluir=incluir.checked;atualizarSelecao();});
+        label.appendChild(incluir); label.appendChild(document.createTextNode(' Incluir na conversão'));
+        corpo.appendChild(label);
+      }
 
       // uma playlist não se converte: expande-se em vídeos
       if (!temLegenda && it.playlist && !it.videoId) {
@@ -6496,12 +6518,6 @@ var Tubo = (function () {
       ytListaEl.appendChild(li);
     });
 
-    var btn = $('ytConverter');
-    btn.disabled = prontos === 0 || ytARodar;
-    btn.textContent = prontos
-      ? 'Converter ' + prontos + ' em ' + (formatoYT() === 'txt' ? '.txt' : '.md')
-      : 'Traga o arquivo do atalho (passo 3)';
-
     var tudo = $('ytBuscarTudo');
     var buscaveis = ytLote.filter(function (i) {
       return !i.legenda.trim() && i.url && !(i.playlist && !i.videoId);
@@ -6510,7 +6526,7 @@ var Tubo = (function () {
     tudo.textContent = 'Buscar ' + buscaveis + ' pelo repetidor';
     tudo.disabled = ytARodar;
 
-    var semLegenda = ytLote.length - prontos;
+    var semLegenda = ytLote.filter(function(i){return !i.legenda.trim();}).length;
     if (semLegenda) {
       ytAvisoEl.hidden = false;
       ytAvisoEl.textContent = semLegenda + ' vídeo(s) ainda sem transcrição — cole a de cada um na '
@@ -6999,6 +7015,7 @@ var Tubo = (function () {
         setTimeout(function () { cp.textContent = rotuloCopiar; }, 1600);
         aviso('Copiado: ' + r.nome, fmtNum(r.md.length) + ' caracteres');
       }, function () {
+        if(mais&&mais.getAttribute('aria-expanded')==='false') mais.click();
         var deu = selectPreview(pre);
         cp.textContent = deu ? 'Selecionado — carregue Ctrl+C' : 'O navegador bloqueou a cópia';
         setTimeout(function () { cp.textContent = rotuloCopiar; }, 4000);
@@ -7019,7 +7036,7 @@ var Tubo = (function () {
   }
 
   $('ytConverter').addEventListener('click', async function () {
-    var prontos = ytLote.filter(function (i) { return i.legenda.trim(); });
+    var prontos = ytLote.filter(function (i) { return i.legenda.trim() && i.incluir!==false; });
     if (!prontos.length || ytARodar) return;
 
     var op={formato:formatoYT(),blocos:ytBlocosAtual(),perfil:ytPerfilAtual(),pro:ajustesPro()}; ytLoteOp=op;
