@@ -19,86 +19,74 @@
 
 // Ao incrementar, atualizar também o número mostrado no rodapé do index.html
 // (elemento #versaoApp): é por ele que se vê qual a versão a correr.
-const VERSAO = 'pdf-ia-v19';
+const VERSAO = 'pdf-ia-v20';
+const PREFIXO = 'pdf-ia-v';
 const ESSENCIAIS = [
-  './',
-  './index.html',
-  './manifest.webmanifest',
-  './icone-192.png',
-  './icone-512.png',
-  './icone-mascara.png'
+  './', './index.html', './manifest.webmanifest', './icone-192.png',
+  './icone-512.png', './icone-mascara.png'
 ];
+const ESCOPO = new URL(self.registration.scope);
+const INDEX = new URL('./index.html', ESCOPO).href;
+const FIXOS = new Set(ESSENCIAIS.slice(2).map(url => new URL(url, ESCOPO).href));
 
 self.addEventListener('install', (evento) => {
-  evento.waitUntil(
-    caches.open(VERSAO)
-      // addAll falha inteira se um recurso falhar; guardamos um a um.
-      .then((cache) => Promise.all(
-        ESSENCIAIS.map((url) => cache.add(url).catch(() => null))
-      ))
-      .then(() => self.skipWaiting())
-  );
+  evento.waitUntil(caches.open(VERSAO)
+    // Só conclui a instalação se houver uma cópia válida da página principal.
+    .then(async cache => {
+      await cache.add(INDEX);
+      await Promise.all(ESSENCIAIS.filter(url => url !== './index.html')
+        .map(url => cache.add(url).catch(() => null)));
+    })
+    .then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (evento) => {
-  evento.waitUntil(
-    caches.keys()
-      .then((nomes) => Promise.all(
-        nomes.filter((n) => n !== VERSAO).map((n) => caches.delete(n))
-      ))
-      .then(() => self.clients.claim())
-  );
+  evento.waitUntil(caches.keys()
+    // O armazenamento é partilhado por TODOS os apps deste domínio.
+    .then(nomes => Promise.all(nomes.filter(n => n.startsWith(PREFIXO) && n !== VERSAO)
+      .map(n => caches.delete(n))))
+    .then(() => self.clients.claim()));
 });
 
 self.addEventListener('fetch', (evento) => {
   const pedido = evento.request;
-
   if (pedido.method !== 'GET') return;
-  if (new URL(pedido.url).origin !== self.location.origin) return;
+  const url = new URL(pedido.url);
+  if (url.origin !== ESCOPO.origin || !url.pathname.startsWith(ESCOPO.pathname)) return;
+  const semConsulta = url.origin + url.pathname;
+  const raiz = semConsulta === ESCOPO.href || semConsulta === INDEX;
+  const navegacao = pedido.mode === 'navigate' || pedido.destination === 'document';
 
-  // O HTML: rede primeiro.
-  if (pedido.mode === 'navigate' || pedido.destination === 'document') {
-    evento.respondWith(
-      fetch(pedido)
-        .then((resposta) => {
-          const copia = resposta.clone();
-          caches.open(VERSAO).then((cache) => cache.put(pedido, copia));
-          return resposta;
-        })
-        .catch(() => caches.match(pedido).then((c) => c || caches.match('./index.html')))
-    );
+  if (navegacao) {
+    // Não devolver o app para URLs de outros documentos ou subaplicativos.
+    if (!raiz) return;
+    evento.respondWith((async () => {
+      const cache = await caches.open(VERSAO);
+      try {
+        const resposta = await fetch(pedido);
+        if (resposta.ok && !resposta.redirected && /text\/html/i.test(resposta.headers.get('content-type') || '')) {
+          await cache.put(INDEX, resposta.clone());
+        }
+        if (resposta.status >= 500) return (await cache.match(INDEX)) || resposta;
+        return resposta;
+      } catch (erro) {
+        const salva = await cache.match(INDEX);
+        if (salva) return salva;
+        throw erro;
+      }
+    })());
     return;
   }
 
-  /* Os ficheiros do OCR: cache primeiro e sem revalidar. São megabytes, e
-     revalidá-los a cada abertura gastaria a ligação do utilizador à toa. Uma
-     versão nova do motor chega com um nome novo, e o VERSAO acima limpa o
-     resto. Não vão na lista de ESSENCIAIS: só se guardam se alguém ligar o
-     OCR, e quem nunca o ligar nunca os descarrega. */
-  if (/\/ocr\//.test(new URL(pedido.url).pathname)) {
-    evento.respondWith(
-      caches.match(pedido).then((emCache) => emCache || fetch(pedido).then((resposta) => {
-        if (resposta && resposta.ok) {
-          const copia = resposta.clone();
-          caches.open(VERSAO).then((cache) => cache.put(pedido, copia));
-        }
-        return resposta;
-      }))
-    );
-    return;
-  }
-
-  // O resto: cache primeiro, a atualizar por trás.
-  evento.respondWith(
-    caches.match(pedido).then((emCache) => {
-      const daRede = fetch(pedido).then((resposta) => {
-        if (resposta && resposta.ok) {
-          const copia = resposta.clone();
-          caches.open(VERSAO).then((cache) => cache.put(pedido, copia));
-        }
-        return resposta;
-      }).catch(() => emCache);
-      return emCache || daRede;
-    })
-  );
+  // Não cachear pedidos arbitrários (serviços irmãos, repetidores, documentos).
+  const ocr = url.pathname.startsWith(new URL('ocr/', ESCOPO).pathname);
+  if (!FIXOS.has(semConsulta) && !ocr) return;
+  evento.respondWith((async () => {
+    const cache = await caches.open(VERSAO);
+    const salva = await cache.match(pedido);
+    if (salva) return salva;
+    const resposta = await fetch(pedido);
+    if (resposta.ok && !resposta.redirected) await cache.put(pedido, resposta.clone());
+    return resposta;
+  })());
 });
