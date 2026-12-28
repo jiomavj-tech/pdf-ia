@@ -37,12 +37,24 @@ function compressedPDF(){
   const capabilities=await p.evaluate(()=>({decompression:typeof DecompressionStream,compression:typeof CompressionStream,sw:'serviceWorker' in navigator,raw: (()=>{try{new DecompressionStream('deflate-raw');return true}catch(e){return false}})()}));
   console.log('WEBKIT_CAPABILITIES',JSON.stringify(capabilities));
   assert.equal(capabilities.decompression,'function');
+  assert(capabilities.raw,'Deflate raw disponível');
+  await p.evaluate(()=>navigator.serviceWorker.ready);
+  await p.waitForFunction(()=>navigator.serviceWorker.controller!==null);
+  await c.setOffline(true);
+  await p.goto(url+'/pdf-ia/?offline=webkit');
+  assert(await p.locator('#btnConverter').isVisible()||await p.locator('#file').isVisible());
   await p.locator('#file').setInputFiles({name:'webkit-sintetico.pdf',mimeType:'application/pdf',buffer:compressedPDF()});
   await p.locator('#btnConverter').click();await p.waitForFunction(()=>document.querySelector('#progress').hidden&&document.querySelector('#results article'));
   const preview=p.locator('#results article pre');assert.equal(await preview.count(),1,await p.locator('#results').innerText());
   assert((await preview.innerText()).includes(marker));
   const download=p.waitForEvent('download');await p.locator('#results article').getByRole('button',{name:/Baixar/}).click();
   const dl=await download;assert.equal(dl.suggestedFilename(),'webkit-sintetico.txt');assert(fs.readFileSync(await dl.path(),'utf8').includes(marker));
+  await p.locator('#file').setInputFiles({name:'webkit-segundo.pdf',mimeType:'application/pdf',buffer:compressedPDF()});
+  await p.locator('#btnConverter').click();await p.waitForFunction(()=>document.querySelector('#progress').hidden&&document.querySelectorAll('#results article pre').length===2);
+  const zipWait=p.waitForEvent('download');await p.locator('#btnZip').click();const zip=await zipWait;
+  const blob=fs.readFileSync(await zip.path());assert.equal(blob.readUInt32LE(0),0x04034b50);
+  const zipEntries=await p.evaluate(async bytes=>ReadZip.listar(new Uint8Array(bytes)).map(e=>e.nome),Array.from(blob));
+  assert.deepEqual(zipEntries,['webkit-sintetico.txt','webkit-segundo.txt']);
   await p.locator('#aba-yt').click();if(!(await p.locator('#ytCola').isVisible()))await p.locator('.yt-outras>summary').click();
   await p.locator('#ytCola').fill('WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nTranscricao sintetica WebKit.\n');await p.locator('#ytUsarCola').click();await p.locator('#ytConverter').click();
   await p.locator('#ytResults article pre').waitFor();assert.match(await p.locator('#ytResults article pre').innerText(),/Transcricao sintetica WebKit/i);
@@ -51,6 +63,6 @@ function compressedPDF(){
   // A revogação de URL de objeto e o download local não devem transmitir os marcadores.
   assert(!JSON.stringify(requests).includes('webkit-sintetico.pdf'));
   assert(!JSON.stringify(requests).includes('DOCUMENTO'));
-  console.log('WebKit simulado 320px: PDF FlateDecode, download com conteúdo, transcrição VTT, reflow e zero rotas externas aprovados.');
+  console.log('WebKit simulado 320px: instalação SW, reload offline, PDF FlateDecode, download/ZIP, transcrição VTT, reflow e zero rotas externas aprovados.');
  }finally{if(b)await b.close();server.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});
