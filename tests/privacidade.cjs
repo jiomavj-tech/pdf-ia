@@ -29,13 +29,29 @@ const permits=new Set(['/pdf-ia/','/pdf-ia/index.html','/pdf-ia/sw.js','/pdf-ia/
    const p=await c.newPage();p.on('dialog',d=>d.type()==='beforeunload'?d.accept():d.dismiss());await p.goto(url+'/pdf-ia/');
    await p.evaluate(()=>navigator.serviceWorker.ready);
    await p.waitForFunction(()=>navigator.serviceWorker.controller!==null);
-   assert.equal(await p.locator('#versaoApp').textContent(),'77');
+   assert.equal(await p.locator('#versaoApp').textContent(),'78');
    assert.match(await p.locator('footer>p').first().textContent(),/não faz upload.*antes de fechar ou atualizar/);
    const disclosure=p.locator('#limitesPrivacidade>summary');assert((await disclosure.boundingBox()).height>=44);
    await disclosure.focus();await p.keyboard.press('Enter');
    assert(await p.locator('#limitesPrivacidade').evaluate(e=>e.open));
    assert.match(await p.locator('#limitesPrivacidade').textContent(),/buscar o app e suas atualizações/);
    assert.match(await p.locator('#limitesPrivacidade').textContent(),/Não é um verificador de anonimização/);
+   const diag=p.locator('#diagLocalBtn'),lista=p.locator('#diagLocalLista'),ds=p.locator('#diagLocalStatus');
+   assert((await diag.boundingBox()).height>=44);
+   const checkDiag=async()=>{await diag.click();await p.waitForFunction(()=>document.querySelector('#diagLocalStatus').textContent.includes('Diagnóstico concluído'));return lista.textContent()};
+   let d=await checkDiag();assert.match(d,/PDF comprimido: API de descompressão disponível/);assert.match(d,/Página desta versão encontrada/);assert.match(d,/não é um teste de modo avião/);assert.match(d,/0 de 6 recursos/);
+   await p.evaluate(()=>{window.__caps=['DecompressionStream','CompressionStream','Worker','WebAssembly'].map(n=>[n,Object.getOwnPropertyDescriptor(window,n)]);for(const [n] of window.__caps)Object.defineProperty(window,n,{configurable:true,value:undefined});window.__cacheMatch=caches.match;caches.match=()=>Promise.reject(Error('indisponível'));});
+   d=await checkDiag();assert.match(d,/API de descompressão não disponível/);assert.match(d,/ZIP válido sem compactar/);assert.match(d,/APIs básicas do OCR indisponíveis/);assert.match(d,/Cache local: Não confirmado/);
+   await p.evaluate(()=>{for(const [n,desc] of window.__caps){if(desc)Object.defineProperty(window,n,desc);else delete window[n];}window.__diagConsultas=[];caches.match=async (url,opts)=>{window.__diagConsultas.push([new URL(url).pathname,opts.cacheName]);return url.endsWith('index.html')?new Response('<html>versão errada</html>',{headers:{'content-type':'text/html'}}):url.endsWith('worker.min.js')?new Response('fixture'):undefined};});
+   d=await checkDiag();assert.match(d,/não foram confirmados juntos/);assert.match(d,/1 de 6 recursos conhecidos/);
+   const calls=await p.evaluate(()=>window.__diagConsultas);assert.equal(calls.length,7);assert.deepEqual(calls[0],['/pdf-ia/index.html','pdf-ia-v78']);assert(calls.slice(1).every(([url,cache])=>url.startsWith('/pdf-ia/ocr/')&&cache==='pdf-ia-ocr-r1'));
+   await p.evaluate(()=>{caches.match=async()=>undefined;Object.defineProperty(navigator,'clipboard',{configurable:true,value:undefined});});
+   d=await checkDiag();assert.match(d,/não foram confirmados juntos/);assert.match(d,/0 de 6 recursos/);assert.match(d,/API moderna de cópia não disponível/);
+   await p.evaluate(()=>{caches.match=window.__cacheMatch;delete window.__diagConsultas;delete navigator.clipboard;window.__cachesDesc=Object.getOwnPropertyDescriptor(window,'caches');Object.defineProperty(window,'caches',{configurable:true,value:undefined});});
+   d=await checkDiag();assert.match(d,/Cache do app não disponível neste contexto/);
+   await p.evaluate(()=>{if(window.__cachesDesc)Object.defineProperty(window,'caches',window.__cachesDesc);else delete window.caches;});
+   d=await checkDiag();assert.match(d,/Página desta versão encontrada/);
+
    assert(await p.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1));
    await p.addScriptTag({path:require.resolve('axe-core/axe.min.js')});
    const issues=await p.evaluate(async()=>{const a=await axe.run(document,{runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa']}});return a.violations.map(v=>v.id);});
@@ -65,6 +81,7 @@ const permits=new Set(['/pdf-ia/','/pdf-ia/index.html','/pdf-ia/sw.js','/pdf-ia/
    assert(requests.length>0);
    assert(requests.every(r=>r.method==='GET'&&r.payloadLength===0&&permits.has(new URL(r.url,url).pathname)));
    assert(attempts.every(r=>r.url.startsWith(url+'/')&&r.method==='GET'&&!r.body&&permits.has(new URL(r.url).pathname)),JSON.stringify(attempts));
+   console.log('Diagnóstico local: APIs presentes/ausentes, cache real/vazio/incorreto/recusado, somente 7 caminhos permitidos, sem rede adicional.');
    console.log('Privacidade online: somente GET dos recursos estáticos permitidos; zero transmissão de arquivos/texto, OCR/repetidor desligados, cache e storage sem marcadores, download local e recarga sem fila. Rodapé 320px teclado/axe aprovado.');
  }finally{if(b)await b.close();server.close();}
 })().catch(e=>{console.error(e);process.exitCode=1});
