@@ -492,6 +492,7 @@
     </div>
 
     <p class="dica-instalar" id="dicaInstalar" hidden></p>
+    <p class="dica-instalar" id="sessaoLocalAviso" hidden>Há arquivos, transcrições ou resultados nesta aba. Baixe ou copie o que quiser guardar antes de fechar ou atualizar.</p>
   </header>
 
   <div class="abas" role="tablist" aria-label="O que você quer converter">
@@ -931,7 +932,7 @@
   </div><!-- /painel-pro -->
 
   <footer>
-    <p><b>Seus documentos ficam no aparelho.</b> A conversão de PDFs e transcrições importadas não faz upload. Os arquivos, textos, buscas e resultados da fila ficam somente nesta aba; baixe ou copie o que quiser guardar antes de fechar ou atualizar.</p>
+    <p><b>Seus documentos ficam no aparelho.</b> A conversão de PDFs e transcrições importadas não faz upload. Os arquivos, textos, buscas e resultados da fila ficam somente nesta aba; baixe ou copie o que quiser guardar antes de fechar ou atualizar. O navegador pode pedir confirmação ao sair, mas nem todos os aparelhos mostram esse aviso.</p>
     <details id="limitesPrivacidade">
       <summary>Privacidade, modo offline e limites</summary>
       <p>Ao abrir online, o navegador pode buscar o app e suas atualizações. Depois de carregar e guardar o app, a conversão comum funciona em modo avião. O OCR opcional baixa seu leitor e modelo de português (~5&nbsp;MB) deste mesmo site na primeira utilização; confira o texto reconhecido.</p>
@@ -940,7 +941,7 @@
       <p>PDFs protegidos só são convertidos se a abertura por usuário e a permissão geral de extração estiverem confirmadas; OCR não contorna restrições. Só a árvore de páginas da referência cruzada atual é lida. Alguns casos de ocultação explícita, camadas opcionais, CropBox, recorte de texto (Tr 7) e extensão declarada fora de BBox de formulário levam à omissão da página com nota. <b>Não é um verificador de anonimização ou da aparência visível.</b> Use uma cópia autorizada com apenas o conteúdo visível incorporado e conferido quando houver material sigiloso ou ocultado. Confira a conversão no original.</p>
     </details>
     <p class="direitos">© 2026 Jeovani · Todos os direitos reservados. Usar é livre; copiar, redistribuir, hospedar ou vender exige autorização.
-      <span class="versao">versão <b id="versaoApp">75</b><span id="versaoEstado"></span></span></p>
+      <span class="versao">versão <b id="versaoApp">76</b><span id="versaoEstado"></span></span></p>
   </footer>
 
   <div class="avisos" id="avisos" role="status" aria-live="polite" aria-atomic="false"></div>
@@ -6949,6 +6950,22 @@ var Tubo = (function () {
     progText.textContent='Parando após a etapa atual…';
   });
 
+  // Dados efêmeros: o navegador pode mostrar confirmação nativa ao sair.
+  // O evento é removido quando não existe trabalho local; não persistimos
+  // documentos e não sabemos se o usuário concluiu um download.
+  var protegeSessao=false;
+  function aoSairSessao(e){ e.preventDefault();e.returnValue=''; }
+  function atualizarProtecaoSessao(){
+    var cola=document.getElementById('ytCola');
+    var tem=!!(aRodar||aImportar||(fila&&fila.length)||(batchResults&&batchResults.length)||
+      ytARodar||ytImportando||(ytLote&&ytLote.length)||(ytResultados&&ytResultados.length)||(cola&&cola.value.length));
+    document.getElementById('sessaoLocalAviso').hidden=!tem;
+    if(tem===protegeSessao)return;
+    protegeSessao=tem;
+    if(tem)window.addEventListener('beforeunload',aoSairSessao);
+    else window.removeEventListener('beforeunload',aoSairSessao);
+  }
+
   function fmtBytes(n){ return n<1024?n+' B':n<1048576?(n/1024).toFixed(0)+' KB':(n/1048576).toFixed(1)+' MB'; }
   function fmtNum(n){ return n.toLocaleString('pt-BR'); }
   function fmtTokens(t){ return t>=1000?(t/1000).toFixed(1).replace('.',',')+' mil':String(t); }
@@ -7292,6 +7309,7 @@ var Tubo = (function () {
   }
 
   function refreshBatch(){
+    atualizarProtecaoSessao();
     var bar=document.getElementById('batch');
     var incompleta=ResumoImportacao.tem(pdfImportacaoLote),nota=document.getElementById('importacaoResultado');
     nota.hidden=!incompleta||!batchResults.length;
@@ -7784,6 +7802,7 @@ var Tubo = (function () {
   function chaveDe(f){ return f.name+'|'+f.size; }
 
   function desenharFila(){
+    atualizarProtecaoSessao();
     filaLista.innerHTML='';
     if(!fila.length){ filaEl.hidden=true; return; }
     filaEl.hidden=false;
@@ -8141,7 +8160,7 @@ var Tubo = (function () {
     fila=[];importacaoFila=ResumoImportacao.vazio();pdfImportacaoLote=ResumoImportacao.vazio();desenharImportacaoFila();desenharFila();
     results.innerHTML=''; batchResults=[];pdfLoteParcial=false;pdfLoteTotal=0;
     document.getElementById('batch').hidden=true;document.getElementById('buscaLotePDF').replaceChildren();document.getElementById('selecaoPDF').replaceChildren();selecaoPDF=null;document.getElementById('importacaoResultado').hidden=true;document.getElementById('importacaoResultado').textContent='';
-    document.getElementById('file').focus();
+    document.getElementById('file').focus();atualizarProtecaoSessao();
   });
 
   // Partilha o endereço da página: WhatsApp, e-mail ou copiar o link.
@@ -8535,6 +8554,7 @@ var Tubo = (function () {
   function encerrarRedeYT(){ytRedeController=null;ytARodar=false;encerrarLocalYT();}
   function ytOcupado(){return ytARodar||ytImportando;}
   function travarYT(){
+    atualizarProtecaoSessao();
     var ocup=ytOcupado();
     ['ytFile','ytAdd','ytUsarCola','ytLimparLote','ytBuscarTudo','proGuardar','proApagar','proRepetidor'].forEach(function(id){
       var e=$(id);if(e)e.disabled=ocup;
@@ -8656,6 +8676,7 @@ var Tubo = (function () {
   }
 
   function desenharLote() {
+    atualizarProtecaoSessao();
     if (!ytListaEl) return;
     ytListaEl.innerHTML = '';
     if (!ytLote.length) { ytLoteEl.hidden = true; $('ytConverter').disabled=true; $('ytConverter').textContent='Traga o arquivo do atalho (passo 3)'; travarYT();return; }
@@ -9014,7 +9035,8 @@ var Tubo = (function () {
       aviso('Transcrição adicionada', lido.falas.length + ' falas lidas · formato ' + lido.formato);
     });
 
-    limpar.addEventListener('click', function () { cola.value = ''; cola.focus(); });
+    cola.addEventListener('input',atualizarProtecaoSessao);
+    limpar.addEventListener('click', function () { cola.value = ''; cola.focus();atualizarProtecaoSessao(); });
   })();
 
   (function () {
@@ -9311,6 +9333,7 @@ var Tubo = (function () {
   }
 
   function refrescarLoteYT() {
+    atualizarProtecaoSessao();
     var bar = $('ytBatch');
     anexarBuscaLote($('buscaLoteYT'),ytResultados,ytParcial);
     selecaoYT=montarSelecaoExportacao($('selecaoYT'),ytResultados,ytParcial,ytLoteTotal,$('ytZip'),$('ytJoin'));
