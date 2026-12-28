@@ -58,3 +58,22 @@ const pending=T.buscar(url,'pt',abort.signal);abort.abort();await assert.rejects
 timeoutNow=true;await assert.rejects(T.buscar(url,'pt'),e=>e.codigo==='tempo-esgotado');timeoutNow=false;
 const before=calls.length;await assert.rejects(T.buscar(url,'pt',abort.signal),e=>e.codigo==='cancelado');assert.equal(calls.length,before);
 console.log('Repetidor simulado: offline por default, canonicalização, HTTP/redirect/JSON/HTML/UTF8, limite real/cabeçalho, playlist ID/dedup, timeout/cancelamento, sem rede.');
+
+// Ambiguous sources fail before any fetch, not merely after comparing the response ID.
+const callsBefore=calls.length;
+for(const invalid of [
+ 'https://notyoutube.com/watch?v='+vid,
+ 'https://youtu.be/'+vid+'ZZ',
+ 'https://www.youtube.com/watch?v='+vid+'&v=lmnopqrstuv',
+ 'https://www.youtube.com/watch?v='+vid+'&%76='+vid,
+ 'https://youtu.be/'+vid+'?v=lmnopqrstuv',
+ 'https://www.youtube.com/watch?v='+vid+'&list=bad',
+ 'https://www.youtube.com/playlist?list='+playlist+'&list='+playlist,
+ 'https://example.invalid/?url='+canonical,
+ 'https://www.youtube.com:443/watch?v='+vid
+]){
+ await assert.rejects(T.buscar(invalid,'pt'),e=>e.codigo==='repetidor-invalido');
+ assert.equal(T.viaRepetidor(invalid,'pt'),null);
+}
+assert.equal(calls.length,callsBefore);
+console.log('Repetidor não fez nenhuma chamada para ID, host ou parâmetros ambíguos, antes da rede.');

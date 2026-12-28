@@ -929,7 +929,7 @@
     <p>O leitor de PDF e o de legendas estão embutidos neste arquivo: PDFs e transcrições coladas nunca saem do seu computador, e tudo funciona em modo avião. Há duas exceções, ambas opcionais e ambas desligadas de origem: o repetidor do separador profissional, e o leitor de páginas escaneadas, que da primeira vez baixa ~5&nbsp;MB deste mesmo site. Nem um nem outro envia o que você abriu — e enquanto não os ligar, não há requisição de rede nenhuma.</p>
     <p>No .md, endereços e marcação do texto extraído ficam literais; somente os links da fonte YouTube reconhecida são clicáveis. O .txt mantém o texto extraído. PDFs protegidos só são convertidos se a abertura por usuário e a permissão geral de extração estiverem confirmadas; OCR não contorna restrições. Só a árvore de páginas da referência cruzada atual é lida; PDFs com índice atual incerto devem ser exportados novamente por quem tem autorização. Páginas com anotação explícita de ocultação (/Redact), uso de camada opcional ou CropBox reduzido com visibilidade do texto não confirmada são omitidas; isso não verifica se um PDF está anonimizado. Renderizadores externos podem interpretar Markdown de outras formas. A estimativa de tokens usa a média de ~4 caracteres por token; linhas Markdown com marcação literal protegida podem gerar blocos acima do alvo. PDFs escaneados não têm texto embutido: para esses, ligue «Ler páginas escaneadas» nas opções.</p>
     <p class="direitos">© 2026 Jeovani · Todos os direitos reservados. Usar é livre; copiar, redistribuir, hospedar ou vender exige autorização.
-      <span class="versao">versão <b id="versaoApp">60</b><span id="versaoEstado"></span></span></p>
+      <span class="versao">versão <b id="versaoApp">61</b><span id="versaoEstado"></span></span></p>
   </footer>
 
   <div class="avisos" id="avisos" role="status" aria-live="polite" aria-atomic="false"></div>
@@ -6278,66 +6278,62 @@ var Pescaria = (function () {
 var Tubo = (function () {
   "use strict";
 
-  var ID_VIDEO = '[A-Za-z0-9_-]{11}';
-  var ID_LISTA = '[A-Za-z0-9_-]{12,}';
+  function urlDoVideo(id){id=Nomes.videoId(id);return id?'https://www.youtube.com/watch?v='+id:'';}
+  function urlDaLista(id){return listaValida(id)?'https://www.youtube.com/playlist?list='+id:'';}
 
-  var PADROES = [
-    new RegExp('youtu\\.be/(' + ID_VIDEO + ')'),
-    new RegExp('youtube\\.com/watch\\?(?:[^#]*&)?v=(' + ID_VIDEO + ')'),
-    new RegExp('youtube\\.com/(?:embed|v|shorts|live)/(' + ID_VIDEO + ')'),
-    new RegExp('youtube\\.com/oembed\\?[^#]*url=[^#]*?(' + ID_VIDEO + ')')
-  ];
-
-  function idDoVideo(url) {
-    var s = String(url || '').trim();
-    for (var i = 0; i < PADROES.length; i++) {
-      var m = s.match(PADROES[i]);
-      if (m) return m[1];
+  // One strict parser for queue, source links, explicit navigation and the optional repeater.
+  // Recognize full host/path and exact IDs; never fish a matching substring out of another URL.
+  function analisarFonte(raw,aceitarId){
+    if(typeof raw!=='string')return null;
+    var s=raw.trim(),v=null,l=null,u;
+    if(!s||s.length>4096||/[\x00-\x20\x7f\\]/.test(s))return null;
+    if(aceitarId){
+      if(Nomes.videoId(s))return {url:urlDoVideo(s),videoId:s,playlist:null,tipo:'video'};
+      if(listaValida(s)&&/^(?:PL|UU|LL|FL|OL|RD)/.test(s))return {url:urlDaLista(s),videoId:null,playlist:s,tipo:'playlist'};
     }
-    // um id colado sozinho também serve
-    return new RegExp('^' + ID_VIDEO + '$').test(s) ? s : null;
-  }
-
-  function idDaLista(url) {
-    var m = String(url || '').match(new RegExp('[?&]list=(' + ID_LISTA + ')'));
-    if (m) return m[1];
-    return /^(?:PL|UU|LL|FL|OL|RD)[A-Za-z0-9_-]{10,}$/.test(String(url || '').trim())
-      ? String(url).trim() : null;
-  }
-
-  function ehPlaylist(url) { return !!idDaLista(url) && !idDoVideo(url); }
-
-  function urlDoVideo(id) { id=Nomes.videoId(id);return id?'https://www.youtube.com/watch?v='+id:''; }
-  function urlDaLista(id) { return 'https://www.youtube.com/playlist?list=' + id; }
-
-  /* Uma caixa de texto com vários links, um por linha ou colados no meio de
-     uma frase. Devolve endereços únicos, na ordem em que aparecem. */
-  function acharEnderecos(texto) {
-    var s = String(texto || '');
-    var achados = [], vistos = {};
-
-    var re = /(?:https?:\/\/)?(?:www\.|m\.|music\.)?(?:youtube\.com|youtu\.be)\/[^\s<>"')\]]+/gi;
-    var m;
-    while ((m = re.exec(s))) {
-      var bruto = m[0].replace(/[.,;)]+$/, '');
-      var v = idDoVideo(bruto), l = idDaLista(bruto);
-      var chave = (v || '') + '|' + (l || '');
-      if (!v && !l) continue;
-      if (vistos[chave]) continue;
-      vistos[chave] = true;
-      achados.push({ url: bruto, videoId: v, playlist: l, tipo: v ? 'video' : 'playlist' });
+    if(!/^https?:\/\//i.test(s)){
+      if(!/^(?:youtube\.com|www\.youtube\.com|m\.youtube\.com|music\.youtube\.com|youtu\.be)\//i.test(s))return null;
+      s='https://'+s;
     }
+    var origem=s.match(/^https?:\/\/([^/?#]+)([^?#]*)/i);
+    if(!origem)return null;
+    var host=origem[1].toLowerCase();
+    if(['youtube.com','www.youtube.com','m.youtube.com','music.youtube.com','youtu.be'].indexOf(host)<0)return null;
+    try{u=new URL(s);}catch(e){return null;}
+    if(u.hostname!==host||u.username||u.password||u.port||u.pathname!==origem[2])return null;
+    var vs=u.searchParams.getAll('v'),ls=u.searchParams.getAll('list'),m;
+    if(vs.length>1||ls.length>1||ls.length&&!listaValida(ls[0]))return null;
+    l=ls[0]||null;
+    if(host==='youtu.be'){
+      m=u.pathname.match(/^\/([A-Za-z0-9_-]{11})\/?$/);if(!m)return null;v=m[1];
+    }else if(u.pathname==='/watch'){
+      if(vs.length){v=Nomes.videoId(vs[0]);if(!v)return null;}
+      else if(!l)return null;
+    }else if(u.pathname==='/playlist'){
+      if(vs.length||!l)return null;
+    }else{
+      m=u.pathname.match(/^\/(?:embed|v|shorts|live)\/([A-Za-z0-9_-]{11})\/?$/);if(!m)return null;v=m[1];
+    }
+    if(vs.length&&v!==vs[0])return null;
+    return v?{url:urlDoVideo(v),videoId:v,playlist:l,tipo:'video'}:
+      l?{url:urlDaLista(l),videoId:null,playlist:l,tipo:'playlist'}:null;
+  }
+  function idDoVideo(url){var f=analisarFonte(url,true);return f&&f.videoId||null;}
+  function idDaLista(url){var f=analisarFonte(url,true);return f&&f.playlist||null;}
+  function ehPlaylist(url){var f=analisarFonte(url,true);return !!f&&f.tipo==='playlist';}
 
-    // ids soltos, uma linha cada, quando não houve endereço nenhum
-    if (!achados.length) {
-      s.split(/[\s,]+/).forEach(function (p) {
-        var v = idDoVideo(p), l = idDaLista(p);
-        if (!v && !l) return;
-        var k = (v || '') + '|' + (l || '');
-        if (vistos[k]) return;
-        vistos[k] = true;
-        achados.push({ url: v ? urlDoVideo(v) : urlDaLista(l), videoId: v, playlist: l, tipo: v ? 'video' : 'playlist' });
-      });
+  /* Links directos, separados por espaço ou linha. Remove apenas pontuação de
+     contorno; nunca interpreta URL aninhado num endereço de outro domínio. */
+  function acharEnderecos(texto){
+    if(typeof texto!=='string')return [];
+    function limpar(t){return t.replace(/^[<("'\[]+|[>)"'\].,;:]+$/g,'');}
+    var tokens=texto.split(/\s+/).map(limpar).filter(Boolean),achados=[],vistos=new Set();
+    function guardar(a){var k=(a.videoId||'')+'|'+(a.playlist||'');if(!vistos.has(k)){vistos.add(k);achados.push(a);}}
+    tokens.forEach(function(t){var a=analisarFonte(t,false);if(a)guardar(a);});
+    // IDs soltos só quando todos os tokens são identificadores explícitos.
+    if(!achados.length){
+      var ids=texto.split(/[\s,]+/).map(limpar).filter(Boolean).map(function(t){return analisarFonte(t,true);});
+      if(ids.length&&ids.every(Boolean))ids.forEach(guardar);
     }
     return achados;
   }
@@ -6363,13 +6359,8 @@ var Tubo = (function () {
   function listaValida(id){return typeof id==='string'&&/^[A-Za-z0-9_-]{12,128}$/.test(id);}
   // Only a canonical YouTube video/playlist address, never the raw pasted URL.
   function fonteRede(url){
-    var v=linkFonte({url:url}),u;
-    if(v)return {url:v,videoId:idDoVideo(v)};
-    try{var raw=String(url||'').trim();u=new URL(/^https?:\/\//i.test(raw)?raw:'https://'+raw);}catch(e){return null;}
-    if(u.protocol!=='https:'&&u.protocol!=='http:'||u.username||u.password||u.port)return null;
-    if(['youtube.com','www.youtube.com','m.youtube.com','music.youtube.com'].indexOf(u.hostname)<0||u.pathname!=='/playlist')return null;
-    var ids=u.searchParams.getAll('list');
-    return ids.length===1&&listaValida(ids[0])?{url:urlDaLista(ids[0]),playlist:ids[0]}:null;
+    var f=analisarFonte(url,false);
+    return !f?null:f.videoId?{url:f.url,videoId:f.videoId}:{url:f.url,playlist:f.playlist};
   }
   function montarAlvo(molde,url,lang){
     if(typeof molde!=='string'||molde.length>4096||!/^https:\/\//i.test(molde)||/[\r\n\t\\]/.test(molde))return null;
@@ -6476,20 +6467,8 @@ var Tubo = (function () {
   /* ---------- Markdown final ---------- */
 
   function linkFonte(meta){
-    var raw=String(meta.url||"").trim(),u;
-    if(!raw)return "";
-    try{u=new URL(/^https?:\/\//i.test(raw)?raw:"https://"+raw);}catch(e){return "";}
-    if(!/^https?:$/.test(u.protocol)||u.username||u.password||u.port)return "";
-    var host=u.hostname.toLowerCase(),id="",m;
-    if(host==="youtu.be"){
-      m=u.pathname.match(/^\/([A-Za-z0-9_-]{11})\/?$/);if(m)id=m[1];
-    }else if(["youtube.com","www.youtube.com","m.youtube.com","music.youtube.com"].indexOf(host)>=0){
-      if(u.pathname==="/watch")id=u.searchParams.get("v")||"";
-      else{m=u.pathname.match(/^\/(?:embed|v|shorts|live)\/([A-Za-z0-9_-]{11})\/?$/);if(m)id=m[1];}
-    }
-    id=Nomes.videoId(id);
-    if(!id||(meta.videoId&&meta.videoId!==id))return "";
-    return urlDoVideo(id);
+    var f=analisarFonte(meta&&meta.url,false);
+    return !f||!f.videoId||meta.videoId&&meta.videoId!==f.videoId?'':f.url;
   }
 
   function tempoLink(url, seg) {
@@ -8185,7 +8164,7 @@ var Tubo = (function () {
     if (guardar) guardar.addEventListener('click', function () {
       var v = campo.value.trim();
       if (v && !Tubo.moldeValido(v)) {
-        aviso('Endereço inválido', 'Use HTTPS, sem credenciais no endereço nem fragmento.', true);
+        aviso('Endereço inválido', 'Use HTTPS, sem usuário/senha no endereço nem fragmento; não coloque segredos no endereço.', true);
         return;
       }
       if(!Tubo.guardarRepetidor(v)){aviso('Não foi possível guardar','O navegador bloqueou a configuração local.',true);return;} pintar();desenharLote();
@@ -8299,6 +8278,8 @@ var Tubo = (function () {
      vídeo, o canal e a duração — que é bem melhor do que adivinhar o título
      pela primeira frase da transcrição. */
   async function buscarItem(it,sinal) {
+    var fonteId=Tubo.idDoVideo(it.url);
+    if(!fonteId||it.videoId&&it.videoId!==fonteId)throw new Error('Endereço de vídeo inválido ou ambíguo; cole o link direto.');
     var dados=await Tubo.buscar(it.url,'pt',sinal);
     if(sinal.aborted||ytCancelado)throw new Error('Busca cancelada.');
     if(dados.tipo!=='video'||!dados.videoId||it.videoId&&it.videoId!==dados.videoId)throw new Error('A resposta não corresponde ao vídeo.');
@@ -8313,7 +8294,9 @@ var Tubo = (function () {
   }
 
   async function expandirPlaylist(it,sinal){
-    var dados=await Tubo.buscar(it.url||Tubo.urlDaLista(it.playlist),'pt',sinal);
+    var fonte=it.url||Tubo.urlDaLista(it.playlist);
+    if(!Tubo.ehPlaylist(fonte)||Tubo.idDaLista(fonte)!==it.playlist)throw new Error('Endereço de playlist inválido ou ambíguo; cole o link direto.');
+    var dados=await Tubo.buscar(fonte,'pt',sinal);
     if(sinal.aborted||ytCancelado)throw new Error('Busca cancelada.');
     if(dados.tipo!=='playlist'||dados.playlist!==it.playlist)throw new Error('A resposta não corresponde à playlist.');
     var jaTem=new Set(ytLote.map(function(o){return o.videoId;}));
@@ -8566,9 +8549,9 @@ var Tubo = (function () {
       var v = campo.value.trim();
       if (!v) { aviso('Cole o link do vídeo primeiro', '', true); campo.focus(); return; }
       var achados = Tubo.acharEnderecos(v);
-      if (!achados.length) { aviso('Não reconheci um link do YouTube', '', true); return; }
-      window.open(achados[0].url, '_blank', 'noopener');
-      aviso('Vídeo aberto', 'Toque na descrição, procure «Mostrar transcrição», copie tudo e volte.');
+      if (!achados.length) { aviso('Link inválido ou ambíguo','Cole o endereço direto do vídeo ou da playlist.', true); return; }
+      window.open(achados[0].url, '_blank', 'noopener,noreferrer');
+      aviso('Link enviado para abrir','Se o vídeo abriu, toque na descrição, procure «Mostrar transcrição», copie tudo e volte.');
     }
     abrir.addEventListener('click', irPara);
     campo.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); irPara(); } });
@@ -8587,12 +8570,12 @@ var Tubo = (function () {
       var achados = Tubo.acharEnderecos(v);
       if (!achados.length) {
         aviso('Não reconheci um link do YouTube',
-              'Aceita youtu.be, /watch?v=, /shorts/, /live/ e /playlist?list=.', true);
+              'Cole um link direto do YouTube (youtu.be, /watch?v=, /shorts/, /live/ ou /playlist?list=), sem IDs conflitantes.', true);
         return;
       }
-      window.open(achados[0].url, '_blank', 'noopener');
-      aviso('Vídeo aberto noutro separador',
-            'Lá, clique no favorito «🎣 Pegar do YouTube» e volte com o ficheiro.');
+      window.open(achados[0].url, '_blank', 'noopener,noreferrer');
+      aviso('Link enviado para outra aba',
+            'Se o vídeo abriu, clique no favorito «🎣 Pegar do YouTube» e volte com o ficheiro.');
     }
     abrir.addEventListener('click', irPara);
     campo.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); irPara(); } });
@@ -8627,7 +8610,7 @@ var Tubo = (function () {
               Tubo.repetidor() ? 'Use «Buscar todas pelo repetidor».' : 'Falta a legenda de cada um.');
       } else {
         aviso('Nenhum link do YouTube reconhecido',
-              'Aceita youtu.be, /watch?v=, /shorts/, /live/ e /playlist?list=.', true);
+              'Cole um link direto do YouTube (youtu.be, /watch?v=, /shorts/, /live/ ou /playlist?list=), sem IDs conflitantes.', true);
       }
     }
     add.addEventListener('click', submeter);

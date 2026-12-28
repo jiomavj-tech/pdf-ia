@@ -38,13 +38,13 @@ const root=path.resolve(__dirname,'..');
     await p.goto(url+'/pdf-ia/');await p.evaluate(()=>navigator.serviceWorker.ready);
     await p.waitForFunction(()=>navigator.serviceWorker.controller!==null);
     assert((await p.evaluate(()=>caches.keys())).includes('outro-app-v1'));
-    assert.equal(await p.locator('#versaoApp').textContent(),'60');
+    assert.equal(await p.locator('#versaoApp').textContent(),'61');
     assert(await p.locator('#batch').isHidden());assert(await p.locator('#ytBatch').isHidden());
     assert(await p.evaluate(async()=>{const cache=await caches.open('pdf-ia-ocr-r1');return (await(await cache.match('/pdf-ia/ocr/worker.min.js')).text())==='motor anterior' && !(await cache.match('/pdf-ia/ocr/private-file.pdf'));}));
     assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
     await c.setOffline(true);await p.goto(url+'/pdf-ia/?offline=1');
     assert.equal(await p.evaluate(()=>fetch('ocr/worker.min.js').then(r=>r.text())),'motor anterior');
-    assert.equal(await p.locator('#versaoApp').textContent(),'60');
+    assert.equal(await p.locator('#versaoApp').textContent(),'61');
     assert(await p.locator('#batch').isHidden());assert(await p.locator('#ytBatch').isHidden());
     await p.locator('#file').setInputFiles({name:'teste.pdf',mimeType:'application/pdf',buffer:pdf});
     await p.locator('#pages').fill('0');await p.locator('#btnConverter').click();
@@ -1114,6 +1114,21 @@ const root=path.resolve(__dirname,'..');
     assert.match(await p.locator('#ytBatchCount').textContent(),/Lote parcial/);
     assert.match(await p.locator('#ytResults').textContent(),/2 de 3/);
     await p.locator('#ytLimparLote').click();
+    // All navigation intercepted: invalid origins never open; direct input uses canonical HTTPS.
+    await p.evaluate(()=>{window.__actualOpen=window.open;window.__openCalls=[];window.open=(...args)=>{window.__openCalls.push(args);return null;};});
+    const mobileOpen=await p.locator('#ytUrlCel').isVisible(),linkInput=p.locator(mobileOpen?'#ytUrlCel':'#ytUrl'),linkOpen=p.locator(mobileOpen?'#ytAbrirCel':'#ytAbrir');
+    for(const bad of ['https://notyoutube.com/watch?v=abcdefghijk','https://www.youtube.com/watch?v=abcdefghijk&v=lmnopqrstuv','https://youtu.be/abcdefghijkZZ']){
+      await linkInput.fill(bad);await linkOpen.click();assert.equal(await p.evaluate(()=>window.__openCalls.length),0);
+    }
+    await linkInput.fill('youtube.com/watch?v=abcdefghijk&feature=NAO_ENVIAR');await linkOpen.click();
+    assert.deepEqual(await p.evaluate(()=>window.__openCalls),[['https://www.youtube.com/watch?v=abcdefghijk','_blank','noopener,noreferrer']]);
+    await p.evaluate(()=>{window.open=window.__actualOpen;delete window.__actualOpen;delete window.__openCalls;});
+    if(!(await p.locator('#ytUrl2').isVisible()))await p.locator('.yt-outras > summary').click();
+    for(const bad of ['https://example.invalid/(https://youtu.be/abcdefghijk)','https://youtu.be/abcdefghijkZZ','https://www.youtube.com/watch?v=abcdefghijk&v=lmnopqrstuv']){
+      await p.locator('#ytUrl2').fill(bad);await p.locator('#ytAdd').click();
+      assert.equal(await p.locator('#ytLista .yt-item').count(),0);
+    }
+    await p.locator('#ytUrl2').fill('');
     // Repetidor preexisting; all requests replaced with a local stub, even offline.
     await p.evaluate(()=>{
       window.__realFetch=window.fetch;window.__proxyCalls=[];window.__proxyMode='bulk';
