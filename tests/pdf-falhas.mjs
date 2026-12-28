@@ -99,3 +99,29 @@ assert(stopped.pages[0].lines.some(l=>l.text==='Cabecalho A'));
 assert(!stopped.pages[0].lines.some(l=>l.text==='Rodape A'));
 assert.match(stopped.pages[0].falhas.join(' '),/conteúdo da página não foi processada devido à interrupção/);
 console.log('Form XObjects: texto, coordenadas/escopos, repetição, rotação pontual, ciclo, matriz/recursos, limites e interrupção aprovados.');
+
+// OCR: Do realmente invocado, ordem de pintura e visibilidade conservadora.
+const {imagesPDF}=await import('./images-fixture.cjs').then(r=>r.default);
+const imagemPagina=async mode=>(await PDFText.openImages(Uint8Array.from(imagesPDF(mode)))).page(1);
+const usada=await imagemPagina('unused');
+assert.deepEqual(Array.from(usada.images,i=>i.data[0]),[30]);
+assert.equal(usada.x0,10);assert.equal(usada.y0,10);assert.equal(usada.width,290);assert.equal(usada.height,290);
+const ordem=await imagemPagina('ordered');
+assert.deepEqual(Array.from(ordem.images,i=>i.data[0]),[30,255,30,90]);
+assert.equal(ordem.images[1].width,1); // imagem de 1 pixel pode cobrir página
+assert.deepEqual(Array.from(ordem.images[3].ctm),[40,0,0,40,120,130]);
+assert.deepEqual(JSON.parse(JSON.stringify(ordem.images[3].clips)),[[[110,120],[210,120],[210,220],[110,220]]]);
+const recorte=await imagemPagina('clip');
+assert.deepEqual(JSON.parse(JSON.stringify(recorte.images[0].clips)),[[[20,20],[60,20],[60,60],[20,60]]]);
+assert.equal((await imagemPagina('offcrop')).images.length,0);
+assert.equal((await imagemPagina('alpha0')).images.length,0);
+assert.deepEqual(Array.from((await imagemPagina('alphaReset')).images,i=>i.data[0]),[30]);
+for(const [modo,motivo] of [
+ ['vector',/pintura vetorial posterior/],['unknownclip',/visibilidade\/recorte/],['layer',/visibilidade\/recorte/],
+ ['mask',/máscara\/transparência/],['cycle',/ciclo de formulário/],['badmatrix',/matriz de formulário inválida/],
+ ['limit',/limite de 64 imagens/],['annotation',/anotação\/tarja/],['missing',/XObject invocado não localizado/],['inline',/imagem inline/]
+]){
+ const p=await imagemPagina(modo);
+ assert(p.ocrBloqueado,modo);assert.equal(p.images.length,0,modo);assert.match(p.avisos.join(' '),motivo);
+}
+console.log('OCR imagens: Do usado, ordem/repetição, 1px, Form/BBox, CropBox, opacidade zero e bloqueios seguros aprovados.');
