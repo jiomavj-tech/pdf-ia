@@ -859,7 +859,7 @@
     <p>O leitor de PDF e o de legendas estão embutidos neste arquivo: PDFs e transcrições coladas nunca saem do seu computador, e tudo funciona em modo avião. Há duas exceções, ambas opcionais e ambas desligadas de origem: o repetidor do separador profissional, e o leitor de páginas escaneadas, que da primeira vez baixa ~5&nbsp;MB deste mesmo site. Nem um nem outro envia o que você abriu — e enquanto não os ligar, não há requisição de rede nenhuma.</p>
     <p>A estimativa de tokens usa a média de ~4 caracteres por token, para comparar tamanhos. PDFs escaneados não têm texto embutido: para esses, ligue «Ler páginas escaneadas» nas opções.</p>
     <p class="direitos">© 2026 Jeovani · Todos os direitos reservados. Usar é livre; copiar, redistribuir, hospedar ou vender exige autorização.
-      <span class="versao">versão <b id="versaoApp">21</b><span id="versaoEstado"></span></span></p>
+      <span class="versao">versão <b id="versaoApp">22</b><span id="versaoEstado"></span></span></p>
   </footer>
 
   <div class="avisos" id="avisos" role="status" aria-live="polite" aria-atomic="false"></div>
@@ -2779,6 +2779,7 @@ var MakeZip = (function () {
 
   async function makeZip(entries, onProgress) {
     entries = uniqueNames(entries);
+    if(entries.length>=65535) throw new Error("ZIP de saída excede 65.534 itens; divida o lote.");
     var enc = new TextEncoder();
     var stamp = dosDateTime(new Date());
     var chunks = [], central = [], offset = 0;
@@ -2786,6 +2787,7 @@ var MakeZip = (function () {
     for (var i = 0; i < entries.length; i++) {
       if (onProgress) onProgress(i, entries.length, entries[i].name);
       var nameBytes = enc.encode(entries[i].name);
+      if(nameBytes.length>65535) throw new Error("Nome de arquivo comprido demais.");
       var raw = enc.encode(entries[i].text);
       var crc = crc32(raw);
       var rawLen = raw.length;
@@ -2827,9 +2829,11 @@ var MakeZip = (function () {
       central.push(cen);
 
       offset += local.length + packed.data.length;
+      if(offset>=0xffffffff) throw new Error("ZIP de saída grande demais; divida o lote.");
     }
 
     var centralSize = central.reduce(function (n, c) { return n + c.length; }, 0);
+    if(offset+centralSize>=0xffffffff) throw new Error("ZIP de saída grande demais; divida o lote.");
     var end = new Uint8Array(22);
     var ev = new DataView(end.buffer);
     ev.setUint32(0, 0x06054b50, true);
@@ -2853,10 +2857,24 @@ var ReadZip = (function () {
   function u16(v, o) { return v.getUint16(o, true); }
   function u32(v, o) { return v.getUint32(o, true); }
 
-  async function inflateRaw(bytes) {
-    var ds = new DecompressionStream("deflate-raw");
-    var buf = await new Response(new Blob([bytes]).stream().pipeThrough(ds)).arrayBuffer();
-    return new Uint8Array(buf);
+  var MAX_PDF = 256 * 1024 * 1024;
+  var MAX_LOTE = 512 * 1024 * 1024;
+  async function inflateRaw(bytes, max) {
+    var leitor = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate-raw")).getReader();
+    var partes=[], total=0;
+    try {
+      while(true){
+        var r=await leitor.read();
+        if(r.done) break;
+        total+=r.value.length;
+        if(total>max) throw new Error("tamanho descomprimido excede o declarado");
+        partes.push(r.value);
+      }
+      var out=new Uint8Array(total), pos=0;
+      partes.forEach(function(p){out.set(p,pos);pos+=p.length;});
+      return out;
+    }catch(e){ await leitor.cancel().catch(function(){}); throw e; }
+    finally{ leitor.releaseLock(); }
   }
 
   // Procura o End Of Central Directory a partir do fim do ficheiro.
@@ -2864,7 +2882,8 @@ var ReadZip = (function () {
     var max = Math.min(bytes.length, 66000);           // comentário cabe em 64 KB
     for (var i = bytes.length - 22; i >= bytes.length - max && i >= 0; i--) {
       if (bytes[i] === 0x50 && bytes[i + 1] === 0x4b &&
-          bytes[i + 2] === 0x05 && bytes[i + 3] === 0x06) return i;
+          bytes[i + 2] === 0x05 && bytes[i + 3] === 0x06 &&
+          i + 22 + bytes[i+20] + 256*bytes[i+21] === bytes.length) return i;
     }
     return -1;
   }
@@ -2874,8 +2893,10 @@ var ReadZip = (function () {
     var p = start, out = {};
     while (p + 4 <= start + len) {
       var id = u16(view, p), size = u16(view, p + 2);
+      if(p+4+size>start+len) throw new Error("extra field ZIP inválido");
       if (id === 0x0001) {
         var q = p + 4;
+        if ((need.size+need.packed+need.offset)*8>size) throw new Error("extra field ZIP64 incompleto");
         if (need.size)   { out.size   = Number(view.getBigUint64(q, true)); q += 8; }
         if (need.packed) { out.packed = Number(view.getBigUint64(q, true)); q += 8; }
         if (need.offset) { out.offset = Number(view.getBigUint64(q, true)); q += 8; }
@@ -2906,6 +2927,7 @@ var ReadZip = (function () {
     var eocd = findEOCD(bytes);
     if (eocd < 0) throw new Error("Não parece ser um arquivo ZIP válido.");
 
+    if(u16(view,eocd+4)!==0 || u16(view,eocd+6)!==0) throw new Error("ZIP dividido em discos não é suportado.");
     var total = u16(view, eocd + 10);
     var cdOff = u32(view, eocd + 16);
 
@@ -2914,16 +2936,17 @@ var ReadZip = (function () {
       var loc = eocd - 20;
       if (loc >= 0 && u32(view, loc) === 0x07064b50) {
         var z64 = Number(view.getBigUint64(loc + 8, true));
-        if (u32(view, z64) === 0x06064b50) {
+        if (Number.isSafeInteger(z64) && z64>=0 && z64+56<=bytes.length && u32(view, z64) === 0x06064b50) {
           total = Number(view.getBigUint64(z64 + 32, true));
           cdOff = Number(view.getBigUint64(z64 + 48, true));
         }
       }
     }
 
+    if(!Number.isSafeInteger(total)||total>100000||!Number.isSafeInteger(cdOff)||cdOff<0||cdOff>eocd) throw new Error("catálogo ZIP inválido ou grande demais");
     var itens = [], p = cdOff;
-    for (var i = 0; i < total && p + 46 <= bytes.length; i++) {
-      if (u32(view, p) !== 0x02014b50) break;
+    for (var i = 0; i < total; i++) {
+      if (p+46>eocd || u32(view, p) !== 0x02014b50) throw new Error("catálogo ZIP truncado ou inválido");
       var flag    = u16(view, p + 8),
           metodo  = u16(view, p + 10),
           packed  = u32(view, p + 20),
@@ -2933,6 +2956,7 @@ var ReadZip = (function () {
           cLen    = u16(view, p + 32),
           offset  = u32(view, p + 42);
 
+      if(p+46+nLen+eLen+cLen>eocd) throw new Error("entrada de catálogo ZIP truncada");
       var nome = decodeName(bytes.subarray(p + 46, p + 46 + nLen), (flag & 0x800) !== 0);
 
       if (size === 0xffffffff || packed === 0xffffffff || offset === 0xffffffff) {
@@ -2947,7 +2971,7 @@ var ReadZip = (function () {
       }
 
       itens.push({ nome: nome, metodo: metodo, packed: packed, size: size,
-                   offset: offset, cifrado: (flag & 0x1) !== 0 });
+                   offset: offset, crc: u32(view,p+16), cifrado: (flag & 0x1) !== 0 });
       p += 46 + nLen + eLen + cLen;
     }
     return itens;
@@ -2956,31 +2980,42 @@ var ReadZip = (function () {
   async function extrair(bytes, item) {
     var view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     var lh = item.offset;
-    if (u32(view, lh) !== 0x04034b50) throw new Error("cabeçalho local inválido");
+    if(!Number.isSafeInteger(lh)||lh<0||lh+30>bytes.length||u32(view, lh)!==0x04034b50) throw new Error("cabeçalho local inválido");
+    if(item.cifrado || (u16(view,lh+6)&1)) throw new Error("protegido por senha");
+    if(u16(view,lh+8)!==item.metodo) throw new Error("método divergente no cabeçalho local");
+    if(!Number.isSafeInteger(item.size)||item.size<0||item.size>MAX_PDF) throw new Error("PDF compactado excede 256 MB; extraia-o separadamente");
     var nLen = u16(view, lh + 26), eLen = u16(view, lh + 28);
     var ini = lh + 30 + nLen + eLen;
-    var cru = bytes.subarray(ini, ini + item.packed);
-    if (item.metodo === 0) return cru.slice();
-    if (item.metodo === 8) return await inflateRaw(cru);
-    throw new Error("método de compressão " + item.metodo + " não suportado");
+    if(!Number.isSafeInteger(item.packed)||item.packed<0||ini+item.packed>bytes.length) throw new Error("dados ZIP truncados");
+    var cru = bytes.subarray(ini, ini + item.packed), dados;
+    if (item.metodo === 0) {
+      if(cru.length!==item.size) throw new Error("tamanho divergente");
+      dados=cru.slice();
+    }else if (item.metodo === 8) dados=await inflateRaw(cru,item.size);
+    else throw new Error("método de compressão " + item.metodo + " não suportado");
+    if(dados.length!==item.size || MakeZip._crc32(dados)!==item.crc) throw new Error("arquivo ZIP corrompido (tamanho ou CRC inválido)");
+    return dados;
   }
 
   // Devolve objetos File, prontos para o mesmo caminho dos PDFs soltos.
   async function pdfsDoZip(bytes, onProgress) {
-    var itens = listar(bytes).filter(function (it) {
+    var todos = listar(bytes);
+    var itens = todos.filter(function (it) {
       return !ehLixo(it.nome) && /\.pdf$/i.test(it.nome);
     });
     itens.sort(function (a, b) {
       return a.nome.localeCompare(b.nome, "pt", { numeric: true, sensitivity: "base" });
     });
 
-    var saida = [], problemas = [];
+    var saida = [], problemas = [], peso=0;
     for (var i = 0; i < itens.length; i++) {
       var it = itens[i];
       if (onProgress) onProgress(i, itens.length, it.nome.split("/").pop());
       if (it.cifrado) { problemas.push(it.nome + " (protegido por senha)"); continue; }
       try {
+        if(peso+it.size>MAX_LOTE) throw new Error("limite de 512 MB extraídos por ZIP; divida o lote");
         var dados = await extrair(bytes, it);
+        peso+=dados.length;
         var arquivo=new File([dados], it.nome.split("/").pop(), { type: "application/pdf" });
         arquivo.origemZip=it.nome;
         saida.push(arquivo);
@@ -2989,7 +3024,7 @@ var ReadZip = (function () {
       }
       await new Promise(function (r) { setTimeout(r, 0); });
     }
-    return { arquivos: saida, problemas: problemas, totalNoZip: listar(bytes).length };
+    return { arquivos: saida, problemas: problemas, totalNoZip: todos.length };
   }
 
   return { listar: listar, extrair: extrair, pdfsDoZip: pdfsDoZip };
@@ -5353,6 +5388,7 @@ var Tubo = (function () {
       progText.textContent='Abrindo '+f.name+'…';
       await new Promise(function(r){setTimeout(r,0);});
       try{
+        if(f.size>512*1024*1024) throw new Error('ZIP excede 512 MB; separe-o em arquivos menores.');
         var zb=new Uint8Array(await f.arrayBuffer());
         var r=await ReadZip.pdfsDoZip(zb,function(feito,total,nome){
           progText.textContent='Tirando do zip: '+nome+' ('+(feito+1)+'/'+total+')';

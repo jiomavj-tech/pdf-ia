@@ -416,3 +416,7 @@ A atualização remove apenas caches antigas do PDF → IA, preservando caches d
 ### Intervalos e arquivos homónimos (v21)
 
 Intervalos inválidos são recusados antes de converter; quando nenhuma página pedida existe, o cartão explica o erro. Intervalos parcialmente disponíveis são sinalizados. Arquivos com o mesmo nome e tamanho não são excluídos automaticamente, pois podem ser documentos diferentes; o caminho na pasta/ZIP ajuda a identificar. Nomes repetidos no ZIP de saída recebem sufixos.
+
+### Integridade dos ZIPs e OCR entre atualizações (v22)
+
+A extração confere tamanho declarado, CRC, catálogo e cabeçalhos; arquivos truncados/corrompidos são sinalizados por item. Por segurança de memória, ZIPs e total extraído por ZIP têm teto de 512 MB, e cada PDF dentro do ZIP de 256 MB; use lotes menores ou PDFs soltos se necessário. Os recursos OCR conhecidos permanecem em cache própria ao atualizar a interface, sem baixar outra vez. O motor/modelo têm versão própria no service worker e devem mudar quando os arquivos OCR mudarem.

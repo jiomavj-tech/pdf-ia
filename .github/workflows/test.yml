@@ -12,7 +12,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: node --check sw.js && node tests/cache.mjs
+      - run: node --check sw.js && node tests/cache.mjs && node tests/zip.mjs
       - run: npm install --no-save --no-package-lock playwright@1.51.1
       - run: npx playwright install --with-deps chromium
       - run: node tests/browser.cjs
