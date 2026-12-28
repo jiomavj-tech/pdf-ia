@@ -866,7 +866,7 @@
     <p>O leitor de PDF e o de legendas estão embutidos neste arquivo: PDFs e transcrições coladas nunca saem do seu computador, e tudo funciona em modo avião. Há duas exceções, ambas opcionais e ambas desligadas de origem: o repetidor do separador profissional, e o leitor de páginas escaneadas, que da primeira vez baixa ~5&nbsp;MB deste mesmo site. Nem um nem outro envia o que você abriu — e enquanto não os ligar, não há requisição de rede nenhuma.</p>
     <p>A estimativa de tokens usa a média de ~4 caracteres por token, para comparar tamanhos. PDFs escaneados não têm texto embutido: para esses, ligue «Ler páginas escaneadas» nas opções.</p>
     <p class="direitos">© 2026 Jeovani · Todos os direitos reservados. Usar é livre; copiar, redistribuir, hospedar ou vender exige autorização.
-      <span class="versao">versão <b id="versaoApp">23</b><span id="versaoEstado"></span></span></p>
+      <span class="versao">versão <b id="versaoApp">24</b><span id="versaoEstado"></span></span></p>
   </footer>
 
   <div class="avisos" id="avisos" role="status" aria-live="polite" aria-atomic="false"></div>
@@ -3436,7 +3436,10 @@ var OCR = (function () {
        explicação. */
     var pecas = [], falhas = [];
     for (var k = 0; k < pagina.images.length; k++) {
-      if (opcoes.cancelado && opcoes.cancelado()) return [];
+      if (opcoes.cancelado && opcoes.cancelado()) {
+        pecas.forEach(function(p){if(p.bitmap.close)p.bitmap.close();});
+        return [];
+      }
       try {
         var bm = await paraBitmap(pagina.images[k]);
         pecas.push({ bitmap: bm, ctm: pagina.images[k].ctm });
@@ -5327,6 +5330,11 @@ var Tubo = (function () {
         'O reconhecimento erra, sobretudo em letra decorativa e texto sobre fotografia: '+
         'confira antes de confiar no resultado.';
       el.appendChild(okOcr);
+      if(res.pages.some(function(p){return p.ocrMista;})){
+        var mista=document.createElement('p');mista.className='flag';
+        mista.textContent='Página mista: texto embutido preservado e OCR acrescentado. Confira a ordem de leitura.';
+        el.appendChild(mista);
+      }
     }
     if(ocrInfo && ocrInfo.erro){
       var erroOcr=document.createElement('p'); erroOcr.className='flag err';
@@ -5586,7 +5594,14 @@ var Tubo = (function () {
           };})(quantos)
         });
         if(itens.length){
-          res.pages[idx].lines=PDFText.assemble(itens);
+          var embutidas=res.pages[idx].lines, lidas=PDFText.assemble(itens);
+          // Uma página mista pode ter um pequeno texto nativo (número de
+          // protocolo, assinatura, etiqueta). O OCR das imagens não o lê.
+          // Preservar o original; suprimir apenas linhas OCR idênticas.
+          var chave=function(l){return l.text.trim().replace(/\s+/g,' ').toLowerCase();};
+          var existentes=new Set(embutidas.map(chave));
+          res.pages[idx].lines=embutidas.concat(lidas.filter(function(l){return !existentes.has(chave(l));}));
+          if(embutidas.length) res.pages[idx].ocrMista=true;
           res.pages[idx].ocr=true;
           feitas++;
         }

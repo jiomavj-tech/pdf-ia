@@ -1,0 +1,79 @@
+const {chromium}=require('playwright');
+const fs=require('node:fs'),http=require('node:http'),path=require('node:path'),assert=require('node:assert/strict');
+const root=path.resolve(__dirname,'..');
+function scanPDF(jpeg,mixed){
+  const stream=Buffer.from('q 450 0 0 225 35 100 cm /Im0 Do Q\n'+(mixed?'BT /F1 16 Tf 40 365 Td (PROTOCOLO 123) Tj ET\n':''));
+  const objects=[
+    Buffer.from('<< /Type /Catalog /Pages 2 0 R >>'),
+    Buffer.from('<< /Type /Pages /Kids [3 0 R] /Count 1 >>'),
+    Buffer.from('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 520 420] /Resources << /XObject << /Im0 5 0 R >> /Font << /F1 6 0 R >> >> /Contents 4 0 R >>'),
+    Buffer.concat([Buffer.from('<< /Length '+stream.length+' >>\nstream\n'),stream,Buffer.from('endstream')]),
+    Buffer.concat([Buffer.from('<< /Type /XObject /Subtype /Image /Width 1200 /Height 600 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length '+jpeg.length+' >>\nstream\n'),jpeg,Buffer.from('\nendstream')]),
+    Buffer.from('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>')
+  ];
+  let chunks=[Buffer.from('%PDF-1.4\n')],offset=chunks[0].length,locations=[0];
+  for(let i=0;i<objects.length;i++){
+    locations.push(offset);const obj=Buffer.concat([Buffer.from((i+1)+' 0 obj\n'),objects[i],Buffer.from('\nendobj\n')]);
+    chunks.push(obj);offset+=obj.length;
+  }
+  chunks.push(Buffer.from('xref\n0 '+locations.length+'\n0000000000 65535 f \n'+locations.slice(1).map(n=>String(n).padStart(10,'0')+' 00000 n \n').join('')+'trailer\n<< /Size '+locations.length+' /Root 1 0 R >>\nstartxref\n'+offset+'\n%%EOF\n'));
+  return Buffer.concat(chunks);
+}
+(async()=>{
+ const requests=[];let servidorOffline=false;
+ const server=http.createServer((req,res)=>{
+   requests.push({method:req.method,url:req.url,offline:servidorOffline});
+   if(servidorOffline){res.writeHead(503);res.end('offline');return;}
+   const p=new URL(req.url,'http://localhost').pathname;
+   if(!p.startsWith('/pdf-ia/')){res.writeHead(404);res.end();return;}
+   const f=path.join(root,p.slice('/pdf-ia/'.length)||'index.html');
+   if(!fs.existsSync(f)||!fs.statSync(f).isFile()){res.writeHead(404);res.end();return}
+   res.setHeader('content-type',f.endsWith('.html')?'text/html':f.endsWith('.js')?'application/javascript':f.endsWith('.webmanifest')?'application/manifest+json':'application/octet-stream');
+   res.end(fs.readFileSync(f));
+ });
+ await new Promise(r=>server.listen(0,'127.0.0.1',r));const url='http://127.0.0.1:'+server.address().port;
+ let b;try{
+   b=await chromium.launch({executablePath:process.env.CHROMIUM_PATH,args:['--no-sandbox']});
+   const c=await b.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+   const externos=[];
+   await c.route('**/*',route=>{const u=route.request().url();if(!u.startsWith(url)&&!u.startsWith('blob:')&&!u.startsWith('data:')){externos.push(u);return route.abort()}return route.continue()});
+   const p=await c.newPage();await p.goto(url+'/pdf-ia/');await p.evaluate(()=>navigator.serviceWorker.ready);
+   await p.waitForFunction(()=>navigator.serviceWorker.controller!==null);
+   const b64=await p.evaluate(()=>{
+      const canvas=document.createElement('canvas');canvas.width=1200;canvas.height=600;
+      const ctx=canvas.getContext('2d');ctx.fillStyle='white';ctx.fillRect(0,0,1200,600);ctx.fillStyle='black';ctx.font='48px Arial';
+      ctx.fillText('Documento de teste digitalizado',70,125);
+      ctx.fillText('Reconhecimento de texto local',70,220);
+      ctx.fillText('Material fictício sem dados pessoais',70,315);
+      return canvas.toDataURL('image/jpeg',0.98).split(',')[1];
+   });
+   const jpeg=Buffer.from(b64,'base64'), pure=scanPDF(jpeg,false), mixed=scanPDF(jpeg,true);
+   assert(!requests.some(r=>r.url.includes('/ocr/')),'OCR must be lazy');
+   async function convert(buffer,name){
+     await p.locator('#file').setInputFiles({name,mimeType:'application/pdf',buffer});
+     await p.locator('#optOcr').check();
+     await p.locator('#btnConverter').click();
+     await p.locator('#results article pre').first().waitFor({timeout:120000});
+     const text=await p.locator('#results').textContent();
+     console.log('OCR resultado:',text.slice(0,480));
+     assert.match(text,/Documento de teste digitalizado/i);
+     assert.match(text,/Reconhecimento de texto local/i);
+     assert.match(text,/página\(s\) sem texto foram lidas por OCR/);
+   }
+   await convert(pure,'imagem-ficticia.pdf');
+   await p.waitForFunction(()=>document.querySelector('#progress').hidden);
+   const assetCount=await p.evaluate(async()=>(await(await caches.open('pdf-ia-ocr-r1')).keys()).length);
+   assert(assetCount>=3,'motor OCR cacheado');
+   assert(!requests.some(r=>r.method!=='GET'),'nenhum upload');
+   assert.deepEqual(externos,[]);
+   const before=requests.length;servidorOffline=true;
+   await c.setOffline(true);await p.reload();
+   await convert(mixed,'misto-ficticio.pdf');
+   assert.match(await p.locator('#results').textContent(),/PROTOCOLO 123/);
+   assert.match(await p.locator('#results').textContent(),/texto embutido preservado/);
+   const novas=requests.slice(before);console.log('Pedidos após desligar servidor:',novas);
+   assert(novas.every(r=>r.offline),'servidor incapaz de servir recursos');
+   assert(!novas.some(r=>r.url.includes('/ocr/')),'nenhum recurso OCR solicitado da rede offline');
+   console.log('OCR real de PDF imagem e página mista, online local e offline após reload aprovados.');
+ }finally{if(b)await b.close();server.close()}
+})().catch(e=>{console.error(e);process.exitCode=1});
