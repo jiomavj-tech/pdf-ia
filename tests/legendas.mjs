@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
-const ctx=vm.createContext({console});
+const ctx=vm.createContext({console,URL});
 vm.runInContext(html.slice(html.indexOf('var Legendas ='),html.indexOf('/* pescaria.js')),ctx);
 const {Legendas:L,LimparFala:C}=ctx;
 const exemplos=[
@@ -23,6 +23,7 @@ const pesca=C.processar([{ini:null,fim:null,texto:'Deixa o like e amarra o anzol
 assert.match(pesca.paragrafos[0].texto,/amarra o anzol/i);assert(!pesca.paragrafos[0].texto.includes('like'));
 console.log('Legendas SRT/VTT/SBV/TTML/JSON3, unidade de tempo, perfil geral e limpeza Pesca aprovados.');
 
+vm.runInContext(html.slice(html.indexOf('var MarkdownLiteral='),html.indexOf('var ToMarkdown =')),ctx);
 vm.runInContext(html.slice(html.indexOf('var Nomes ='),html.indexOf('var MakeZip =')),ctx);
 vm.runInContext(html.slice(html.indexOf('var Pescaria ='),html.indexOf('</script>',html.indexOf('var Tubo ='))),ctx);
 const {Nomes:N,Pescaria:P,Tubo:T}=ctx;
