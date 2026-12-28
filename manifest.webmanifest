@@ -1,7 +1,7 @@
 {
   "name": "PDF → IA",
   "short_name": "PDF → IA",
-  "description": "Converte PDF em texto ou Markdown para enviar a uma IA. Funciona offline: nenhum arquivo sai do aparelho.",
+  "description": "Converte PDF em texto ou Markdown para enviar a uma IA. Conversão local, sem upload dos documentos.",
   "lang": "pt-BR",
   "dir": "ltr",
   "start_url": "./",
