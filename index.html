@@ -928,9 +928,9 @@
 
   <footer>
     <p>O leitor de PDF e o de legendas estão embutidos neste arquivo: PDFs e transcrições coladas nunca saem do seu computador, e tudo funciona em modo avião. Há duas exceções, ambas opcionais e ambas desligadas de origem: o repetidor do separador profissional, e o leitor de páginas escaneadas, que da primeira vez baixa ~5&nbsp;MB deste mesmo site. Nem um nem outro envia o que você abriu — e enquanto não os ligar, não há requisição de rede nenhuma.</p>
-    <p>No .md, endereços e marcação do texto extraído ficam literais; somente os links da fonte YouTube reconhecida são clicáveis. O .txt mantém o texto extraído. PDFs protegidos só são convertidos se a abertura por usuário e a permissão geral de extração estiverem confirmadas; OCR não contorna restrições. Só a árvore de páginas da referência cruzada atual é lida; PDFs com índice atual incerto devem ser exportados novamente por quem tem autorização. Páginas com anotação explícita de ocultação (/Redact), uso de camada opcional ou CropBox reduzido com visibilidade do texto não confirmada são omitidas; isso não verifica se um PDF está anonimizado. Renderizadores externos podem interpretar Markdown de outras formas. A estimativa de tokens usa a média de ~4 caracteres por token; linhas Markdown com marcação literal protegida podem gerar blocos acima do alvo. PDFs escaneados não têm texto embutido: para esses, ligue «Ler páginas escaneadas» nas opções.</p>
+    <p>No .md, endereços e marcação do texto extraído ficam literais; somente os links da fonte YouTube reconhecida são clicáveis. O .txt mantém o texto extraído. PDFs protegidos só são convertidos se a abertura por usuário e a permissão geral de extração estiverem confirmadas; OCR não contorna restrições. Só a árvore de páginas da referência cruzada atual é lida; PDFs com índice atual incerto devem ser exportados novamente por quem tem autorização. Páginas com anotação explícita de ocultação (/Redact), uso de camada opcional, CropBox reduzido ou texto usado como recorte (Tr 7) com visibilidade não confirmada são omitidas; isso não verifica se um PDF está anonimizado. Renderizadores externos podem interpretar Markdown de outras formas. A estimativa de tokens usa a média de ~4 caracteres por token; linhas Markdown com marcação literal protegida podem gerar blocos acima do alvo. PDFs escaneados não têm texto embutido: para esses, ligue «Ler páginas escaneadas» nas opções.</p>
     <p class="direitos">© 2026 Jeovani · Todos os direitos reservados. Usar é livre; copiar, redistribuir, hospedar ou vender exige autorização.
-      <span class="versao">versão <b id="versaoApp">63</b><span id="versaoEstado"></span></span></p>
+      <span class="versao">versão <b id="versaoApp">64</b><span id="versaoEstado"></span></span></p>
   </footer>
 
   <div class="avisos" id="avisos" role="status" aria-live="polite" aria-atomic="false"></div>
@@ -1948,7 +1948,7 @@ var PDFText = (function () {
      Entra também em XObjects de formulário, porque há geradores que embrulham
      o digitalizado num formulário em vez de o desenhar direto. */
   Doc.prototype.pageImages=async function(pg,limite,medida,fontePre){
-    var self=this,achadas=[],falhas=new Set(),ativos=new Set(),forms=0,bytes=0,events=0,bloqueado=false,camadasBloqueada=false;
+    var self=this,achadas=[],falhas=new Set(),ativos=new Set(),forms=0,bytes=0,events=0,bloqueado=false,camadasBloqueada=false,textoRecorteBloqueado=false;
     var bounds=[medida.x0,medida.y0,medida.x0+medida.width,medida.y0+medida.height];
     function falha(t){falhas.add(t);bloqueado=true;}
     function numaPagina(poly,clips){
@@ -1960,6 +1960,7 @@ var PDFText = (function () {
       if(bloqueado)return;
       var scan=scanPlacements(conteudo,self,resDict,estado);
       if(scan.camadasBloqueada){camadasBloqueada=true;falha(CAMADAS_AVISO);return;}
+      if(scan.textoRecorteBloqueado){textoRecorteBloqueado=true;falha(TEXTO_RECORTE_AVISO);return;}
       if(scan.erro){falha(scan.erro);return;}
       events+=scan.eventos.length;if(events>32768){falha('OCR não aplicado: limite total de eventos gráficos por página.');return;}
       var xo=resDict?self.get(resDict,"XObject"):null;
@@ -2020,7 +2021,8 @@ var PDFText = (function () {
           bytes+=dados.length;
           ativos.add(rec);
           try{await varrer(isDict(fres)?fres.__d:resDict,toLatin1(dados),{
-            ctm:ctm,clips:e.clips.concat([clipForm]),ca:e.ca,CA:e.CA,inseguro:false
+            ctm:ctm,clips:e.clips.concat([clipForm]),ca:e.ca,CA:e.CA,inseguro:false,
+            modoTexto:e.modoTexto,fonteTexto:e.fonteTexto
           },depth+1);}finally{ativos.delete(rec);}
         }else{falha("OCR não aplicado: XObject invocado de subtipo não suportado.");break;}
       }
@@ -2038,7 +2040,7 @@ var PDFText = (function () {
         falha("OCR não aplicado: anotação/tarja de aparência não renderizada pode ocultar imagem.");break;
       }
     }
-    return {achadas:bloqueado?[]:achadas,falhas:Array.from(falhas),bloqueado:bloqueado,camadasBloqueada:camadasBloqueada};
+    return {achadas:bloqueado?[]:achadas,falhas:Array.from(falhas),bloqueado:bloqueado,camadasBloqueada:camadasBloqueada,textoRecorteBloqueado:textoRecorteBloqueado};
   };
 
   // Só fluxo integralmente legível prova a ordem e presença dos Do.
@@ -2477,6 +2479,41 @@ var PDFText = (function () {
     var b=[Math.min(r[0],r[2]),Math.min(r[1],r[3]),Math.max(r[0],r[2]),Math.max(r[1],r[3])];
     return b[2]>b[0]&&b[3]>b[1]?b:null;
   }
+  // PDF 32000-1 §9.3.6 / Table 106: Type3 glyphs are exceptional;
+  // mode 7 does not change their rendering. Require a structural proof of
+  // the actual simple-font code -> glyph stream (Table 112), not a name guess.
+  // Do not execute/decode CharProcs or claim the resulting marks are visible.
+  function mapaTipo3Recorte(doc,d){
+    if(!d||!isName(doc.get(d,"Subtype"),"Type3"))return null;
+    var cp=doc.get(d,"CharProcs"),enc=doc.get(d,"Encoding"),bbox=doc.get(d,"FontBBox"),fm=doc.get(d,"FontMatrix"),
+      a=doc.get(d,"FirstChar"),b=doc.get(d,"LastChar"),ws=doc.get(d,"Widths");
+    if(!isDict(cp)||!isDict(enc)||!Number.isInteger(a)||!Number.isInteger(b)||a<0||b<a||b>255||!Array.isArray(ws)||ws.length!==b-a+1)return null;
+    bbox=Array.isArray(bbox)?bbox.map(function(v){return doc.resolve(v);}):null;
+    fm=Array.isArray(fm)?fm.map(function(v){return doc.resolve(v);}):null;
+    if(!retanguloValido(bbox)||bbox[0]>bbox[2]||bbox[1]>bbox[3]||!matrizValida(fm))return null;
+    var det=fm[0]*fm[3]-fm[1]*fm[2];
+    if(!isFinite(det)||det===0||ws.some(function(v){v=doc.resolve(v);return typeof v!=="number"||!isFinite(v);}))return null;
+    var diffs=doc.get(enc.__d,"Differences");if(!Array.isArray(diffs)||!diffs.length||diffs.length>512)return null;
+    var mapa=Object.create(null),vistos=new Set(),codigo=-1,n=0,pendente=false;
+    for(var i=0;i<diffs.length;i++){
+      var v=doc.resolve(diffs[i]);
+      if(Number.isInteger(v)&&v>=0&&v<=255){if(pendente)return null;codigo=v;pendente=true;continue;}
+      if(!isName(v)||codigo<0||codigo>255||vistos.has(codigo))return null;
+      pendente=false;vistos.add(codigo);
+      if(codigo>=a&&codigo<=b&&Object.prototype.hasOwnProperty.call(cp.__d,v.__n)){
+        var rec=doc.record(cp.__d[v.__n]),len=rec&&doc.get(rec.dict,"Length");
+        if(rec&&rec.streamStart>=0&&Number.isSafeInteger(len)&&len>0){mapa[codigo]=true;n++;}
+      }
+      codigo++;
+    }
+    return n&&!pendente?mapa:null;
+  }
+  function tipo3RecorteConfirma(mapa,raw){
+    if(!mapa)return false;
+    for(var i=0;i<raw.length;i++)if(mapa[raw.charCodeAt(i)&255]!==true)return false;
+    return true;
+  }
+
   Doc.prototype.buildFont = async function (fdict) {
     var f = { two: false, map: null, diff: null, widths: {}, dw: 500, base: "" };
     if (!fdict) return f;
@@ -2484,6 +2521,7 @@ var PDFText = (function () {
     var base = this.get(fdict, "BaseFont");
     f.base = isName(base) ? base.__n : "";
     var isType0 = isName(sub, "Type0");f.tipo0=isType0;f.tipo3=isName(sub,"Type3");
+    if(f.tipo3)f.tipo3Recorte=mapaTipo3Recorte(this,fdict);
 
     var tu = this.record(fdict.ToUnicode);
     if (tu) {
@@ -2707,6 +2745,7 @@ var PDFText = (function () {
   // Um CropBox reduzido pode conservar dados que não aparecem no documento.
   // Não reinterpretar conteúdo fora de seus limites como texto legível.
   var RECORTE_AVISO="Página omitida: há CropBox explícito reduzido ou inválido e a extensão do texto dentro da área visível não pôde ser confirmada por métricas e geometria declaradas. Texto e OCR não extraídos. Utilize cópia autorizada com recorte efetivamente aplicado e conferido.";
+  var TEXTO_RECORTE_AVISO="Página omitida: texto usado como recorte (Tr 7), sem pintura própria ou visibilidade confirmada. Texto e OCR não extraídos. Utilize cópia autorizada com aparência visível incorporada e conferida.";
   function recortePaginaTexto(doc,pg,orientacao){
     var raw=pg.dict.CropBox!==undefined?pg.dict.CropBox:pg.inh.CropBox;
     if(raw===undefined)return {};
@@ -2820,9 +2859,21 @@ var PDFText = (function () {
   // Recortes retangulares são reproduzidos. Visibilidade incerta não é OCR.
   function scanPlacements(content,doc,resDict,initial){
     var lex=new Lexer(content,0),pilha=[],stack=[],eventos=[],guard=0;
-    var state={ctm:initial.ctm.slice(),clips:initial.clips.slice(),ca:initial.ca,CA:initial.CA,inseguro:initial.inseguro};
-    var path=[],pathInseguro=false,clipPendente=false,marcados=[];
-    function estado(){return {ctm:state.ctm.slice(),clips:state.clips.slice(),ca:state.ca,CA:state.CA,inseguro:state.inseguro};}
+    var state={ctm:initial.ctm.slice(),clips:initial.clips.slice(),ca:initial.ca,CA:initial.CA,inseguro:initial.inseguro,
+      modoTexto:initial.modoTexto===undefined?0:initial.modoTexto,fonteTexto:initial.fonteTexto||null};
+    var path=[],pathInseguro=false,clipPendente=false,marcados=[],dentroTexto=false,cacheTipo3=new Map();
+    function estado(){return {ctm:state.ctm.slice(),clips:state.clips.slice(),ca:state.ca,CA:state.CA,inseguro:state.inseguro,
+      modoTexto:state.modoTexto,fonteTexto:state.fonteTexto};}
+    function textoRecorteNaoConfirmado(t){
+      var x=stack[stack.length-1],lista=t==="TJ"?(Array.isArray(x)?x:[]):[x];
+      for(var i=0;i<lista.length;i++){
+        var v=lista[i];if(!v||typeof v.__s!=="string"||!v.__s.length)continue;
+        var f=state.fonteTexto;
+        if(f&&!cacheTipo3.has(f))cacheTipo3.set(f,mapaTipo3Recorte(doc,f));
+        if(!tipo3RecorteConfirma(f?cacheTipo3.get(f):null,v.__s))return true;
+      }
+      return false;
+    }
     function erro(t){return {eventos:[],erro:"OCR não aplicado: "+t};}
     function camada(){return marcados.some(function(v){return v;});}
     function fimPath(){
@@ -2863,8 +2914,17 @@ var PDFText = (function () {
           if(bm!==undefined&&!isName(bm,"Normal")&&!isName(bm,"Compatible"))state.inseguro=true;
           if(sm!==undefined&&!isName(sm,"None"))state.inseguro=true;
         }
-      }else if(t==="Tr"&&num(stack[stack.length-1],0)>=4){state.inseguro=true;}
-      else if(t==="BMC"||t==="BDC"){
+      }else if(t==="Tr"){
+        state.modoTexto=num(stack[stack.length-1],0);if(state.modoTexto>=4)state.inseguro=true;
+      }else if(t==="BT"){dentroTexto=true;}
+      else if(t==="ET"){dentroTexto=false;}
+      else if(t==="Tf"){
+        var fn=stack[stack.length-2],fd=resDict?doc.get(resDict,"Font"):null,
+          fo=isName(fn)&&isDict(fd)?doc.resolve(fd.__d[fn.__n]):null;
+        state.fonteTexto=isDict(fo)?fo.__d:null;
+      }else if(dentroTexto&&state.modoTexto===7&&(t==="Tj"||t==="TJ"||t==="'"||t==='"')&&textoRecorteNaoConfirmado(t)){
+        return {eventos:[],textoRecorteBloqueado:true};
+      }else if(t==="BMC"||t==="BDC"){
         if(marcaCamada(doc,t,stack,resDict))return {eventos:[],camadasBloqueada:true};
         marcados.push(false);
       }else if((t==="DP"||t==="MP")&&marcaCamada(doc,t,stack,resDict))return {eventos:[],camadasBloqueada:true};
@@ -2888,6 +2948,7 @@ var PDFText = (function () {
         var nome=stack[stack.length-1];
         if(!isName(nome))return erro("invocação XObject inválida.");
         eventos.push({tipo:"do",nome:nome.__n,ctm:state.ctm.slice(),clips:state.clips.slice(),ca:state.ca,CA:state.CA,
+          modoTexto:state.modoTexto,fonteTexto:state.fonteTexto,
           invisivel:state.ca===0&&!state.inseguro&&!camada(),
           inseguro:state.inseguro||camada()||(state.ca!==0&&state.ca!==1)});
       }
@@ -3042,7 +3103,13 @@ var PDFText = (function () {
       return extent.every(isFinite)&&extent[0]>=area[0]&&extent[1]>=area[1]&&extent[2]<=area[2]&&extent[3]<=area[3];
     }
     function show(rawStr) {
-      if(budget.recorteBloqueado)return;
+      if(budget.recorteBloqueado||budget.textoRecorteBloqueado)return;
+      if(renderMode===7&&rawStr.length&&!(font.tipo3&&!font.unknown&&!font.two&&
+        (!font.cmap||(font.cmap.lengths.length===1&&font.cmap.lengths[0]===1))&&tipo3RecorteConfirma(font.tipo3Recorte,rawStr))){
+        // Never decode the clipping-only string. Subsequent painting may make
+        // its outlines visible, but this reader cannot prove that composition.
+        budget.textoRecorteBloqueado=true;return;
+      }
       if(!confirmarRecorte(rawStr)){budget.recorteBloqueado=true;return;}
       var dec;
       if(font.unknown){semFonte++;dec={text:'�',codes:[0],faltantes:0,recuperados:0,espacos:0};}
@@ -3113,7 +3180,7 @@ var PDFText = (function () {
 
     for (;;) {
       if(budget.passos++>=4000000){falha("Limite de instruções de conteúdo por página atingido.");break;}
-      if(budget.recorteBloqueado||budget.camadasBloqueada||budget.interrompido||(budget.passos%256===0&&parar()))break;
+      if(budget.recorteBloqueado||budget.camadasBloqueada||budget.textoRecorteBloqueado||budget.interrompido||(budget.passos%256===0&&parar()))break;
       lex.skip();
       if (lex.p >= content.length) break;
       var c = content[lex.p];
@@ -3189,7 +3256,7 @@ var PDFText = (function () {
           var arr = stack[stack.length - 1];
           if (tm && Array.isArray(arr)) {
             for (var i = 0; i < arr.length; i++) {
-              if(budget.recorteBloqueado)break;
+              if(budget.recorteBloqueado||budget.textoRecorteBloqueado)break;
               var el = arr[i];
               if (el && el.__s !== undefined) show(el.__s);
               else if (typeof el === "number") gap(el);
@@ -3200,7 +3267,7 @@ var PDFText = (function () {
       }
       if (t !== "<<") stack.length = 0;
     }
-    if(budget.recorte&&(tm||ctmStack.length)&&!budget.interrompido&&!budget.camadasBloqueada)budget.recorteBloqueado=true;
+    if(budget.recorte&&(tm||ctmStack.length)&&!budget.interrompido&&!budget.camadasBloqueada&&!budget.textoRecorteBloqueado)budget.recorteBloqueado=true;
     return {faltantes:faltantes,recuperados:recuperados,diretos:diretos,semFonte:semFonte};
   }
 
@@ -3444,7 +3511,10 @@ var PDFText = (function () {
       budget.falhas.forEach(function(f){falhas.push(f);});
       if(budget.interrompido)interrompido=true;
       if(budget.recorte&&interrompido){items.length=0;break;}
-      if(budget.recorteBloqueado){
+      if(budget.textoRecorteBloqueado){
+        items.length=0;
+        out.push({n:n,lines:[],falhas:[TEXTO_RECORTE_AVISO],textoRecorteBloqueado:true,glifosRecuperados:0,codigosUnicodeDiretos:0});
+      }else if(budget.recorteBloqueado){
         items.length=0;
         out.push({n:n,lines:[],falhas:[RECORTE_AVISO],recorteBloqueado:true,glifosRecuperados:0,codigosUnicodeDiretos:0});
       }else if(budget.camadasBloqueada){
@@ -3508,7 +3578,7 @@ var PDFText = (function () {
         if(m.erro||!(m.width>0&&m.height>0))return {n:n,images:[],ocrBloqueado:true,avisos:["OCR não aplicado: "+(m.erro||"área visível da página inválida.")]};
         var achado=await doc.pageImages(pg,64,m,fonte),achadas=achado.achadas;
         var imagens=[],totalBytes=0,totalPixels=0;
-        if(achado.bloqueado)return {n:n,images:[],ocrBloqueado:true,camadasBloqueada:achado.camadasBloqueada,avisos:achado.falhas};
+        if(achado.bloqueado){var r={n:n,images:[],ocrBloqueado:true,camadasBloqueada:achado.camadasBloqueada,avisos:achado.falhas};if(achado.textoRecorteBloqueado)r.textoRecorteBloqueado=true;return r;}
         if(opcoes.somenteImagemGrande&&!achadas.some(function(a){return imagemSubstancial(a,m);}))
           return {n:n,images:[],ocrIgnorado:'sem-imagem-grande',avisos:[]};
         for (var i = 0; i < achadas.length; i++) {
@@ -3644,7 +3714,7 @@ var MarkdownLiteral=(function(){
 var MapaPaginas=(function(){
   function novo(){return {texto:"",intervalos:[]};}
   function marcar(doc,p,ini,fim){
-    if(p&&!p.redacaoBloqueada&&!p.camadasBloqueada&&!p.recorteBloqueado&&Number.isSafeInteger(p.n)&&p.n>0&&fim>ini)
+    if(p&&!p.redacaoBloqueada&&!p.camadasBloqueada&&!p.recorteBloqueado&&!p.textoRecorteBloqueado&&Number.isSafeInteger(p.n)&&p.n>0&&fim>ini)
       doc.intervalos.push({n:p.n,ini:ini,fim:fim,ocr:!!p.ocr,parcial:!!(p.falhas&&p.falhas.length)});
   }
   function marcarTempo(doc,p,ini,fim){
@@ -7239,7 +7309,8 @@ var Tubo = (function () {
     var omitidas=res.pages.filter(function(p){return p.redacaoBloqueada;}).map(function(p){return p.n;});
     var camadas=res.pages.filter(function(p){return p.camadasBloqueada;}).map(function(p){return p.n;});
     var recortes=res.pages.filter(function(p){return p.recorteBloqueado;}).map(function(p){return p.n;});
-    var linhas=[], nums=res.pages.filter(function(p){return !p.redacaoBloqueada&&!p.camadasBloqueada&&!p.recorteBloqueado;}).map(function(p){return p.n;}), parcial=!!res.cancelado||avisosLeitura.length>0||omitidas.length>0||camadas.length>0||recortes.length>0;
+    var textosRecorte=res.pages.filter(function(p){return p.textoRecorteBloqueado;}).map(function(p){return p.n;});
+    var linhas=[], nums=res.pages.filter(function(p){return !p.redacaoBloqueada&&!p.camadasBloqueada&&!p.recorteBloqueado&&!p.textoRecorteBloqueado;}).map(function(p){return p.n;}), parcial=!!res.cancelado||avisosLeitura.length>0||omitidas.length>0||camadas.length>0||recortes.length>0||textosRecorte.length>0;
     if(wanted){
       linhas.push('Páginas solicitadas: '+paginasEmFaixas(Array.from(wanted))+'; documento com '+res.numPages+' página(s).');
       var fora=Array.from(wanted).filter(function(n){return n>res.numPages;});
@@ -7252,11 +7323,12 @@ var Tubo = (function () {
     if(omitidas.length)linhas.push('Páginas omitidas integralmente por anotação de ocultação (/Redact) explícita: '+paginasEmFaixas(omitidas)+'. Não foi extraído texto nem aplicado OCR nessas páginas. Utilize uma cópia com ocultação já aplicada e conferida. Este conversor não verifica anonimização nem detecta todas as tarjas.');
     if(camadas.length)linhas.push('Páginas omitidas por camada opcional (/OC, OCG ou OCMD) com visibilidade não confirmada: '+paginasEmFaixas(camadas)+'. Nenhum texto ou OCR dessas páginas foi exportado; solicite cópia autorizada com apenas o conteúdo visível incorporado e conferido. Não é verificação universal de visibilidade ou anonimização.');
     if(recortes.length)linhas.push('Páginas omitidas por CropBox reduzido ou inválido, com extensão de texto não confirmada dentro da área visível: '+paginasEmFaixas(recortes)+'. Nenhum texto ou OCR dessas páginas foi exportado. Fonte sem métricas/caixa declaradas, geometria inválida ou texto cruzando o recorte podem impedir a verificação. Solicite uma cópia autorizada com recorte efetivamente aplicado e conferido. Não é verificação universal de visibilidade ou anonimização.');
+    if(textosRecorte.length)linhas.push('Páginas omitidas por texto usado como recorte (Tr 7), com visibilidade não confirmada: '+paginasEmFaixas(textosRecorte)+'. O modo não pinta os glifos por si só; pintura posterior pode torná-los visíveis. Nenhum texto ou OCR dessas páginas foi exportado. Utilize cópia autorizada com aparência visível incorporada e conferida. Não é verificação universal de visibilidade ou anonimização.');
     var orientacoes=res.pages.filter(function(p){return p.orientacaoAmbigua;}).map(function(p){return p.n;});
     if(orientacoes.length){parcial=true;linhas.push('Páginas com rotação/orientação visual não confirmada: '+paginasEmFaixas(orientacoes)+'. Trechos nativos na ordem do fluxo, sem reconstrução geométrica, remoção de bordas, colunas, junção de linhas ou hífens nessas páginas. Confira a ordem no original.');}
     var ocr=res.pages.filter(function(p){return p.ocr;}).map(function(p){return p.n;});
     var mistas=res.pages.filter(function(p){return p.ocrMista;}).map(function(p){return p.n;});
-    var sem=res.pages.filter(function(p){return !p.redacaoBloqueada&&!p.camadasBloqueada&&!p.recorteBloqueado&&!p.lines.some(function(l){return l.text.trim();});}).map(function(p){return p.n;});
+    var sem=res.pages.filter(function(p){return !p.redacaoBloqueada&&!p.camadasBloqueada&&!p.recorteBloqueado&&!p.textoRecorteBloqueado&&!p.lines.some(function(l){return l.text.trim();});}).map(function(p){return p.n;});
     if(ocr.length)linhas.push('OCR aplicado nas páginas: '+paginasEmFaixas(ocr)+'. O reconhecimento pode conter erros; confira o original.');
     if(mistas.length)linhas.push('Páginas mistas (texto nativo preservado, linhas OCR não idênticas acrescentadas): '+paginasEmFaixas(mistas)+'. Confira a ordem de leitura e possíveis duplicações; apenas linhas OCR equivalentes ao texto nativo após normalizar espaços e maiúsculas/minúsculas são suprimidas.');
     var extras=res.pages.filter(function(p){return p.ocrMistoExtra;}).map(function(p){return p.n;});
@@ -7298,6 +7370,7 @@ var Tubo = (function () {
     if(semTexto&&res.pages.some(function(p){return p.redacaoBloqueada;}))text='Nenhum texto disponível para exportação. Páginas com anotação de ocultação explícita foram omitidas; confira as notas.';
     else if(semTexto&&res.pages.some(function(p){return p.camadasBloqueada;}))text='Nenhum texto disponível para exportação. Páginas com camada opcional de visibilidade não confirmada foram omitidas; confira as notas.';
     else if(semTexto&&res.pages.some(function(p){return p.recorteBloqueado;}))text='Nenhum texto disponível para exportação. Páginas com CropBox e extensão de texto não confirmada foram omitidas; confira as notas.';
+    else if(semTexto&&res.pages.some(function(p){return p.textoRecorteBloqueado;}))text='Nenhum texto disponível para exportação. Páginas com texto usado como recorte e visibilidade não confirmada foram omitidas; confira as notas.';
     else if(semTexto) text=avisosLeitura.length?'Nenhum texto pôde ser extraído. Existem falhas de leitura; confira o arquivo original.':'Nenhum texto pôde ser extraído deste PDF. Confira se é uma página escaneada; tente a opção OCR local e revise o resultado.';
     var origem=provenienciaPDF(res,ocrInfo,wanted,avisosLeitura,hifenStatsUltimo,op.formato==='md');
     if(semTexto)mapaOrigem=[];
@@ -7313,7 +7386,7 @@ var Tubo = (function () {
     var head=document.createElement('div'); head.className='card-head';
     var h2=document.createElement('h2'); h2.className='fname'; h2.textContent=name;
     var meta=document.createElement('span'); meta.className='meta';
-    var omitidas=res.pages.filter(function(p){return p.redacaoBloqueada||p.camadasBloqueada||p.recorteBloqueado;}).length;
+    var omitidas=res.pages.filter(function(p){return p.redacaoBloqueada||p.camadasBloqueada||p.recorteBloqueado||p.textoRecorteBloqueado;}).length;
     meta.textContent=(res.pages.length-omitidas)+' de '+res.numPages+' página'+(res.numPages>1?'s':'')+(omitidas?' · '+omitidas+' omitida(s)':'')+' · '+fmtBytes(file.size);
     head.appendChild(h2); head.appendChild(meta); el.appendChild(head);
     if(res.cancelado){
@@ -7598,7 +7671,7 @@ var Tubo = (function () {
   function paginasSemTexto(res){
     var fora=[];
     for(var i=0;i<res.pages.length;i++){
-      if(res.pages[i].redacaoBloqueada||res.pages[i].camadasBloqueada||res.pages[i].recorteBloqueado)continue;
+      if(res.pages[i].redacaoBloqueada||res.pages[i].camadasBloqueada||res.pages[i].recorteBloqueado||res.pages[i].textoRecorteBloqueado)continue;
       var soma=0, ls=res.pages[i].lines;
       for(var j=0;j<ls.length;j++) soma+=ls[j].text.length;
       if(soma<MIN_TEXTO_PAGINA) fora.push(i);
@@ -7618,7 +7691,7 @@ var Tubo = (function () {
   // Substitui, nas páginas sem texto, as linhas vazias pelo que o OCR conseguir ler.
   async function passarOcr(bytes,res,file,op){
     var baixos=new Set(paginasSemTexto(res)),misto=!!op.ocrMisto;
-    var alvo=misto?res.pages.map(function(p,i){return p.redacaoBloqueada||p.camadasBloqueada||p.recorteBloqueado?-1:i;}).filter(function(i){return i>=0;}):Array.from(baixos);
+    var alvo=misto?res.pages.map(function(p,i){return p.redacaoBloqueada||p.camadasBloqueada||p.recorteBloqueado||p.textoRecorteBloqueado?-1:i;}).filter(function(i){return i>=0;}):Array.from(baixos);
     var total=baixos.size,extras=0,inspecionadas=0;
     alvo.forEach(function(idx){res.pages[idx].ocrEstado=baixos.has(idx)?'pendente':'inspecao-pendente';});
     if(!alvo.length)return {feitas:0,total:0,erro:null,misto:misto,extras:0,inspecionadas:0};
@@ -7644,8 +7717,8 @@ var Tubo = (function () {
         var pg=await doc.page(n,{somenteImagemGrande:extra});
         if(cancelar)break;
         if(extra)inspecionadas++;
-        if(pg&&(pg.redacaoBloqueada||pg.camadasBloqueada)){
-          res.pages[idx].lines=[];res.pages[idx].glifosRecuperados=0;res.pages[idx].codigosUnicodeDiretos=0;if(pg.redacaoBloqueada)res.pages[idx].redacaoBloqueada=true;if(pg.camadasBloqueada)res.pages[idx].camadasBloqueada=true;delete res.pages[idx].ocrEstado;delete res.pages[idx].ocr;delete res.pages[idx].ocrMista;delete res.pages[idx].ocrMistoExtra;
+        if(pg&&(pg.redacaoBloqueada||pg.camadasBloqueada||pg.textoRecorteBloqueado)){
+          res.pages[idx].lines=[];res.pages[idx].glifosRecuperados=0;res.pages[idx].codigosUnicodeDiretos=0;if(pg.redacaoBloqueada)res.pages[idx].redacaoBloqueada=true;if(pg.camadasBloqueada)res.pages[idx].camadasBloqueada=true;if(pg.textoRecorteBloqueado)res.pages[idx].textoRecorteBloqueado=true;delete res.pages[idx].ocrEstado;delete res.pages[idx].ocr;delete res.pages[idx].ocrMista;delete res.pages[idx].ocrMistoExtra;
           (pg.avisos||[]).forEach(function(a){res.pages[idx].falhas.push(a);});
           if(!extra)total--;
           continue;
