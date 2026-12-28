@@ -38,13 +38,13 @@ const root=path.resolve(__dirname,'..');
     await p.goto(url+'/pdf-ia/');await p.evaluate(()=>navigator.serviceWorker.ready);
     await p.waitForFunction(()=>navigator.serviceWorker.controller!==null);
     assert((await p.evaluate(()=>caches.keys())).includes('outro-app-v1'));
-    assert.equal(await p.locator('#versaoApp').textContent(),'50');
+    assert.equal(await p.locator('#versaoApp').textContent(),'51');
     assert(await p.locator('#batch').isHidden());assert(await p.locator('#ytBatch').isHidden());
     assert(await p.evaluate(async()=>{const cache=await caches.open('pdf-ia-ocr-r1');return (await(await cache.match('/pdf-ia/ocr/worker.min.js')).text())==='motor anterior' && !(await cache.match('/pdf-ia/ocr/private-file.pdf'));}));
     assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
     await c.setOffline(true);await p.goto(url+'/pdf-ia/?offline=1');
     assert.equal(await p.evaluate(()=>fetch('ocr/worker.min.js').then(r=>r.text())),'motor anterior');
-    assert.equal(await p.locator('#versaoApp').textContent(),'50');
+    assert.equal(await p.locator('#versaoApp').textContent(),'51');
     assert(await p.locator('#batch').isHidden());assert(await p.locator('#ytBatch').isHidden());
     await p.locator('#file').setInputFiles({name:'teste.pdf',mimeType:'application/pdf',buffer:pdf});
     await p.locator('#pages').fill('0');await p.locator('#btnConverter').click();
@@ -121,6 +121,52 @@ const root=path.resolve(__dirname,'..');
     await p.setViewportSize({width:390,height:844});
     assert.deepEqual(await p.locator('#results pre').allTextContents(),pdfPreviews);
     assert.deepEqual(await zipBytes('#btnZip'),pdfZipBefore);
+    const selPdf=p.locator('#selecaoPDF'),selPdfBoxes=selPdf.getByRole('checkbox');
+    await selPdf.locator('summary').click();assert.equal(await selPdfBoxes.count(),2);
+    assert(await selPdfBoxes.first().isChecked());assert(await selPdfBoxes.last().isChecked());
+    await selPdf.getByRole('button',{name:'Desmarcar todos'}).click();
+    assert(await p.locator('#btnZip').isDisabled());assert(await p.locator('#btnJoin').isDisabled());
+    await selPdfBoxes.last().check();
+    assert.match(await p.locator('#btnZip').textContent(),/Baixar seleção/);
+    const filteredPdf=await zipBytes('#btnZip');
+    assert.equal(filteredPdf.length,2);assert.equal(filteredPdf[0][0],'LEIA-ME-selecao.txt');
+    assert.match(filteredPdf[0][1],/1 de 2 resultados convertidos/);
+    assert.match(filteredPdf[0][1],/O lote original foi concluído/);
+    assert.equal(filteredPdf[1][1],pdfPreviews[1]);
+    assert(!JSON.stringify(filteredPdf).includes('informacao privada'));
+    const filteredJoinPromise=p.waitForEvent('download');await p.locator('#btnJoin').click();
+    const filteredJoined=await filteredJoinPromise;
+    assert.equal(filteredJoined.suggestedFilename(),'documentos-juntos-selecao.txt');
+    const filteredText=fs.readFileSync(await filteredJoined.path(),'utf8');
+    assert.match(filteredText,/1 de 2 resultados convertidos/);assert(filteredText.endsWith(pdfPreviews[1]));
+    assert(!filteredText.includes('informacao privada'));
+    // A seleção capturada no clique não muda enquanto o ZIP assíncrono termina.
+    await p.evaluate(()=>{
+      window.makeZipReal=MakeZip.makeZip;MakeZip.makeZip=async function(entries,progress){
+        await new Promise(resolve=>window.releaseSyntheticZip=resolve);
+        return window.makeZipReal(entries,progress);
+      };
+    });
+    const snapshotZipWait=p.waitForEvent('download');await p.locator('#btnZip').click();
+    await p.waitForFunction(()=>typeof window.releaseSyntheticZip==='function');
+    await selPdfBoxes.last().uncheck();await selPdfBoxes.first().check();
+    assert(await p.locator('#btnZip').isDisabled());
+    await p.evaluate(()=>window.releaseSyntheticZip());
+    const snapshotZip=await snapshotZipWait;
+    const snapshotData=await p.evaluate(async bytes=>{
+      const z=new Uint8Array(bytes);return Promise.all(ReadZip.listar(z).map(async x=>[x.nome,new TextDecoder().decode(await ReadZip.extrair(z,x))]));
+    },Array.from(fs.readFileSync(await snapshotZip.path())));
+    assert.deepEqual(snapshotData,filteredPdf);
+    await p.evaluate(()=>{MakeZip.makeZip=window.makeZipReal;delete window.releaseSyntheticZip;delete window.makeZipReal;});
+    assert(await selPdfBoxes.first().isChecked());assert(!await selPdfBoxes.last().isChecked());
+    assert(!await p.locator('#btnZip').isDisabled());
+
+    assert.deepEqual(await p.locator('#results pre').allTextContents(),pdfPreviews);
+    await p.setViewportSize({width:320,height:700});assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+    await p.setViewportSize({width:390,height:844});
+    await selPdf.getByRole('button',{name:'Marcar todos'}).click();
+    assert.deepEqual(await zipBytes('#btnZip'),pdfZipBefore);
+
     assert(await p.evaluate(()=>!JSON.stringify(Object.entries(localStorage)).includes('documento de teste')&&!JSON.stringify(Object.entries(sessionStorage)).includes('documento de teste')));
     await p.locator('#filaLimpar').click();assert.equal(await globalPdf.locator('details').count(),0);
     await p.locator('input[name=fmt][value=md]').check();
@@ -219,6 +265,16 @@ const root=path.resolve(__dirname,'..');
     const lotJoinPDF=p.waitForEvent('download');await p.locator('#btnJoin').click();
     const loteJunto=await lotJoinPDF;assert.equal(loteJunto.suggestedFilename(),'documentos-juntos-parcial.txt');
     assert.match(fs.readFileSync(await loteJunto.path(),'utf8'),/lote parcial/);
+    await p.locator('#selecaoPDF summary').click();
+    await p.locator('#selecaoPDF').getByRole('checkbox').first().uncheck();
+    const parcialFiltrado=await zipBytes('#btnZip');
+    assert.equal(parcialFiltrado.length,3);
+    const parcialFiltradoTxt=JSON.stringify(parcialFiltrado);
+    assert(parcialFiltradoTxt.includes('1 de 2 resultados convertidos'));
+    assert(parcialFiltradoTxt.includes('2 de 3 arquivos com resultado'));
+    assert(!parcialFiltradoTxt.includes('valido1'));
+    assert(parcialFiltrado.some(x=>x[0]==='valido2.txt'&&x[1]===semFaixa));
+
     await p.locator('#filaLimpar').click();
     // CMap sintético: preservação de Unicode explícito, ausência marcada no TXT/MD.
     const {cmapPDF,fontPDF,encodedPDF,unicodeCMapPDF,esperado}=require('./cmap-fixture.cjs');
@@ -638,6 +694,24 @@ const root=path.resolve(__dirname,'..');
     assert.match(await yStatus.textContent(),/Tempo de origem não atribuído/);
     assert.match(await globalYt.locator('.busca-trecho').textContent(),/Outra referência/);
     assert.deepEqual(await zipBytes('#ytZip'),yBefore);
+    const selYt=p.locator('#selecaoYT'),ytBoxes=selYt.getByRole('checkbox');
+    await selYt.locator('summary').click();assert.equal(await ytBoxes.count(),2);
+    await selYt.getByRole('button',{name:'Desmarcar todos'}).click();
+    assert(await p.locator('#ytZip').isDisabled());assert(await p.locator('#ytJoin').isDisabled());
+    await ytBoxes.last().check();
+    const yFiltered=await zipBytes('#ytZip');
+    assert.equal(yFiltered.length,2);assert.match(yFiltered[0][1],/1 de 2 resultados convertidos/);
+    assert.equal(yFiltered[1][1],await untimedCard.locator('pre').textContent());
+    assert(!JSON.stringify(yFiltered).includes('Referência temporal exclusiva'));
+    const yJoinWait=p.waitForEvent('download');await p.locator('#ytJoin').click();
+    const yJoined=await yJoinWait;assert.equal(yJoined.suggestedFilename(),'playlist-selecao.txt');
+    const yJoinText=fs.readFileSync(await yJoined.path(),'utf8');
+    assert.match(yJoinText,/Playlist — seleção de resultados/);
+    assert.match(yJoinText,/Texto avulso sem cronologia confirmada/);
+    assert(!yJoinText.includes('Referência temporal exclusiva'));
+    await selYt.getByRole('button',{name:'Marcar todos'}).click();
+    assert.deepEqual(await zipBytes('#ytZip'),yBefore);
+
     assert(await p.evaluate(()=>!JSON.stringify(Object.entries(localStorage)).includes('referência')&&!JSON.stringify(Object.entries(sessionStorage)).includes('referência')));
 
     await p.setViewportSize({width:320,height:700});assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
@@ -787,9 +861,19 @@ const root=path.resolve(__dirname,'..');
     const pj=p.waitForEvent('download');await p.locator('#ytJoin').click();
     const arquivoParcial=await pj;assert.equal(arquivoParcial.suggestedFilename(),'playlist-parcial.txt');
     assert.match(fs.readFileSync(await arquivoParcial.path(),'utf8'),/Playlist parcialmente convertida/);
+    await p.locator('#selecaoYT summary').click();await p.locator('#selecaoYT').getByRole('checkbox').first().uncheck();
+    const capFiltered=await zipBytes('#ytZip');
+    assert.equal(capFiltered.length,2);assert.match(capFiltered[0][1],/1 de 2 resultados convertidos/);
+    assert.match(capFiltered[0][1],/2 de 20 arquivos com resultado/);
+    assert(!capFiltered.some(x=>x[0]===nomes[0]));
+    assert(capFiltered.some(x=>x[0]===nomes[1]));
+
     await p.locator('#ytConverter').click();
     await p.waitForFunction(()=>document.querySelector('#ytProgress').hidden&&document.querySelectorAll('#ytResults article pre').length===20);
     assert(!/Lote parcial/.test(await p.locator('#ytBatchCount').textContent()));
+    assert.match(await p.locator('#selecaoYT summary').textContent(),/20 de 20 resultados/);
+    assert.equal(await p.locator('#selecaoYT input:checked').count(),20);
+
     assert(!/Conversão interrompida/.test(await p.locator('#ytResults').textContent()));
     await p.locator('#ytLimparLote').click();
     // Falha de uma entrada também produz pacote parcial, não um lote completo.
