@@ -565,6 +565,11 @@
           continua sem sair do aparelho. É lento: conte alguns segundos por página.</small></span>
     </label>
     <label class="opt">
+      <input type="checkbox" id="optColunas">
+      <span>Ler prosa em duas colunas
+        <small>Opcional, para páginas com colunas de texto. Se houver separação clara, lê a esquerda antes da direita; tabelas e zonas ambíguas mantêm a ordem original.</small></span>
+    </label>
+    <label class="opt">
       <input type="checkbox" id="optBordas" checked>
       <span>Limpar cabeçalhos e rodapés repetidos
         <small>Remove o título corrente e o «Página 3 de 40» que se repetem em quase
@@ -580,7 +585,7 @@
       </select>
       <span style="color:var(--muted);font-size:12.5px">para caber na janela do modelo</span>
     </div>
-    <p class="passo-nota">Formato e opções de limpeza ficam neste aparelho. Intervalo e OCR não são guardados. Mudanças valem na próxima conversão.</p>
+    <p class="passo-nota">Formato e opções de limpeza ficam neste aparelho. Intervalo, OCR e duas colunas não são guardados. Mudanças valem na próxima conversão.</p>
     <button type="button" id="pdfPadrao" class="ghost">Restaurar opções PDF</button>
   </div>
 
@@ -870,7 +875,7 @@
     <p>O leitor de PDF e o de legendas estão embutidos neste arquivo: PDFs e transcrições coladas nunca saem do seu computador, e tudo funciona em modo avião. Há duas exceções, ambas opcionais e ambas desligadas de origem: o repetidor do separador profissional, e o leitor de páginas escaneadas, que da primeira vez baixa ~5&nbsp;MB deste mesmo site. Nem um nem outro envia o que você abriu — e enquanto não os ligar, não há requisição de rede nenhuma.</p>
     <p>A estimativa de tokens usa a média de ~4 caracteres por token, para comparar tamanhos. PDFs escaneados não têm texto embutido: para esses, ligue «Ler páginas escaneadas» nas opções.</p>
     <p class="direitos">© 2026 Jeovani · Todos os direitos reservados. Usar é livre; copiar, redistribuir, hospedar ou vender exige autorização.
-      <span class="versao">versão <b id="versaoApp">27</b><span id="versaoEstado"></span></span></p>
+      <span class="versao">versão <b id="versaoApp">28</b><span id="versaoEstado"></span></span></p>
   </footer>
 
   <div class="avisos" id="avisos" role="status" aria-live="polite" aria-atomic="false"></div>
@@ -2346,6 +2351,46 @@ var PDFText = (function () {
     }).filter(function (l) { return l.text.trim() !== ""; });
   }
 
+  // Só reordena zonas de prosa com uma goteira clara e várias linhas consecutivas.
+  // Nunca força a interpretação de duas colunas a uma tabela ou a uma linha isolada.
+  function separarColunas(lines){
+    function medir(l){
+      var p=l.parts||[], melhor=null;
+      for(var i=1;i<p.length;i++){
+        var a=p[i-1].xEnd,b=p[i].x;
+        if(!(b-a>Math.max(20,l.size*1.8)))continue;
+        var esq=p.slice(0,i).map(function(o){return o.text;}).join(' ');
+        var dir=p.slice(i).map(function(o){return o.text;}).join(' ');
+        if(esq.trim().split(/\s+/).length<3||dir.trim().split(/\s+/).length<3)continue;
+        if(esq.length<12||dir.length<12||(/\d/.test(esq)&&/\d/.test(dir)))continue;
+        if(!melhor||b-a>melhor.b-melhor.a)melhor={a:a,b:b};
+      }
+      return melhor;
+    }
+    var saida=[], zona=[], a=-Infinity,b=Infinity, zonas=0;
+    function fechar(){
+      if(zona.length>=3 && b>a){
+        var corte=(a+b)/2, esq=[],dir=[];
+        zona.forEach(function(l){
+          var grupos=[[],[]];l.parts.forEach(function(p){
+            grupos[p.x<corte?0:1].push({x:p.x,xEnd:p.xEnd,y:l.y,size:l.size,text:p.text});
+          });
+          esq=esq.concat(assemble(grupos[0]));dir=dir.concat(assemble(grupos[1]));
+        });
+        saida=saida.concat(esq,dir);zonas++;
+      }else saida=saida.concat(zona);
+      zona=[];a=-Infinity;b=Infinity;
+    }
+    lines.forEach(function(l){
+      var m=medir(l);
+      if(!m){fechar();saida.push(l);return;}
+      if(zona.length && (Math.min(b,m.b)-Math.max(a,m.a)<Math.max(10,l.size) ||
+          zona[zona.length-1].y-l.y>Math.max(40,l.size*3)))fechar();
+      zona.push(l);a=Math.max(a,m.a);b=Math.min(b,m.b);
+    });
+    fechar();return {lines:saida,zonas:zonas};
+  }
+
   /* ============ API ============ */
 
   async function extract(bytes, opts) {
@@ -2483,7 +2528,7 @@ var PDFText = (function () {
     return null;
   }
 
-  return { extract: extract, openImages: openImages, assemble: assemble,
+  return { extract: extract, openImages: openImages, assemble: assemble, separarColunas: separarColunas,
            _Doc: Doc, _glyph: glyphToUnicode };
 })();
 
@@ -2688,6 +2733,24 @@ var ToMarkdown = (function () {
     return { texto: texto, fim: j };
   }
 
+  function tabelaDuasCelulas(lines,i){
+    var l=lines[i], cel=l.cells||[];
+    if(cel.length!==2)return null;
+    var rows=[],j=i,nums=0;
+    while(j<lines.length){
+      var r=lines[j],c=r.cells||[];
+      if(c.length!==2||Math.abs(r.size-l.size)>2.5||
+          Math.abs(c[0].x-cel[0].x)>Math.max(7,l.size)||
+          Math.abs(c[1].x-cel[1].x)>Math.max(7,l.size)||
+          c[0].text.length>45||c[1].text.length>20)break;
+      if(/^[+-]?\d[\d., ]*(?:[%°º]|[A-Za-z]{1,5})?$/.test(c[1].text.trim()))nums++;
+      rows.push({parts:c});j++;
+    }
+    if(rows.length<3||nums<2||nums/rows.length<0.5)return null;
+    var tabela=toTable(rows,l.size);
+    return tabela?{text:tabela,fim:j}:null;
+  }
+
   function convert(pages, opts) {
     opts = opts || {};
     var teto = tetoDoCorpo(pages);
@@ -2700,6 +2763,9 @@ var ToMarkdown = (function () {
       while (i < lines.length) {
         var l = lines[i];
 
+        // Caso especial: duas células alinhadas, com valores numéricos suficientes.
+        var duas=tabelaDuasCelulas(lines,i);
+        if(duas){out.push(duas.text);i=duas.fim;continue;}
         // bloco de tabela: linhas seguidas com várias células alinhadas
         if (l.parts && l.parts.length >= 3) {
           var j = i, rows = [];
@@ -5022,13 +5088,13 @@ var Tubo = (function () {
   }
   var PDF_AJUSTES='pdfia.pdfOpcoes', PDF_CAIXAS=['optParas','optPages','optTrim','optBordas'];
   function opcoesPDF(){
-    var op={formato:currentFormat(),blocos:blocoAlvoAtual(),ocr:document.getElementById('optOcr').checked};
+    var op={formato:currentFormat(),blocos:blocoAlvoAtual(),ocr:document.getElementById('optOcr').checked,colunas:document.getElementById('optColunas').checked};
     PDF_CAIXAS.forEach(function(id){op[id]=document.getElementById(id).checked;});
     return op;
   }
   (function(){
     function guardar(){
-      var op=opcoesPDF(); delete op.ocr;
+      var op=opcoesPDF(); delete op.ocr;delete op.colunas;
       try{localStorage.setItem(PDF_AJUSTES,JSON.stringify(op));}catch(e){}
     }
     var op;
@@ -5046,6 +5112,7 @@ var Tubo = (function () {
       document.getElementById('blocos').value='0';
       document.getElementById('pages').value='';
       document.getElementById('optOcr').checked=false;
+      document.getElementById('optColunas').checked=false;
       try{localStorage.removeItem(PDF_AJUSTES);}catch(e){}
     });
   })();
@@ -5155,10 +5222,11 @@ var Tubo = (function () {
       });
       var mantidas=p.lines.filter(function(_,i){ return !fora[i]; });
       bordasRemovidas+=p.lines.length-mantidas.length;
-      return {n:p.n, lines:mantidas};
+      return Object.assign({},p,{lines:mantidas});
     });
   }
 
+  var zonasColunas=0;
   function build(pagesData,op){
     var wantPages=op.optPages,
         wantParas=op.optParas,
@@ -5166,7 +5234,13 @@ var Tubo = (function () {
         wantLimpo=op.optBordas;
 
     if(wantLimpo) pagesData=limparBordas(pagesData); else bordasRemovidas=0;
-
+    zonasColunas=0;
+    if(op.colunas)pagesData=pagesData.map(function(p){
+      // OCR já resolve a ordem das suas colunas; só atuar no texto nativo.
+      if(p.ocr)return p;
+      var r=PDFText.separarColunas(p.lines);zonasColunas+=r.zonas;
+      return {n:p.n,lines:r.lines};
+    });
     if(op.formato==='md'){
       var md=ToMarkdown.convert(pagesData,{pageMarks:wantPages});
       // Palavras cortadas por hífen atravessam também o markdown: uma IA lê
@@ -5366,6 +5440,11 @@ var Tubo = (function () {
       el.appendChild(faixa);
     }
 
+    if(op.colunas){
+      var col=document.createElement('p');col.className='flag';
+      col.textContent=zonasColunas?zonasColunas+' zona(s) de duas colunas reordenadas. Confira a ordem de leitura.':'Nenhuma zona clara de duas colunas no texto nativo; a ordem original foi mantida.';
+      el.appendChild(col);
+    }
     if(ocrInfo && ocrInfo.feitas>0){
       var okOcr=document.createElement('p'); okOcr.className='flag';
       okOcr.textContent=ocrInfo.feitas+' de '+ocrInfo.total+' página(s) sem texto foram lidas por OCR. '+
