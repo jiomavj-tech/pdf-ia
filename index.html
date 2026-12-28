@@ -537,7 +537,7 @@
   <fieldset class="fmt">
     <legend>Formato de saída</legend>
     <label><input type="radio" name="fmt" value="txt" checked> <b>.txt</b> <span>texto corrido, o mais leve</span></label>
-    <label><input type="radio" name="fmt" value="md"> <b>.md</b> <span>títulos, listas e tabelas preservados</span></label>
+    <label><input type="radio" name="fmt" value="md"> <b>.md</b> <span>títulos, listas, tabelas e links literais</span></label>
   </fieldset>
 
   <div class="options">
@@ -711,7 +711,7 @@
           <label><input type="radio" name="ytFmt" value="txt" checked> <b>.txt</b>
             <span>texto puro, o mais barato em tokens</span></label>
           <label><input type="radio" name="ytFmt" value="md"> <b>.md</b>
-            <span>com etiquetas e títulos, para catalogar</span></label>
+            <span>com títulos, etiquetas e links literais</span></label>
         </fieldset>
       </div>
     </li>
@@ -891,9 +891,9 @@
 
   <footer>
     <p>O leitor de PDF e o de legendas estão embutidos neste arquivo: PDFs e transcrições coladas nunca saem do seu computador, e tudo funciona em modo avião. Há duas exceções, ambas opcionais e ambas desligadas de origem: o repetidor do separador profissional, e o leitor de páginas escaneadas, que da primeira vez baixa ~5&nbsp;MB deste mesmo site. Nem um nem outro envia o que você abriu — e enquanto não os ligar, não há requisição de rede nenhuma.</p>
-    <p>A estimativa de tokens usa a média de ~4 caracteres por token, para comparar tamanhos. PDFs escaneados não têm texto embutido: para esses, ligue «Ler páginas escaneadas» nas opções.</p>
+    <p>No .md, endereços e marcação do texto extraído ficam literais; somente os links da fonte YouTube reconhecida são clicáveis. O .txt mantém o texto. Renderizadores externos podem interpretar Markdown de outras formas. A estimativa de tokens usa a média de ~4 caracteres por token; linhas Markdown com marcação literal protegida podem gerar blocos acima do alvo. PDFs escaneados não têm texto embutido: para esses, ligue «Ler páginas escaneadas» nas opções.</p>
     <p class="direitos">© 2026 Jeovani · Todos os direitos reservados. Usar é livre; copiar, redistribuir, hospedar ou vender exige autorização.
-      <span class="versao">versão <b id="versaoApp">41</b><span id="versaoEstado"></span></span></p>
+      <span class="versao">versão <b id="versaoApp">42</b><span id="versaoEstado"></span></span></p>
   </footer>
 
   <div class="avisos" id="avisos" role="status" aria-live="polite" aria-atomic="false"></div>
@@ -2993,11 +2993,45 @@ var Hifens=(function(){
 /* tomd.js — converte as linhas extraídas em markdown.
    Deteta títulos pelo tamanho da fonte, tabelas pelo alinhamento das colunas
    e listas pelos marcadores. Usado tanto no Node (testes) como no navegador. */
+// Texto literal não é Markdown de confiança. Geradores acrescentam a estrutura
+// (títulos/listas/tabelas) depois desta camada; links visíveis ficam em code spans.
+var MarkdownLiteral=(function(){
+  function linkavel(s){
+    return /:\/\/|mailto:|www\.|@|\.[\p{L}]{2,63}|\d{1,3}(?:\.\d{1,3}){3}/iu.test(s);
+  }
+  function code(s){
+    var runs=s.match(/`+/g)||[],n=1;
+    runs.forEach(function(r){n=Math.max(n,r.length+1);});
+    var delim="`".repeat(n);
+    return delim+" "+s+" "+delim;
+  }
+  function inline(s){
+    return s.replace(/[^\s|]+|\|/g,function(t){
+      if(linkavel(t))return code(t);
+      return t.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;")
+        .replace(/[\\`*_\[\]#~|]/g,"\\$&");
+    });
+  }
+  function text(s){
+    return String(s==null?"":s).split(/(\r\n|\n|\r)/).map(function(line,i){
+      if(i%2)return line;
+      // Neutraliza marcadores de bloco antes de gerar estrutura própria.
+      var escaped=inline(line);
+      if(/^ {0,3}(?:[-+]\s|[-=]{2,}\s*$|(?:-\s*){3,}$)/.test(line))
+        escaped=escaped.replace(/^( {0,3})([-+=])/,"$1\\$2");
+      else if(/^ {0,3}\d{1,9}[.)]\s/.test(line))
+        escaped=escaped.replace(/^( {0,3}\d{1,9})([.)])/,"$1\\$2");
+      return escaped;
+    }).join("");
+  }
+  return {text:text,linkavel:linkavel};
+})();
+
 var ToMarkdown = (function () {
   "use strict";
 
   function esc(s) {
-    return String(s).replace(/\|/g, "\\|").replace(/\s+/g, " ").trim();
+    return MarkdownLiteral.text(String(s).replace(/\s+/g," ").trim());
   }
 
   // Agrupa as posições x de todos os fragmentos do bloco em colunas.
@@ -3250,8 +3284,8 @@ var ToMarkdown = (function () {
 
         var razao = l.size / teto;
         if (razao > 1.12 && podeSerTitulo(t)) {
-          out.push((razao >= 1.6 ? "# " : razao >= 1.35 ? "## " : "### ") + t);
-        } else out.push(t);
+          out.push((razao >= 1.6 ? "# " : razao >= 1.35 ? "## " : "### ") + MarkdownLiteral.text(t));
+        } else out.push(MarkdownLiteral.text(t));
         i = junto.fim;
       }
       out.push("");
@@ -3280,7 +3314,7 @@ var Nomes = (function(){
     return n;
   }
   function meta(v){return typeof v==='string'?v.replace(/[\x00-\x1f\x7f]+/g,' ').replace(/ +/g,' ').trim().slice(0,500):'';}
-  function markdown(v){return meta(v).replace(/[\\`*_[\]<>#]/g,'\\$&');}
+  function markdown(v){return MarkdownLiteral.text(meta(v));}
   function videoId(v){return typeof v==='string'&&/^[A-Za-z0-9_-]{11}$/.test(v)?v:'';}
   return {arquivo:arquivo,meta:meta,markdown:markdown,videoId:videoId};
 })();
@@ -5205,8 +5239,10 @@ var Pescaria = (function () {
     var s = String(v == null ? '' : v);
     // YAML 1.2 aceita strings JSON; escapa barras, aspas e quebras de linha.
     var ambiguo=/^(?:true|false|null|yes|no|on|off|~|[-+]?(?:\d|\.\d)|[.-])(?:.*)$/i.test(s);
-    return s && s===s.trim() && !ambiguo && /^[\w .\-\/()À-ÿ]+$/.test(s)
-      ? s : JSON.stringify(s);
+    if(s&&s===s.trim()&&!ambiguo&&!MarkdownLiteral.linkavel(s)&&/^[\w .\-\/()À-ÿ]+$/.test(s))return s;
+    return JSON.stringify(s).replace(/[&<>`*_\[\]#~|:./@!()]/g,function(ch){
+      return "\\u"+ch.charCodeAt(0).toString(16).padStart(4,"0");
+    });
   }
 
   function frontMatter(meta, tags) {
@@ -5399,6 +5435,23 @@ var Tubo = (function () {
 
   /* ---------- Markdown final ---------- */
 
+  function linkFonte(meta){
+    var raw=String(meta.url||"").trim(),u;
+    if(!raw)return "";
+    try{u=new URL(/^https?:\/\//i.test(raw)?raw:"https://"+raw);}catch(e){return "";}
+    if(!/^https?:$/.test(u.protocol)||u.username||u.password||u.port)return "";
+    var host=u.hostname.toLowerCase(),id="",m;
+    if(host==="youtu.be"){
+      m=u.pathname.match(/^\/([A-Za-z0-9_-]{11})\/?$/);if(m)id=m[1];
+    }else if(["youtube.com","www.youtube.com","m.youtube.com","music.youtube.com"].indexOf(host)>=0){
+      if(u.pathname==="/watch")id=u.searchParams.get("v")||"";
+      else{m=u.pathname.match(/^\/(?:embed|v|shorts|live)\/([A-Za-z0-9_-]{11})\/?$/);if(m)id=m[1];}
+    }
+    id=Nomes.videoId(id);
+    if(!id||(meta.videoId&&meta.videoId!==id))return "";
+    return urlDoVideo(id);
+  }
+
   function tempoLink(url, seg) {
     if (!url || seg == null || !isFinite(seg)) return null;
     var t = Math.max(0, Math.floor(seg));
@@ -5418,8 +5471,10 @@ var Tubo = (function () {
     partes.push('# ' + Nomes.markdown(meta.titulo || 'Transcrição sem título'));
 
     var cab = [];
-    if (meta.url) cab.push('[Assistir no YouTube](' + meta.url + ')');
-    if (meta.duracao) cab.push('duração ' + meta.duracao);
+    var fonteLink=linkFonte(meta);
+    if (fonteLink) cab.push('[Assistir no YouTube](' + fonteLink + ')');
+    else if(meta.url)cab.push('fonte informada: '+MarkdownLiteral.text(meta.url));
+    if (meta.duracao) cab.push('duração ' + MarkdownLiteral.text(meta.duracao));
     if (meta.canal) cab.push('canal: ' + Nomes.markdown(meta.canal));
     if (cab.length) partes.push('_' + cab.join(' · ') + '_');
 
@@ -5429,10 +5484,10 @@ var Tubo = (function () {
     partes.push(limpo.paragrafos.map(function (p) {
       if (opts.marcarTempo && p.ini != null) {
         var marca = '[' + hms(p.ini) + ']';
-        var l = tempoLink(meta.url, p.ini);
-        return (l ? '**[' + hms(p.ini) + '](' + l + ')** ' : '**' + marca + '** ') + p.texto;
+        var l = tempoLink(fonteLink, p.ini);
+        return (l ? '**[' + hms(p.ini) + '](' + l + ')** ' : '**' + marca + '** ') + MarkdownLiteral.text(p.texto);
       }
-      return p.texto;
+      return MarkdownLiteral.text(p.texto);
     }).join('\n\n'));
 
     if (opts.auditoria) {
@@ -5447,17 +5502,17 @@ var Tubo = (function () {
         '| frases aparadas mas mantidas | ' + r.ctaAparadas.length + ' |',
         '| palavras no texto final | ' + r.palavrasFinais + ' |', ''];
       if (r.ctaRemovidas.length) {
-        aud.push('<details><summary>Frases removidas por inteiro</summary>', '');
-        r.ctaRemovidas.forEach(function (f) { aud.push('- ' + f); });
-        aud.push('', '</details>', '');
+        aud.push('### Frases removidas por inteiro', '');
+        r.ctaRemovidas.forEach(function (f) { aud.push('- ' + MarkdownLiteral.text(f)); });
+        aud.push('');
       }
       if (r.ctaAparadas.length) {
-        aud.push('<details><summary>Frases aparadas (o conteúdo de pesca ficou)</summary>', '');
+        aud.push('### Frases aparadas (o conteúdo de pesca ficou)', '');
         r.ctaAparadas.forEach(function (f) {
-          aud.push('- ~~' + f.antes + '~~');
-          aud.push('  → ' + f.depois);
+          aud.push('- ~~' + MarkdownLiteral.text(f.antes) + '~~');
+          aud.push('  → ' + MarkdownLiteral.text(f.depois));
         });
-        aud.push('', '</details>', '');
+        aud.push('');
       }
       partes.push(aud.join('\n'));
     }
@@ -5790,6 +5845,14 @@ var Tubo = (function () {
         if(corte>minimo) fim=inicio+corte;
         if(/[\uD800-\uDBFF]/.test(text.charAt(fim-1))&&/[\uDC00-\uDFFF]/.test(text.charAt(fim))) fim--;
       }
+      // Não separar uma linha com escapes/code spans: a parte seguinte poderia
+      // voltar a interpretar texto literal como link/HTML. O alvo MD é aproximado.
+      if(ext===".md"&&fim<text.length&&text.charAt(fim-1)!=="\n"){
+        var linhaInicio=text.lastIndexOf("\n",fim-1)+1,linhaFim=text.indexOf("\n",fim);
+        if(linhaFim<0)linhaFim=text.length;else linhaFim++;
+        if(/[`\\&<>\[\]]/.test(text.slice(Math.max(inicio,linhaInicio),linhaFim)))
+          fim=linhaInicio>inicio?linhaInicio:linhaFim;
+      }
       blocos.push(text.slice(inicio,fim)); inicio=fim;
     }
     if(blocos.length<2) return null;
@@ -5930,7 +5993,8 @@ var Tubo = (function () {
     faixas.push(a===b?String(a):a+'–'+b);
     return faixas.length>80?faixas.slice(0,80).join(', ')+' … ('+ns.length+' páginas no total)':faixas.join(', ');
   }
-  function provenienciaPDF(res,ocrInfo,wanted,avisosLeitura,hifens){
+  function provenienciaPDF(res,ocrInfo,wanted,avisosLeitura,hifens,md){
+    function literalNota(v){v=Nomes.meta(v);return md?MarkdownLiteral.text(v):v;}
     var linhas=[], nums=res.pages.map(function(p){return p.n;}), parcial=!!res.cancelado||avisosLeitura.length>0;
     if(wanted){
       linhas.push('Páginas solicitadas: '+paginasEmFaixas(Array.from(wanted))+'; documento com '+res.numPages+' página(s).');
@@ -5957,7 +6021,7 @@ var Tubo = (function () {
           if(chave==='erro'||chave==='pendente'||chave==='inspecao-pendente'||chave==='sem-resultado')parcial=true;
         }
       });
-      if(ocrInfo.erro){parcial=true;linhas.push('Erro de OCR: '+Nomes.meta(String(ocrInfo.erro.message||ocrInfo.erro))+'.');}
+      if(ocrInfo.erro){parcial=true;linhas.push('Erro de OCR: '+literalNota(String(ocrInfo.erro.message||ocrInfo.erro))+'.');}
     }
     var glifos=res.pages.filter(function(p){return p.glifosRecuperados>0;}).map(function(p){return p.n;});
     if(glifos.length)linhas.push('Páginas com texto recuperado pelo mapa de glifos da própria fonte, sem ToUnicode: '+paginasEmFaixas(glifos)+'. Confira a correspondência com o original.');
@@ -5966,7 +6030,7 @@ var Tubo = (function () {
     if(sem.length)linhas.push('Páginas sem texto extraído: '+paginasEmFaixas(sem)+'. Podem estar vazias ou conter conteúdo não reconhecido.');
     if(avisosLeitura.length){
       linhas.push('Há falhas de leitura; a extração pode estar incompleta:');
-      avisosLeitura.forEach(function(l){linhas.push(Nomes.meta(l));});
+      avisosLeitura.forEach(function(l){linhas.push(literalNota(l));});
     }
     if(hifens){
       if(hifens.mantidos)linhas.push('Hífens visíveis preservados em '+hifens.mantidos+' quebra(s) reunida(s). Podem ser compostos ou divisões tipográficas; confira o original.');
@@ -5983,7 +6047,7 @@ var Tubo = (function () {
     var avisosLeitura=res.pages.filter(function(p){return p.falhas&&p.falhas.length;}).map(function(p){return "Página "+p.n+": "+Array.from(new Set(p.falhas)).join(" ");});
     var caracteresExtraidos=semTexto?0:text.length,palavrasExtraidas=semTexto?0:text.trim().split(/\s+/).length;
     if(semTexto) text=avisosLeitura.length?'Nenhum texto pôde ser extraído. Existem falhas de leitura; confira o arquivo original.':'Nenhum texto pôde ser extraído deste PDF. Confira se é uma página escaneada; tente a opção OCR local e revise o resultado.';
-    var origem=provenienciaPDF(res,ocrInfo,wanted,avisosLeitura,hifenStatsUltimo);
+    var origem=provenienciaPDF(res,ocrInfo,wanted,avisosLeitura,hifenStatsUltimo,op.formato==='md');
     if(origem.nota)text+='\n\n'+origem.nota;
     var limpas=bordasRemovidas;          // build() acabou de o calcular
     var chars=caracteresExtraidos,
