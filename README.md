@@ -205,18 +205,21 @@ assinados. Qualquer página que tente é bloqueada.
 
 Com o **repetidor** ligado (pasta [`repetidor/`](repetidor/)), o fluxo passa a ser colar o
 link → **Buscar** → **Converter**, e um endereço de playlist abre-se sozinho na lista de
-vídeos, cada um já com o título, o canal e a duração certos. Corre no seu computador
-(`node repetidor/local.mjs`) ou no plano grátis do Cloudflare Workers.
+vídeos, quando a resposta traz identificadores e metadados válidos. O aplicativo
+aceita somente endereço HTTPS válido, sem credenciais embutidas, de um repetidor
+autorizado e configurado pelo usuário. O script de desenvolvimento
+`repetidor/local.mjs` escuta HTTP local e não é aceito diretamente pela interface
+atual. Não é preciso instalar/configurar serviço para importar e converter arquivos.
 
 O campo do repetidor vem vazio. Sem ação explícita de busca/playlist, o conversor
 não chama o repetidor; a conversão permanece local. Abrir online pode buscar arquivos
 estáticos do app e atualizações.
 
-Aviso que consta também do [README do repetidor](repetidor/README.md): o YouTube trata
-pedidos vindos de datacenter como robôs e recusa uma parte deles. Medido a partir de uma
-máquina de nuvem, com pausas e vídeos diferentes, **4 em 6**. O repetidor tenta quatro
-caminhos diferentes e guarda em cache o que conseguiu, mas conte com «tente outra vez».
-Correr o repetidor em casa evita quase todo esse problema.
+O [README do repetidor](repetidor/README.md) descreve o serviço existente. A
+disponibilidade de legendas e o acesso pelo provedor podem falhar; a interface
+informa a falha, aplica limites/timeout e permite cancelar. Use legendas que você
+tem autorização para acessar e importar. A conversão local continua disponível
+sem repetidor, sem credenciais e sem depender de um serviço externo.
 
 ## Nível profissional
 
