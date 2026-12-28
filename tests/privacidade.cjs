@@ -26,10 +26,10 @@ const permits=new Set(['/pdf-ia/','/pdf-ia/index.html','/pdf-ia/sw.js','/pdf-ia/
    await c.route('**/*',route=>route.request().url().startsWith(url+'/')?route.continue():route.abort());
    const fixture=await c.newPage();await fixture.setContent('<h1>'+marker+'</h1><p>Documento inventado para teste.</p>');
    const pdf=await fixture.pdf();await fixture.close();
-   const p=await c.newPage();p.on('dialog',d=>d.type()==='beforeunload'?d.accept():d.dismiss());await p.goto(url+'/pdf-ia/');
+   const p=await c.newPage();let downloads=0;p.on('download',()=>downloads++);p.on('dialog',d=>d.type()==='beforeunload'?d.accept():d.dismiss());await p.goto(url+'/pdf-ia/');
    await p.evaluate(()=>navigator.serviceWorker.ready);
    await p.waitForFunction(()=>navigator.serviceWorker.controller!==null);
-   assert.equal(await p.locator('#versaoApp').textContent(),'78');
+   assert.equal(await p.locator('#versaoApp').textContent(),'79');
    assert.match(await p.locator('footer>p').first().textContent(),/não faz upload.*antes de fechar ou atualizar/);
    const disclosure=p.locator('#limitesPrivacidade>summary');assert((await disclosure.boundingBox()).height>=44);
    await disclosure.focus();await p.keyboard.press('Enter');
@@ -44,7 +44,7 @@ const permits=new Set(['/pdf-ia/','/pdf-ia/index.html','/pdf-ia/sw.js','/pdf-ia/
    d=await checkDiag();assert.match(d,/API de descompressão não disponível/);assert.match(d,/ZIP válido sem compactar/);assert.match(d,/APIs básicas do OCR indisponíveis/);assert.match(d,/Cache local: Não confirmado/);
    await p.evaluate(()=>{for(const [n,desc] of window.__caps){if(desc)Object.defineProperty(window,n,desc);else delete window[n];}window.__diagConsultas=[];caches.match=async (url,opts)=>{window.__diagConsultas.push([new URL(url).pathname,opts.cacheName]);return url.endsWith('index.html')?new Response('<html>versão errada</html>',{headers:{'content-type':'text/html'}}):url.endsWith('worker.min.js')?new Response('fixture'):undefined};});
    d=await checkDiag();assert.match(d,/não foram confirmados juntos/);assert.match(d,/1 de 6 recursos conhecidos/);
-   const calls=await p.evaluate(()=>window.__diagConsultas);assert.equal(calls.length,7);assert.deepEqual(calls[0],['/pdf-ia/index.html','pdf-ia-v78']);assert(calls.slice(1).every(([url,cache])=>url.startsWith('/pdf-ia/ocr/')&&cache==='pdf-ia-ocr-r1'));
+   const calls=await p.evaluate(()=>window.__diagConsultas);assert.equal(calls.length,7);assert.deepEqual(calls[0],['/pdf-ia/index.html','pdf-ia-v79']);assert(calls.slice(1).every(([url,cache])=>url.startsWith('/pdf-ia/ocr/')&&cache==='pdf-ia-ocr-r1'));
    await p.evaluate(()=>{caches.match=async()=>undefined;Object.defineProperty(navigator,'clipboard',{configurable:true,value:undefined});});
    d=await checkDiag();assert.match(d,/não foram confirmados juntos/);assert.match(d,/0 de 6 recursos/);assert.match(d,/API moderna de cópia não disponível/);
    await p.evaluate(()=>{caches.match=window.__cacheMatch;delete window.__diagConsultas;delete navigator.clipboard;window.__cachesDesc=Object.getOwnPropertyDescriptor(window,'caches');Object.defineProperty(window,'caches',{configurable:true,value:undefined});});
@@ -56,15 +56,56 @@ const permits=new Set(['/pdf-ia/','/pdf-ia/index.html','/pdf-ia/sw.js','/pdf-ia/
    await p.addScriptTag({path:require.resolve('axe-core/axe.min.js')});
    const issues=await p.evaluate(async()=>{const a=await axe.run(document,{runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa']}});return a.violations.map(v=>v.id);});
    assert.deepEqual(issues,[]);
+   await p.evaluate(()=>{
+     window.__shares=[];window.__shareMode='ok';
+     Object.defineProperty(navigator,'canShare',{configurable:true,value:d=>window.__shareMode!=='unsupported'&&d.files.length===1});
+     Object.defineProperty(navigator,'share',{configurable:true,value:async d=>{
+       window.__shares.push({keys:Object.keys(d),nome:d.files[0].name,tipo:d.files[0].type,body:await d.files[0].text()});
+       if(window.__shareMode==='cancel')throw new DOMException('cancel','AbortError');
+       if(window.__shareMode==='error')throw Error('erro sintético');
+     }});
+   });
    await p.locator('#file').setInputFiles({name,mimeType:'application/pdf',buffer:pdf});
    await p.locator('#btnConverter').click();await p.waitForFunction(()=>document.querySelector('#progress').hidden&&document.querySelector('#results article pre'));
    assert((await p.locator('#results pre').textContent()).includes(marker));
    const dl=p.waitForEvent('download');await p.locator('#results article').getByRole('button',{name:/Baixar/}).click();const f=await dl;
    assert(fs.readFileSync(await f.path(),'utf8').includes(marker));
+   const shar=p.locator('#results article').getByRole('button',{name:'Compartilhar arquivo'});
+   assert(await shar.isVisible());assert.equal(await p.evaluate(()=>window.__shares.length),0);
+   const body=fs.readFileSync(await f.path(),'utf8');await shar.click();
+   await p.waitForFunction(()=>window.__shares.length===1);
+   assert.deepEqual(await p.evaluate(()=>window.__shares[0]),{keys:['files'],nome:f.suggestedFilename(),tipo:'text/plain;charset=utf-8',body});
+   await p.waitForFunction(()=>document.querySelector('#avisos').textContent.includes('não confirma entrega'));
+   await p.evaluate(()=>window.__shareMode='cancel');await shar.click();
+   await p.waitForFunction(()=>document.querySelector('#avisos').textContent.includes('Compartilhamento cancelado'));
+   assert.equal(await p.evaluate(()=>window.__shares.length),2);
+   await p.evaluate(()=>window.__shareMode='unsupported');await shar.click();
+   await p.waitForFunction(()=>document.querySelector('#avisos').textContent.includes('Compartilhamento de arquivo indisponível'));
+   assert.equal(await p.evaluate(()=>window.__shares.length),2);
+   await p.evaluate(()=>window.__shareMode='error');await shar.click();
+   await p.waitForFunction(()=>document.querySelector('#avisos').textContent.includes('Compartilhamento não concluído'));
+   assert.equal(await p.evaluate(()=>window.__shares.length),3);assert.equal(downloads,1);
+   assert.equal(await p.locator('#results pre').textContent(),body);
+   // A synchronous legacy exception must neither keep a hidden textarea nor claim success.
+   await p.evaluate(()=>{Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:()=>{throw Error('síncrona')}}});document.execCommand=()=>{throw Error('legada')};});
+   await p.locator('#results article').getByRole('button',{name:'Copiar texto'}).click();
+   await p.waitForFunction(()=>window.getSelection().toString().includes('MarcadorPrivacidadeFicticioQWX'));
+   assert.equal(await p.evaluate(()=>Array.from(document.querySelectorAll('body>textarea')).length),0);
+   assert.equal(await p.evaluate(()=>window.getSelection().getRangeAt(0).cloneContents().textContent),body);
+   await p.evaluate(()=>{delete navigator.clipboard;delete document.execCommand;window.getSelection().removeAllRanges();window.__shareMode='ok';});
+
    await p.locator('#aba-yt').click();if(!(await p.locator('#ytCola').isVisible()))await p.locator('.yt-outras>summary').click();
+   await p.locator('input[name=ytFmt][value=md]').check();
    await p.locator('#ytCola').fill(speech+' e texto inventado somente para auditoria.');
    await p.locator('#ytUsarCola').click();await p.locator('#ytConverter').click();await p.locator('#ytResults article pre').waitFor();
    assert((await p.locator('#ytResults pre').textContent()).toLowerCase().includes(speech.toLowerCase()));
+   const ytShare=p.locator('#ytResults article').getByRole('button',{name:'Compartilhar arquivo'});
+   assert(await ytShare.isVisible());assert.equal(await p.evaluate(()=>window.__shares.length),3);
+   await ytShare.click();await p.waitForFunction(()=>window.__shares.length===4);
+   assert.equal(await p.evaluate(()=>window.__shares[3].body),await p.locator('#ytResults pre').textContent());
+   assert.equal(await p.evaluate(()=>window.__shares[3].tipo),'text/markdown;charset=utf-8');assert.match(await p.evaluate(()=>window.__shares[3].nome),/\.md$/);assert.equal(downloads,1);
+   await p.evaluate(()=>{delete navigator.share;delete navigator.canShare;delete window.__shares;});
+
    const snapshots=await p.evaluate(async()=>{
      const cacheNames=await caches.keys(),cached=[];
      for(const n of cacheNames){for(const r of await(await caches.open(n)).keys())cached.push(r.url);}
@@ -81,6 +122,7 @@ const permits=new Set(['/pdf-ia/','/pdf-ia/index.html','/pdf-ia/sw.js','/pdf-ia/
    assert(requests.length>0);
    assert(requests.every(r=>r.method==='GET'&&r.payloadLength===0&&permits.has(new URL(r.url,url).pathname)));
    assert(attempts.every(r=>r.url.startsWith(url+'/')&&r.method==='GET'&&!r.body&&permits.has(new URL(r.url).pathname)),JSON.stringify(attempts));
+   console.log('Compartilhamento stub: PDF TXT e legenda Markdown, arquivos integrais, só clique, cancelamento/falha/incompatibilidade sem download adicional, exceção de cópia sem textarea residual.');
    console.log('Diagnóstico local: APIs presentes/ausentes, cache real/vazio/incorreto/recusado, somente 7 caminhos permitidos, sem rede adicional.');
    console.log('Privacidade online: somente GET dos recursos estáticos permitidos; zero transmissão de arquivos/texto, OCR/repetidor desligados, cache e storage sem marcadores, download local e recarga sem fila. Rodapé 320px teclado/axe aprovado.');
  }finally{if(b)await b.close();server.close();}
