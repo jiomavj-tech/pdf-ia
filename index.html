@@ -40,7 +40,7 @@
     --ink:#141C33;
     --sheet:#FFFFFF;
     --mark:#EDE04A;
-    --muted:#666E8C;
+    --muted:#59617C;
     --line:#C9CDDC;
     --warn:#A8500F;
     --sans:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
@@ -213,7 +213,8 @@
     border:1.5px solid var(--ink);background:var(--ink);color:var(--sheet);border-radius:2px;cursor:pointer}
   button.ghost{background:transparent;color:var(--ink)}
   button:hover{opacity:.85}
-  button:focus-visible{outline:3px solid var(--mark);outline-offset:2px}
+  button:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+  .batch button:focus-visible{outline-color:var(--sheet)}
   .flag{padding:12px 18px;font-size:13.5px;background:#FBF3E4;color:var(--warn);
         border-bottom:1px solid var(--line);margin:0}
   .flag.err{background:#FBE9E7;color:#8C2A1C}
@@ -315,7 +316,7 @@
   .yt-item-sub{font-size:12px;color:var(--muted);margin-top:2px;font-family:var(--mono);
     word-break:break-all}
   .yt-item-x{background:none;border:none;color:var(--muted);font-size:20px;line-height:1;
-    cursor:pointer;padding:0 4px}
+    cursor:pointer;padding:0 4px;width:44px;height:44px;flex:none}
   .yt-item-x:hover{color:var(--ink)}
   .yt-item-cola{width:100%;margin-top:8px;min-height:74px;resize:vertical;
     font-family:var(--mono);font-size:12px;padding:9px;border:1.5px solid var(--line);
@@ -382,6 +383,7 @@
   .passos{list-style:none;margin:0 0 18px;padding:0;counter-reset:passo}
   .passo{display:flex;gap:14px;background:var(--sheet);border:1.5px solid var(--line);
          border-radius:2px;padding:16px 18px;margin-bottom:12px}
+  .passo[hidden]{display:none}
   .passo-n{flex:none;width:30px;height:30px;border-radius:50%;background:var(--ink);color:var(--sheet);
     font-family:var(--mono);font-size:14px;font-weight:700;display:flex;align-items:center;justify-content:center}
   .passo-corpo{flex:1;min-width:0}
@@ -413,7 +415,7 @@
     <p class="lede">Extrai o texto das páginas e devolve um arquivo limpo, muito mais barato de enviar para uma IA do que o PDF original. Tudo acontece dentro do seu navegador.</p>
     <div class="acoes-topo">
     <div class="share-wrap" id="shareWrap">
-      <button type="button" class="btn-share" id="btnShare" aria-haspopup="true" aria-expanded="false">
+      <button type="button" class="btn-share" id="btnShare" aria-controls="shareMenu" aria-expanded="false">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
              stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/>
@@ -613,8 +615,7 @@
     <!-- No telemóvel não há barra de favoritos para arrastar o atalho, por isso
          o caminho principal é outro: copiar a transcrição do próprio YouTube.
          O JS mostra um dos dois conjuntos. -->
-    <div id="passosCel" hidden>
-      <li class="passo">
+      <li class="passo" data-passos="cel" hidden>
         <div class="passo-n">1</div>
         <div class="passo-corpo">
           <h3>Copie a transcrição no YouTube</h3>
@@ -622,7 +623,7 @@
              role até <span class="chave">Mostrar transcrição</span>, segure no texto,
              <b>selecionar tudo</b> e copiar.</p>
           <div class="yt-linha">
-            <input type="url" id="ytUrlCel" placeholder="https://youtu.be/…"
+            <input type="url" id="ytUrlCel" aria-label="Link do vídeo YouTube" placeholder="https://youtu.be/…"
                    autocomplete="off" spellcheck="false">
             <button type="button" id="ytAbrirCel">Abrir</button>
           </div>
@@ -631,17 +632,16 @@
         </div>
       </li>
 
-      <li class="passo">
+      <li class="passo" data-passos="cel" hidden>
         <div class="passo-n">2</div>
         <div class="passo-corpo">
           <h3>Cole aqui</h3>
           <div id="celCola"></div>
         </div>
       </li>
-    </div>
+    
 
-    <div id="passosPc">
-      <li class="passo">
+      <li class="passo" data-passos="pc">
         <div class="passo-n">1</div>
         <div class="passo-corpo">
           <h3>Instale o atalho <span class="passo-tag">só a primeira vez</span></h3>
@@ -657,14 +657,14 @@
         </div>
       </li>
 
-      <li class="passo">
+      <li class="passo" data-passos="pc">
         <div class="passo-n">2</div>
         <div class="passo-corpo">
           <h3>Abra o vídeo e clique no favorito</h3>
           <p>Cole o link aqui e aperte <b>Abrir</b>. Na página que abrir, clique no favorito
              <b>🎣 Pegar do YouTube</b> — ele baixa um arquivo com a legenda.</p>
           <div class="yt-linha">
-            <input type="url" id="ytUrl" placeholder="https://youtu.be/…  ou  …/playlist?list=PL…"
+            <input type="url" id="ytUrl" aria-label="Link do vídeo ou playlist YouTube" placeholder="https://youtu.be/…  ou  …/playlist?list=PL…"
                    autocomplete="off" spellcheck="false">
             <button type="button" id="ytColar" class="ghost">Colar</button>
             <button type="button" id="ytAbrir">Abrir</button>
@@ -673,7 +673,7 @@
              num arquivo só.</p>
         </div>
       </li>
-    </div>
+    
 
     <li class="passo">
       <div class="passo-n">3</div>
@@ -710,7 +710,7 @@
       <label class="yt-rotulo" for="ytCola">Colar a transcrição à mão</label>
       <p class="passo-nota" style="margin:0 0 8px">No YouTube: <span class="chave">…mais</span> →
          <span class="chave">Mostrar transcrição</span>, selecionar tudo e copiar.</p>
-      <textarea class="yt-cola" id="ytCola" spellcheck="false"
+      <textarea class="yt-cola" id="ytCola" aria-label="Colar a transcrição" spellcheck="false"
         placeholder="0:00&#10;fala galera hoje a gente vai pescar tilápia&#10;0:04&#10;na represa aqui de casa"></textarea>
       <div class="yt-linha" style="margin-top:10px">
         <button type="button" id="ytUsarCola">Usar esta transcrição</button>
@@ -729,7 +729,7 @@
 
   <section class="yt-lote" id="ytLote" hidden>
       <div class="fila-topo">
-        <span id="ytResumo">0 vídeos</span>
+        <span id="ytResumo" aria-live="polite">0 vídeos</span>
         <span class="fila-acoes">
           <button type="button" id="ytBuscarTudo" hidden>Buscar todas pelo repetidor</button>
           <button type="button" id="ytLimparLote">Limpar</button>
@@ -738,7 +738,7 @@
       <div id="ytLista"></div>
       <div class="fila-rodape">
         <button type="button" class="btn-converter" id="ytConverter">Converter</button>
-        <span class="fila-aviso" id="ytAviso" hidden></span>
+        <span class="fila-aviso" id="ytAviso" role="status" hidden></span>
       </div>
     </section>
 
@@ -753,7 +753,7 @@
       <span style="color:var(--muted);font-size:12.5px">aplicado na próxima conversão</span>
     </div>
     <div class="progress" id="ytProgress" hidden>
-      <span id="ytProgressText">A limpar…</span>
+      <span id="ytProgressText" role="status" aria-live="polite">A limpar…</span>
       <div class="bar"><i id="ytProgressBar"></i></div>
     </div>
 
@@ -875,7 +875,7 @@
     <p>O leitor de PDF e o de legendas estão embutidos neste arquivo: PDFs e transcrições coladas nunca saem do seu computador, e tudo funciona em modo avião. Há duas exceções, ambas opcionais e ambas desligadas de origem: o repetidor do separador profissional, e o leitor de páginas escaneadas, que da primeira vez baixa ~5&nbsp;MB deste mesmo site. Nem um nem outro envia o que você abriu — e enquanto não os ligar, não há requisição de rede nenhuma.</p>
     <p>A estimativa de tokens usa a média de ~4 caracteres por token, para comparar tamanhos. PDFs escaneados não têm texto embutido: para esses, ligue «Ler páginas escaneadas» nas opções.</p>
     <p class="direitos">© 2026 Jeovani · Todos os direitos reservados. Usar é livre; copiar, redistribuir, hospedar ou vender exige autorização.
-      <span class="versao">versão <b id="versaoApp">29</b><span id="versaoEstado"></span></span></p>
+      <span class="versao">versão <b id="versaoApp">30</b><span id="versaoEstado"></span></span></p>
   </footer>
 
   <div class="avisos" id="avisos" role="status" aria-live="polite" aria-atomic="false"></div>
@@ -5513,15 +5513,19 @@ var Tubo = (function () {
       '<div class="stat savings"><b>'+saved+'%</b><em>menor que o PDF</em></div>';
     el.appendChild(stats);
 
-    var pre=document.createElement('pre'); pre.className='preview';
+    var pre=document.createElement('pre'); pre.className='preview';pre.tabIndex=0;pre.setAttribute('aria-label','Prévia de '+name);
     var LIMITE=3000;
     if(text.length>LIMITE){
       pre.textContent=text.slice(0,LIMITE)+'\n\n…';
       var mais=document.createElement('button');
       mais.className='ghost'; mais.type='button';
-      mais.textContent='Ver o texto inteiro ('+fmtNum(chars)+' caracteres)';
+      var rotuloMais='Ver o texto inteiro ('+fmtNum(chars)+' caracteres)';
+      mais.textContent=rotuloMais;mais.setAttribute('aria-expanded','false');
       mais.addEventListener('click',function(){
-        pre.textContent=text; mais.remove();
+        var aberta=mais.getAttribute('aria-expanded')==='true';
+        pre.textContent=aberta?text.slice(0,LIMITE)+'\n\n…':text;
+        mais.textContent=aberta?rotuloMais:'Recolher texto';
+        mais.setAttribute('aria-expanded',String(!aberta));
       });
       el.appendChild(pre); el.appendChild(mais);
     }else{
@@ -5970,7 +5974,7 @@ var Tubo = (function () {
 
     document.getElementById('shCopy').addEventListener('click',function(){
       var url=endereco();
-      fechar();
+      fechar();btn.focus();
       copyText(url).then(function(){
         avisar('Link copiado');
       },function(){
@@ -6170,9 +6174,9 @@ var Tubo = (function () {
     // setas do teclado: exigência de um tablist que se diz tablist
     b.addEventListener('keydown', function (e) {
       var d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
-      if (!d) return;
+      if (!d&&e.key!=='Home'&&e.key!=='End') return;
       e.preventDefault();
-      var alvo = ABAS[(i + d + ABAS.length) % ABAS.length];
+      var alvo = e.key==='Home'?ABAS[0]:e.key==='End'?ABAS[ABAS.length-1]:ABAS[(i + d + ABAS.length) % ABAS.length];
       mostrarAba(alvo.aba); $(alvo.aba).focus();
     });
   });
@@ -6406,7 +6410,7 @@ var Tubo = (function () {
 
       var x = document.createElement('button');
       x.type = 'button'; x.className = 'yt-item-x'; x.textContent = '×';
-      x.setAttribute('aria-label', 'Tirar da lista');
+      x.setAttribute('aria-label', 'Tirar '+(it.titulo||it.rotulo||it.videoId||'transcrição')+' da lista');
       x.addEventListener('click', function () {
         ytLote = ytLote.filter(function (o) { return o.id !== it.id; });
         desenharLote();
@@ -6456,6 +6460,7 @@ var Tubo = (function () {
         var ta = document.createElement('textarea');
         ta.className = 'yt-item-cola';
         ta.placeholder = 'Cole aqui a transcrição deste vídeo…';
+        ta.setAttribute('aria-label','Transcrição de '+(it.titulo||it.videoId||'vídeo '+(i+1)));
         /* «input» guarda o que foi escrito sem redesenhar; «change» (que só
            dispara ao sair da caixa) é que redesenha. Redesenhar a cada tecla
            destruía as outras caixas do lote e levava com elas o texto que o
@@ -6567,11 +6572,9 @@ var Tubo = (function () {
   }
 
   (function () {
-    var cel = $('passosCel'), pc = $('passosPc');
-    if (!cel || !pc) return;
     var movel = noTelemovel();
-    cel.hidden = !movel;
-    pc.hidden = movel;
+    document.querySelectorAll('[data-passos=cel]').forEach(function(el){el.hidden=!movel;});
+    document.querySelectorAll('[data-passos=pc]').forEach(function(el){el.hidden=movel;});
 
     if (movel) {
       // a caixa de colar deixa de estar escondida em «outras formas» e sobe
@@ -6588,7 +6591,7 @@ var Tubo = (function () {
       if (dz) {
         var sub = dz.querySelector('.tile-sub');
         if (sub) sub.textContent = 'Só se você já tiver o arquivo da legenda guardado';
-        dz.style.opacity = '.75';
+        // Não reduzir contraste do controle de escolher legenda.
       }
       // o atalho continua disponível, mas fora do caminho principal
       var det = document.querySelector('.yt-outras');
@@ -6952,14 +6955,20 @@ var Tubo = (function () {
       el.appendChild(a);
     }
 
-    var pre = document.createElement('pre'); pre.className = 'preview';
+    var pre = document.createElement('pre'); pre.className = 'preview';pre.tabIndex=0;pre.setAttribute('aria-label','Prévia de '+r.nome);
     var LIMITE = 3000;
     if (r.md.length > LIMITE) {
       pre.textContent = r.md.slice(0, LIMITE) + '\n\n…';
       var mais = document.createElement('button');
       mais.className = 'ghost'; mais.type = 'button';
-      mais.textContent = 'Ver o arquivo inteiro (' + fmtNum(chars) + ' caracteres)';
-      mais.addEventListener('click', function () { pre.textContent = r.md; mais.remove(); });
+      var rotuloMais='Ver o arquivo inteiro ('+fmtNum(chars)+' caracteres)';
+      mais.textContent=rotuloMais;mais.setAttribute('aria-expanded','false');
+      mais.addEventListener('click',function(){
+        var aberta=mais.getAttribute('aria-expanded')==='true';
+        pre.textContent=aberta?r.md.slice(0,LIMITE)+'\n\n…':r.md;
+        mais.textContent=aberta?rotuloMais:'Recolher texto';
+        mais.setAttribute('aria-expanded',String(!aberta));
+      });
       el.appendChild(pre); el.appendChild(mais);
     } else { pre.textContent = r.md; el.appendChild(pre); }
 

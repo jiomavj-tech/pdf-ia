@@ -29,7 +29,17 @@ const root=path.resolve(__dirname,'..');
    const end=await p.evaluate(()=>document.activeElement.id);
    await p.keyboard.press('Home');
    const home=await p.evaluate(()=>document.activeElement.id);
-   console.log('AXE_BASELINE',JSON.stringify(audit));console.log('TECLADO',JSON.stringify({right,end,home}));
+   console.log('AXE_DESKTOP',JSON.stringify(audit.map(a=>({tab:a.tab,violations:a.violations}))));
+   console.log('TECLADO',JSON.stringify({right,end,home}));assert.equal(end,'aba-pro');assert.equal(home,'aba-pdf');
+   assert(audit.every(a=>!a.violations.length),'axe desktop sem violações');
+   const mobile=await b.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,userAgent:'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/134.0 Mobile Safari/537.36'});
+   const mp=await mobile.newPage();await mp.goto(url+'/pdf-ia/');await mp.addScriptTag({path:require.resolve('axe-core/axe.min.js')});
+   for(const tab of ['pdf','yt','pro']){
+     await mp.locator('#aba-'+tab).click();
+     const violations=await mp.evaluate(async()=>{const a=await axe.run(document,{runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa']}});return a.violations.map(v=>({id:v.id,nodes:v.nodes.map(n=>n.target)}));});
+     console.log('AXE_MOBILE',tab,JSON.stringify(violations));assert.deepEqual(violations,[]);
+   }
+   await mobile.close();
    await p.locator('#aba-pdf').click();
    const fixture=await c.newPage();await fixture.setContent(Array.from({length:120},(_,i)=>'<section style="break-after:page"><h1>Página teste '+(i+1)+'</h1><p>'+('Conteúdo sintético de desempenho e validação da leitura. '.repeat(30))+'</p></section>').join(''));
    const pdf=await fixture.pdf();await fixture.close();
@@ -42,7 +52,18 @@ const root=path.resolve(__dirname,'..');
    assert(pre.length<3100,'preview limitada');
    await p.locator('#results button').filter({hasText:'Ver o texto inteiro'}).click();
    const completo=await p.locator('#results pre').textContent();assert.match(completo,/Página teste 120/);
+   await p.getByRole('button',{name:'Recolher texto'}).click();
+   assert.equal((await p.locator('#results pre').textContent()).length,pre.length);
+   assert.equal(await p.evaluate(()=>document.activeElement.textContent),'Ver o texto inteiro ('+completo.length.toLocaleString('pt-BR')+' caracteres)');
+   const axeResult=await p.evaluate(async()=>{const a=await axe.run(document,{runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa']}});return a.violations.map(v=>({id:v.id,nodes:v.nodes.map(n=>n.target)}));});
+   console.log('AXE_RESULT',JSON.stringify(axeResult));assert.deepEqual(axeResult,[]);
    await p.locator('#filaLimpar').click();assert.equal(await p.locator('#results article').count(),0);
-   console.log('PERF_BASELINE',JSON.stringify({pages:120,ms:took,pdfBytes:pdf.length,textChars:completo.length,previewChars:pre.length}));
+   console.log('PERF',JSON.stringify({pages:120,ms:took,pdfBytes:pdf.length,textChars:completo.length,previewChars:pre.length}));
+   await p.locator('#aba-yt').click();if(!(await p.locator('#ytCola').isVisible()))await p.locator('.yt-outras > summary').click();await p.locator('#ytCola').fill('Texto literal <img src=x onerror=alert(1)> para verificar a prévia.');
+   await p.locator('#ytUsarCola').click();await p.locator('#ytConverter').click();
+   await p.locator('#ytResults article pre').waitFor();
+   assert.match(await p.locator('#ytResults article pre').textContent(),/<img src=x onerror=alert\(1\)>/);
+   assert.equal(await p.locator('#ytResults img').count(),0);
+   console.log('Markup de entrada permanece texto literal; nenhum elemento executado.');
  }finally{if(b)await b.close();server.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});
