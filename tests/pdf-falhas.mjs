@@ -231,3 +231,36 @@ for(const [raw,enc,opts,expected,missing,direct] of cmapCases){
 const unicodeNote=provenance({pages:[pg(1,{codigosUnicodeDiretos:3})],numPages:1},null,null,[]);
 assert.equal(unicodeNote.parcial,false);assert.match(unicodeNote.nota,/encoding Unicode predefinido/);assert.match(unicodeNote.nota,/glifos\/CIDs, avanços e ordem vertical não verificados/);
 console.log('CMap Unicode Type0: nomes Table 118, coleção, UCS-2/UTF-16BE, surrogate inválido, ToUnicode e CIDs não presumidos aprovados.');
+
+// /Redact explícito é intenção de ocultação: não ler conteúdo, OCR, nem tentar reconstruir região.
+const {redactPDF}=await import('./images-fixture.cjs').then(r=>r.default);
+for(const mode of ['ref','direct','arrayRef','escapedName','subtypeRef','singular','invalidRect','noImage','corruptContent']){
+ const fixture=Uint8Array.from(redactPDF(mode));
+ const r=await PDFText.extract(fixture),p=r.pages[0],control=r.pages[1];
+ assert.equal(r.numPages,2);
+ assert.equal(p.redacaoBloqueada,true,mode);assert.equal(p.lines.length,0,mode);
+ assert.equal(p.falhas.length,1,mode);assert.match(p.falhas[0],/anotação\/tarja de ocultação \(\/Redact\) explícita/);
+ assert.equal(control.lines.map(x=>x.text).join('\n'),'Pagina de controle sem anotacao, texto publico ficticio.');
+ assert.equal(control.redacaoBloqueada,undefined);
+ const imagens=await PDFText.openImages(fixture);
+ for(const somenteImagemGrande of [false,true]){
+  const ocr=await imagens.page(1,{somenteImagemGrande});
+  assert(ocr.ocrBloqueado&&ocr.redacaoBloqueada,mode);assert.equal(ocr.images.length,0,mode);
+  assert.match(ocr.avisos.join(' '),/Texto e OCR não extraídos/);
+ }
+ assert.equal((await imagens.page(2)).images.length,0);
+}
+for(const mode of ['unreferenced','otherAnnot','invisible']){
+ const f=Uint8Array.from(redactPDF(mode)),p=(await PDFText.extract(f)).pages[0];
+ assert(!p.redacaoBloqueada,mode);assert(p.lines.length>0,mode);assert.equal(p.falhas.length,0,mode);
+}
+const sel=await PDFText.extract(Uint8Array.from(redactPDF()),{pages:new Set([2])});
+assert.equal(sel.pages.length,1);assert.equal(sel.pages[0].n,2);assert(!sel.pages[0].redacaoBloqueada);
+const only=await PDFText.extract(Uint8Array.from(redactPDF('ref',true)));
+assert.equal(only.numPages,1);assert(only.pages[0].redacaoBloqueada);assert.equal(only.pages[0].lines.length,0);
+const info=provenance({pages:[{n:1,lines:[],redacaoBloqueada:true},pg(2)],numPages:2},null,new Set([1,2]),[]);
+assert(info.parcial);assert.match(info.nota,/Páginas omitidas integralmente.*: 1\./);
+assert.match(info.nota,/Páginas processadas pelo extrator: 2 \(1 de 2/);
+assert(!info.nota.includes('Páginas sem texto extraído: 1'));
+assert.match(info.nota,/não verifica anonimização nem detecta todas as tarjas/);
+console.log('Redact explícito: 9 formas e fluxos inválidos omitidos antes de texto/OCR; controles sem anotação, seleção e camada OCR invisível preservados.');
