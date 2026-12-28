@@ -525,14 +525,17 @@
 
   <details id="demoLocal" class="demo-local">
     <summary>Experimentar com exemplos fictícios (DEMO)</summary>
-    <p>Teste a conversão com exemplos criados para este app. Os resultados de demonstração ficam separados das suas filas, rascunhos e resultados. Nenhum arquivo pessoal é usado. A demonstração usa opções fixas: PDF sem limpeza e legenda geral.</p>
+    <p>Teste a conversão com exemplos criados para este app. Os resultados de demonstração ficam separados das suas filas, rascunhos e resultados. Nenhum arquivo pessoal é usado. A demonstração usa opções fixas: PDF sem limpeza, legenda geral e OCR de imagem fictícia.</p>
     <label for="demoFormato">Formato da demonstração
       <select id="demoFormato"><option value="txt">TXT</option><option value="md">Markdown</option></select>
     </label>
     <div class="busca-botoes">
       <button type="button" id="demoPdf" class="ghost">Converter PDF DEMO</button>
       <button type="button" id="demoVtt" class="ghost">Converter legenda DEMO</button>
+      <button type="button" id="demoOcr" class="ghost" aria-describedby="demoOcrNota">Testar OCR DEMO</button>
+      <button type="button" id="demoOcrCancelar" class="ghost" hidden>Cancelar OCR DEMO</button>
     </div>
+    <p id="demoOcrNota">Só ao testar OCR, o motor e modelo de português podem precisar de rede (cerca de 5 MB na primeira vez, variantes podem diferir). A imagem é criada neste aparelho, sem dados pessoais. O resultado não certifica todos os PDFs nem o modo avião.</p>
     <p id="demoEstado" role="status">Escolha um exemplo. Nenhuma conversão começou.</p>
     <pre class="preview" id="demoPreview" tabindex="0" aria-label="Resultado de demonstração" hidden></pre>
     <div class="busca-botoes" id="demoAcoes" hidden>
@@ -1005,7 +1008,7 @@
       <p>PDFs protegidos só são convertidos se a abertura por usuário e a permissão geral de extração estiverem confirmadas; OCR não contorna restrições. Só a árvore de páginas da referência cruzada atual é lida. Alguns casos de ocultação explícita, camadas opcionais, CropBox, recorte de texto (Tr 7) e extensão declarada fora de BBox de formulário levam à omissão da página com nota. <b>Não é um verificador de anonimização ou da aparência visível.</b> Use uma cópia autorizada com apenas o conteúdo visível incorporado e conferido quando houver material sigiloso ou ocultado. Confira a conversão no original.</p>
     </details>
     <p class="direitos">© 2026 Jeovani · Todos os direitos reservados. Usar é livre; copiar, redistribuir, hospedar ou vender exige autorização.
-      <span class="versao">versão <b id="versaoApp">87</b><span id="versaoEstado"></span></span></p>
+      <span class="versao">versão <b id="versaoApp">88</b><span id="versaoEstado"></span></span></p>
   </footer>
 
   <div class="avisos" id="avisos" role="status" aria-live="polite" aria-atomic="false"></div>
@@ -7081,14 +7084,15 @@ var Tubo = (function () {
     });
   })();
 
-  // Exemplo original, minúsculo e inteiramente local. Não usa filas,
+  var demoOcrAtivo=false;
+  // Exemplos originais e locais; somente OCR pode carregar recursos estáticos. Não usa filas,
   // opções, histórico ou resultados pessoais; só mostra as etapas de leitura
   // e conversão em um espaço separado, com preset explícito.
   (function(){
-    var pdfBtn=document.getElementById('demoPdf'),vttBtn=document.getElementById('demoVtt'),fmt=document.getElementById('demoFormato');
+    var pdfBtn=document.getElementById('demoPdf'),vttBtn=document.getElementById('demoVtt'),ocrBtn=document.getElementById('demoOcr'),cancelBtn=document.getElementById('demoOcrCancelar'),fmt=document.getElementById('demoFormato');
     var est=document.getElementById('demoEstado'),pre=document.getElementById('demoPreview'),acoes=document.getElementById('demoAcoes');
     var entradaBtn=document.getElementById('demoEntrada'),saidaBtn=document.getElementById('demoSaida'),limpar=document.getElementById('demoLimpar');
-    var resultado=null,rodando=false;
+    var resultado=null,rodando=false,ocrCancelado=false;
     function pdfDemo(){
       // Todos os caracteres da estrutura são ASCII; escape octal WinAnsi na
       // string do conteúdo, offsets xref correspondem aos bytes exatos.
@@ -7106,12 +7110,45 @@ var Tubo = (function () {
         'trailer\n<< /Size '+(offs.length+1)+' /Root 1 0 R >>\nstartxref\n'+x+'\n%%EOF\n';
       return new TextEncoder().encode(pdf);
     }
+    async function pdfImagemDemo(){
+      // Criar uma imagem real, não uma camada textual invisível ou um texto
+      // previamente conhecido pelo reconhecedor. O PDF só contém JPEG.
+      var cv=document.createElement('canvas');cv.width=1200;cv.height=600;
+      var ctx=cv.getContext('2d');if(!ctx)throw new Error('Canvas indisponível neste navegador.');
+      ctx.fillStyle='white';ctx.fillRect(0,0,1200,600);ctx.fillStyle='black';ctx.font='48px Arial, sans-serif';
+      ctx.fillText('DEMO: imagem fictícia de estudo',60,125);
+      ctx.fillText('Reconhecimento local de texto',60,225);
+      ctx.fillText('Nenhum dado pessoal nesta imagem',60,325);
+      var jpeg;
+      try{jpeg=await new Promise(function(ok,erro){cv.toBlob(function(b){if(b&&b.type==='image/jpeg')ok(b);else erro(new Error('Imagem JPEG indisponível.'));},'image/jpeg',0.96);});}
+      finally{cv.width=cv.height=0;}
+      var imagem=new Uint8Array(await jpeg.arrayBuffer()),enc=new TextEncoder(),partes=[],off=0,locais=[];
+      function adicionar(x){var b=typeof x==='string'?enc.encode(x):x;partes.push(b);off+=b.length;}
+      function obj(n,valores){locais.push(off);adicionar(n+' 0 obj\n');valores.forEach(adicionar);adicionar('\nendobj\n');}
+      var fluxo='q 450 0 0 225 35 100 cm /Im0 Do Q\n';
+      adicionar('%PDF-1.4\n');
+      obj(1,['<< /Type /Catalog /Pages 2 0 R >>']);
+      obj(2,['<< /Type /Pages /Kids [3 0 R] /Count 1 >>']);
+      obj(3,['<< /Type /Page /Parent 2 0 R /MediaBox [0 0 520 420] /Resources << /XObject << /Im0 5 0 R >> >> /Contents 4 0 R >>']);
+      obj(4,['<< /Length '+fluxo.length+' >>\nstream\n',fluxo,'endstream']);
+      obj(5,['<< /Type /XObject /Subtype /Image /Width 1200 /Height 600 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length '+imagem.length+' >>\nstream\n',imagem,'\nendstream']);
+      var x=off;adicionar('xref\n0 '+(locais.length+1)+'\n0000000000 65535 f \n'+locais.map(function(o){return String(o).padStart(10,'0')+' 00000 n \n';}).join('')+'trailer\n<< /Size '+(locais.length+1)+' /Root 1 0 R >>\nstartxref\n'+x+'\n%%EOF\n');
+      return new Uint8Array(await new Blob(partes).arrayBuffer());
+    }
     var legenda='WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nDEMO: esta fala é fictícia.\n\n00:00:02.000 --> 00:00:05.000\nA ideia principal aparece como texto, sem acessar a internet.\n';
-    function liberar(){rodando=false;pdfBtn.disabled=vttBtn.disabled=false;fmt.disabled=false;}
+    function liberar(){rodando=false;pdfBtn.disabled=vttBtn.disabled=ocrBtn.disabled=false;fmt.disabled=false;}
     function zerar(){resultado=null;pre.textContent='';pre.hidden=true;acoes.hidden=true;}
     async function converter(tipo){
-      if(rodando)return;rodando=true;pdfBtn.disabled=vttBtn.disabled=fmt.disabled=true;zerar();
-      est.textContent='Convertendo exemplo local…';
+      if(rodando)return;
+      var usaOcr=tipo==='ocr';
+      if(usaOcr&&(aRodar||aImportar)){est.textContent='Aguarde a conversão ou importação real terminar antes do OCR DEMO.';return;}
+      rodando=true;pdfBtn.disabled=vttBtn.disabled=ocrBtn.disabled=fmt.disabled=true;zerar();
+      if(usaOcr){
+        demoOcrAtivo=true;ocrCancelado=false;btnConverter.disabled=true;
+        cancelBtn.hidden=false;cancelBtn.disabled=false;cancelBtn.textContent='Cancelar OCR DEMO';
+      }
+      est.textContent=usaOcr?'Criando imagem fictícia local…':'Convertendo exemplo local…';
+      var foiCancelado=function(){return ocrCancelado;};
       var formato=fmt.value==='md'?'md':'txt',ext='.'+formato;
       try{
         var saida,arquivo,entrada,tipoEntrada;
@@ -7121,6 +7158,26 @@ var Tubo = (function () {
           if(!res.pages.length||!res.pages.some(function(p){return p.lines.length;}))throw new Error('Não foi possível ler o PDF de exemplo.');
           saida=formato==='md'?ToMarkdown.convert(res.pages,{pageMarks:true,hifens:'original'}):
             res.pages.map(function(p){return '[página '+p.n+']\n'+p.lines.map(function(l){return l.text;}).join('\n');}).join('\n\n');
+        }else if(usaOcr){
+          var bytesImagem=await pdfImagemDemo();entrada=new Blob([bytesImagem],{type:'application/pdf'});arquivo='demo-digitalizado.pdf';tipoEntrada='OCR';
+          if(foiCancelado())throw new Error('DEMO cancelada');
+          var resImagem=await PDFText.extract(bytesImagem,{cancelado:foiCancelado});
+          if(foiCancelado())throw new Error('DEMO cancelada');
+          if(resImagem.pages.length!==1)throw new Error('Não foi possível abrir a página de imagem fictícia.');
+          var docImagem=await PDFText.openImages(bytesImagem,{cancelado:foiCancelado});
+          if(foiCancelado())throw new Error('DEMO cancelada');
+          var pgImagem=await docImagem.page(1,{});
+          if(foiCancelado())throw new Error('DEMO cancelada');
+          if(!pgImagem||!pgImagem.images.length||pgImagem.ocrBloqueado||pgImagem.redacaoBloqueada||pgImagem.camadasBloqueada||pgImagem.textoRecorteBloqueado)throw new Error('Imagem fictícia não disponível para OCR.');
+          est.textContent='Reconhecendo a imagem fictícia…';
+          var itens=await OCR.reconhecer(pgImagem,{cancelado:foiCancelado,onEstado:function(texto,fracao){
+            if(!foiCancelado())est.textContent='OCR DEMO · '+texto+(fracao==null?'':' ('+Math.round(fracao*100)+'%)');
+          }});
+          if(foiCancelado())throw new Error('DEMO cancelada');
+          if(!itens.length)throw new Error('O OCR não reconheceu texto na imagem de exemplo.');
+          resImagem.pages[0].lines=PDFText.assemble(itens);resImagem.pages[0].ocr=true;
+          var notaDemo='DEMO OCR — reconhecimento de imagem fictícia; pode conter erros.';
+          saida=(formato==='md'?'> '+notaDemo:notaDemo)+'\n\n'+(formato==='md'?ToMarkdown.convert(resImagem.pages,{pageMarks:true,hifens:'original'}):'[página 1]\n'+resImagem.pages[0].lines.map(function(l){return l.text;}).join('\n'));
         }else{
           entrada=new Blob([legenda],{type:'text/vtt;charset=utf-8'});arquivo='demo-legenda.vtt';tipoEntrada='VTT';
           var lido=Legendas.ler(legenda),limpo=LimparFala.processar(lido.falas,{fiel:true,muletas:0,cta:false,sobreposicao:'temporal'});
@@ -7129,12 +7186,25 @@ var Tubo = (function () {
         }
         resultado={entrada:entrada,nomeEntrada:arquivo,saida:saida,nomeSaida:'demo-'+tipo+ext,tipo:formato==='md'?'text/markdown;charset=utf-8':'text/plain;charset=utf-8'};
         pre.textContent=saida;pre.hidden=false;acoes.hidden=false;
-        est.textContent='DEMO '+tipoEntrada+' → '+formato.toUpperCase()+' · exemplo convertido localmente. Não altera seus arquivos.';
-      }catch(e){est.textContent='Não foi possível concluir a demonstração neste navegador. Confira o diagnóstico de compatibilidade. Não houve alteração na sua fila.';}
-      finally{liberar();}
+        est.textContent='DEMO '+tipoEntrada+' → '+formato.toUpperCase()+' · exemplo convertido localmente. Não altera seus arquivos.'+(usaOcr?' O reconhecimento pode conter erros.':'');
+      }catch(e){
+        if(usaOcr&&foiCancelado())est.textContent='OCR DEMO cancelado. Não houve alteração na sua fila.';
+        else if(usaOcr)est.textContent='OCR DEMO não concluído: '+((e&&e.message)||'erro desconhecido')+' Confira a rede e o diagnóstico; tente novamente. Não houve alteração na sua fila.';
+        else est.textContent='Não foi possível concluir a demonstração neste navegador. Confira o diagnóstico de compatibilidade. Não houve alteração na sua fila.';
+      }finally{
+        if(usaOcr){
+          cancelBtn.disabled=true;await OCR.desligar();demoOcrAtivo=false;btnConverter.disabled=aRodar||aImportar;
+          var foco=document.activeElement===cancelBtn;cancelBtn.hidden=true;cancelBtn.disabled=false;liberar();if(foco)ocrBtn.focus();
+        }else liberar();
+      }
     }
     pdfBtn.addEventListener('click',function(){converter('pdf');});
     vttBtn.addEventListener('click',function(){converter('vtt');});
+    ocrBtn.addEventListener('click',function(){converter('ocr');});
+    cancelBtn.addEventListener('click',function(){
+      if(!demoOcrAtivo)return;
+      ocrCancelado=true;cancelBtn.disabled=true;est.textContent='Cancelando OCR DEMO após a etapa atual…';
+    });
     entradaBtn.addEventListener('click',function(){if(resultado)baixarBlob(resultado.nomeEntrada,resultado.entrada);});
     saidaBtn.addEventListener('click',function(){if(resultado)download(resultado.nomeSaida,resultado.saida,resultado.tipo);});
     limpar.addEventListener('click',function(){zerar();est.textContent='Demonstração limpa. Seus outros dados continuam intactos.';pdfBtn.focus();});
@@ -8146,7 +8216,7 @@ var Tubo = (function () {
     });
 
     btnConverter.textContent='Converter '+fila.length+' arquivo'+(fila.length>1?'s':'');
-    btnConverter.disabled=aRodar||aImportar;
+    btnConverter.disabled=aRodar||aImportar||demoOcrAtivo;
 
     if(fila.length>20 || peso>120*1024*1024){
       filaAviso.hidden=false;
@@ -8336,7 +8406,7 @@ var Tubo = (function () {
   }
 
   async function run(files){
-    if(aRodar || aImportar || !files.length) return;
+    if(aRodar || aImportar || !files.length || demoOcrAtivo) return;
 
     var rangeText=document.getElementById('pages').value.trim(), wanted;
     try { wanted=parseRange(rangeText,100000); }
