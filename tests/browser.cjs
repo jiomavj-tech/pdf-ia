@@ -36,13 +36,13 @@ const root=path.resolve(__dirname,'..');
     await p.goto(url+'/pdf-ia/');await p.evaluate(()=>navigator.serviceWorker.ready);
     await p.waitForFunction(()=>navigator.serviceWorker.controller!==null);
     assert((await p.evaluate(()=>caches.keys())).includes('outro-app-v1'));
-    assert.equal(await p.locator('#versaoApp').textContent(),'43');
+    assert.equal(await p.locator('#versaoApp').textContent(),'44');
     assert(await p.locator('#batch').isHidden());assert(await p.locator('#ytBatch').isHidden());
     assert(await p.evaluate(async()=>{const cache=await caches.open('pdf-ia-ocr-r1');return (await(await cache.match('/pdf-ia/ocr/worker.min.js')).text())==='motor anterior' && !(await cache.match('/pdf-ia/ocr/private-file.pdf'));}));
     assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
     await c.setOffline(true);await p.goto(url+'/pdf-ia/?offline=1');
     assert.equal(await p.evaluate(()=>fetch('ocr/worker.min.js').then(r=>r.text())),'motor anterior');
-    assert.equal(await p.locator('#versaoApp').textContent(),'43');
+    assert.equal(await p.locator('#versaoApp').textContent(),'44');
     assert(await p.locator('#batch').isHidden());assert(await p.locator('#ytBatch').isHidden());
     await p.locator('#file').setInputFiles({name:'teste.pdf',mimeType:'application/pdf',buffer:pdf});
     await p.locator('#pages').fill('0');await p.locator('#btnConverter').click();
@@ -150,7 +150,7 @@ const root=path.resolve(__dirname,'..');
     const alertas=await p.locator('#results').textContent();
     assert.match(alertas,/não solicita nem tenta descobrir senhas/);
     assert.match(alertas,/AES-256 não suportada/);
-    assert.match(alertas,/Nenhuma página legível/);
+    assert.match(alertas,/Não foi possível confirmar o índice e o catálogo atuais/);
     assert.match(alertas,/Documento de teste/);
     assert.equal(await p.locator('#results article pre').count(),1);
     await p.locator('#filaLimpar').click();
@@ -336,6 +336,25 @@ const root=path.resolve(__dirname,'..');
     const redMdOut=await redMdDl;assert.equal(redMdOut.suggestedFilename(),'duas-paginas-parcial.md');
     assert.equal(fs.readFileSync(await redMdOut.path(),'utf8'),parcialRedact);
     await p.evaluate(()=>window.restoreRedactOcr());
+    await p.locator('#filaLimpar').click();await p.locator('#pdfPadrao').click();
+    // Revisão atual somente; página anterior fictícia e raiz ambígua nunca saem.
+    const {incremental,xrefStreamPDF,ambiguousPDF,current,old}=require('./xref-fixture.cjs');
+    await p.locator('#file').setInputFiles([
+      {name:'revisao.pdf',mimeType:'application/pdf',buffer:incremental()},
+      {name:'xref-stream.pdf',mimeType:'application/pdf',buffer:xrefStreamPDF()},
+      {name:'raiz-incerta.pdf',mimeType:'application/pdf',buffer:ambiguousPDF('fakeEOF')}
+    ]);
+    await p.locator('#btnConverter').click();await p.waitForFunction(()=>document.querySelector('#progress').hidden&&document.querySelectorAll('#results pre').length===2);
+    assert.equal(await p.locator('#results pre').count(),2);
+    for(const value of await p.locator('#results pre').allTextContents()){assert.equal(value,current);assert(!value.includes(old));}
+    assert.match(await p.locator('#results').textContent(),/Não foi possível confirmar o índice e o catálogo atuais/);
+    const xrefZipDl=p.waitForEvent('download');await p.locator('#btnZip').click();
+    const xrefZip=await xrefZipDl;assert.match(xrefZip.suggestedFilename(),/pdf-convertidos-parcial-/);
+    const xrefEntries=await p.evaluate(async bytes=>{
+      const u=new Uint8Array(bytes);return Promise.all(ReadZip.listar(u).map(async i=>({nome:i.nome,texto:new TextDecoder().decode(await ReadZip.extrair(u,i))})));
+    },Array.from(fs.readFileSync(await xrefZip.path())));
+    assert.equal(xrefEntries.length,3);
+    assert(xrefEntries.filter(i=>i.nome!=='LEIA-ME-lote-parcial.txt').every(i=>i.texto===current&&!i.texto.includes(old)));
     await p.locator('#filaLimpar').click();await p.locator('#pdfPadrao').click();
     await p.locator('#aba-yt').click();
     await p.locator('#ytBlocos').selectOption('32000');
