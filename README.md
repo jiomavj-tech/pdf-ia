@@ -436,3 +436,7 @@ Escolha Geral (padrão conservador para palestras, aulas, homilias etc.) ou Pesc
 ### Cancelamento e resultados preservados (v26)
 
 Cancelar durante PDF interrompe entre páginas e conserva resultado parcial, identificado no nome; ao abrir ZIP interrompe entre entradas e deixa os PDFs extraídos na fila. Durante um lote, nova importação espera a finalização; mensagens de ZIP não apagam resultados anteriores. PDFs sem texto geram uma explicação em vez de arquivo vazio, sem sugerir upload. Controle de retirar arquivo tem alvo de toque ampliado e progresso acessível.
+
+### Nomes e importação de lote (v27)
+
+A exportação usa nomes compatíveis com sistemas de arquivos e sanitiza metadados YAML/Markdown. Legendas válidas de um lote JSON são preservadas mesmo que outras entradas estejam vazias ou inválidas. Um ID inválido não produz endereço ou caminho de arquivo: a legenda continua disponível sem link, com aviso. Arquivos de legenda acima de 64 MB devem ser divididos.

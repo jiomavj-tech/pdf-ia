@@ -870,7 +870,7 @@
     <p>O leitor de PDF e o de legendas estão embutidos neste arquivo: PDFs e transcrições coladas nunca saem do seu computador, e tudo funciona em modo avião. Há duas exceções, ambas opcionais e ambas desligadas de origem: o repetidor do separador profissional, e o leitor de páginas escaneadas, que da primeira vez baixa ~5&nbsp;MB deste mesmo site. Nem um nem outro envia o que você abriu — e enquanto não os ligar, não há requisição de rede nenhuma.</p>
     <p>A estimativa de tokens usa a média de ~4 caracteres por token, para comparar tamanhos. PDFs escaneados não têm texto embutido: para esses, ligue «Ler páginas escaneadas» nas opções.</p>
     <p class="direitos">© 2026 Jeovani · Todos os direitos reservados. Usar é livre; copiar, redistribuir, hospedar ou vender exige autorização.
-      <span class="versao">versão <b id="versaoApp">26</b><span id="versaoEstado"></span></span></p>
+      <span class="versao">versão <b id="versaoApp">27</b><span id="versaoEstado"></span></span></p>
   </footer>
 
   <div class="avisos" id="avisos" role="status" aria-live="polite" aria-atomic="false"></div>
@@ -2744,6 +2744,20 @@ if (typeof module !== "undefined" && module.exports) module.exports = ToMarkdown
 /* zip.js — cria ficheiros ZIP sem bibliotecas externas.
    Usa CompressionStream('deflate-raw'), nativa do navegador e do Node 18+.
    makeZip([{name, text}]) -> Promise<Blob> */
+// Nomes de saída são sempre ficheiros planos, mesmo quando vêm de ZIPs ou metadados.
+var Nomes = (function(){
+  function arquivo(nome){
+    var n=String(nome||'arquivo').replace(/[<>:"/\\|?*\x00-\x1f\x7f]/g,'-').replace(/^[. ]+|[. ]+$/g,'');
+    if(!n)n='arquivo';
+    if(/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(n))n='arquivo-'+n;
+    if(n.length>180){var m=n.match(/\.[a-z0-9]{1,8}$/i),ext=m?m[0]:'';n=n.slice(0,180-ext.length)+ext;}
+    return n;
+  }
+  function meta(v){return typeof v==='string'?v.replace(/[\x00-\x1f\x7f]+/g,' ').replace(/ +/g,' ').trim().slice(0,500):'';}
+  function markdown(v){return meta(v).replace(/[\\`*_[\]<>#]/g,'\\$&');}
+  function videoId(v){return typeof v==='string'&&/^[A-Za-z0-9_-]{11}$/.test(v)?v:'';}
+  return {arquivo:arquivo,meta:meta,markdown:markdown,videoId:videoId};
+})();
 var MakeZip = (function () {
   "use strict";
 
@@ -2784,7 +2798,8 @@ var MakeZip = (function () {
   function uniqueNames(entries) {
     var used = Object.create(null);
     return entries.map(function (e) {
-      var name = e.name, base = name.replace(/\.[^.]*$/, ""), ext = name.slice(base.length), n = 2;
+      var partes=String(e.name||'arquivo').split('/');
+      var name = partes.map(Nomes.arquivo).join('/'), base = name.replace(/\.[^.]*$/, ""), ext = name.slice(base.length), n = 2;
       while (used[name.toLowerCase()]) { name = base + " (" + n + ")" + ext; n++; }
       used[name.toLowerCase()] = 1;
       return { name: name, text: e.text };
@@ -3031,7 +3046,7 @@ var ReadZip = (function () {
         if(peso+it.size>MAX_LOTE) throw new Error("limite de 512 MB extraídos por ZIP; divida o lote");
         var dados = await extrair(bytes, it);
         peso+=dados.length;
-        var arquivo=new File([dados], it.nome.split("/").pop(), { type: "application/pdf" });
+        var arquivo=new File([dados], Nomes.arquivo(it.nome.split(/[\\/]/).pop()), { type: "application/pdf" });
         arquivo.origemZip=it.nome;
         saida.push(arquivo);
       } catch (e) {
@@ -4613,14 +4628,16 @@ var Pescaria = (function () {
     if (!itens || !itens.length) return '[]';
     return '[' + itens.map(function (i) {
       var t = i.termo || i;
-      return /[:#,\[\]{}]/.test(t) ? '"' + t + '"' : t;
+      return yamlTexto(t);
     }).join(', ') + ']';
   }
 
   function yamlTexto(v) {
     var s = String(v == null ? '' : v);
-    return /^[\w .\-\/()À-ÿ]*$/.test(s) && s.indexOf(': ') < 0
-      ? s : '"' + s.replace(/"/g, '\\"') + '"';
+    // YAML 1.2 aceita strings JSON; escapa barras, aspas e quebras de linha.
+    var ambiguo=/^(?:true|false|null|yes|no|on|off|~|[-+]?(?:\d|\.\d)|[.-])(?:.*)$/i.test(s);
+    return s && s===s.trim() && !ambiguo && /^[\w .\-\/()À-ÿ]+$/.test(s)
+      ? s : JSON.stringify(s);
   }
 
   function frontMatter(meta, tags) {
@@ -4711,7 +4728,7 @@ var Tubo = (function () {
 
   function ehPlaylist(url) { return !!idDaLista(url) && !idDoVideo(url); }
 
-  function urlDoVideo(id) { return 'https://www.youtube.com/watch?v=' + id; }
+  function urlDoVideo(id) { id=Nomes.videoId(id);return id?'https://www.youtube.com/watch?v='+id:''; }
   function urlDaLista(id) { return 'https://www.youtube.com/playlist?list=' + id; }
 
   /* Uma caixa de texto com vários links, um por linha ou colados no meio de
@@ -4829,12 +4846,12 @@ var Tubo = (function () {
 
     if (opts.frontMatter !== false) partes.push(P.frontMatter(meta, tags));
 
-    partes.push('# ' + (meta.titulo || 'Transcrição sem título'));
+    partes.push('# ' + Nomes.markdown(meta.titulo || 'Transcrição sem título'));
 
     var cab = [];
     if (meta.url) cab.push('[Assistir no YouTube](' + meta.url + ')');
     if (meta.duracao) cab.push('duração ' + meta.duracao);
-    if (meta.canal) cab.push('canal: ' + meta.canal);
+    if (meta.canal) cab.push('canal: ' + Nomes.markdown(meta.canal));
     if (cab.length) partes.push('_' + cab.join(' · ') + '_');
 
     if (opts.seccoes !== false) partes.push(P.seccoes(tags));
@@ -4933,7 +4950,8 @@ var Tubo = (function () {
       .normalize('NFD').replace(/[̀-ͯ]/g, '')
       .replace(/[^A-Za-z0-9]+/g, '-')
       .replace(/^-+|-+$/g, '').toLowerCase().slice(0, 60) || 'transcricao';
-    return base + (meta.videoId ? '-' + meta.videoId : '') + (ext || '.md');
+    var id=Nomes.videoId(meta.videoId);
+    return Nomes.arquivo(base+(id?'-'+id:'')+(ext||'.md'));
   }
 
   return {
@@ -5330,7 +5348,7 @@ var Tubo = (function () {
         words=semTexto?0:text?text.split(/\s+/).filter(Boolean).length:0,
         txtBytes=new Blob([text]).size,
         saved=file.size>0?Math.max(0,Math.round((1-txtBytes/file.size)*100)):0,
-        name=file.name.replace(/\.pdf$/i,'')+(res.cancelado?'-parcial':'')+(op.formato==='md'?'.md':'.txt');
+        name=Nomes.arquivo(file.name.replace(/\.pdf$/i,'')+(res.cancelado?'-parcial':'')+(op.formato==='md'?'.md':'.txt'));
 
     var el=document.createElement('article'); el.className='card';
     var head=document.createElement('div'); head.className='card-head';
@@ -5765,7 +5783,7 @@ var Tubo = (function () {
     var md=pdfLoteOp.formato==='md', ext=md?'.md':'.txt';
     var joined=batchResults.map(function(r){
       var titulo=r.name.replace(/\.(txt|md)$/,'');
-      return md ? ('# '+titulo+'\n\n'+r.text) : ('===== '+titulo+' =====\n\n'+r.text);
+      return md ? ('# '+Nomes.markdown(titulo)+'\n\n'+r.text) : ('===== '+titulo+' =====\n\n'+r.text);
     }).join('\n\n');
 
     // Juntar tudo é justamente o caso que estoura a janela do modelo: se a
@@ -6205,13 +6223,13 @@ var Tubo = (function () {
     var it = {
       id: ++ytSeq,
       url: dados.url || '',
-      videoId: dados.videoId || null,
+      videoId: Nomes.videoId(dados.videoId)||null,
       playlist: dados.playlist || null,
-      titulo: dados.titulo || '',
-      rotulo: dados.rotulo || '',
-      canal: dados.canal || '',
-      duracao: dados.duracao == null ? null : dados.duracao,
-      legenda: dados.legenda || '',
+      titulo: Nomes.meta(dados.titulo),
+      rotulo: Nomes.meta(dados.rotulo),
+      canal: Nomes.meta(dados.canal),
+      duracao: typeof dados.duracao==='number'&&Number.isFinite(dados.duracao)&&dados.duracao>=0?dados.duracao:null,
+      legenda: typeof dados.legenda==='string'?dados.legenda:'',
       origem: dados.origem || 'link'
     };
     ytLote.push(it);
@@ -6224,12 +6242,12 @@ var Tubo = (function () {
   async function buscarItem(it) {
     var dados = await Tubo.buscar(it.url, 'pt');
     if (dados.tipo === 'playlist') throw new Error('Este endereço é uma playlist, não um vídeo.');
-    it.legenda = dados.legenda || '';
+    it.legenda = typeof dados.legenda==='string'?dados.legenda:'';
     if (!it.legenda.trim()) throw new Error('O repetidor devolveu a legenda vazia.');
-    if (dados.titulo) it.titulo = dados.titulo;
-    if (dados.canal) it.canal = dados.canal;
+    if (dados.titulo) it.titulo = Nomes.meta(dados.titulo);
+    if (dados.canal) it.canal = Nomes.meta(dados.canal);
     if (dados.duracao != null) it.duracao = dados.duracao;
-    if (dados.videoId && !it.videoId) {
+    if (Nomes.videoId(dados.videoId) && !it.videoId) {
       it.videoId = dados.videoId; it.url = Tubo.urlDoVideo(dados.videoId);
     }
     return it;
@@ -6617,11 +6635,15 @@ var Tubo = (function () {
       arquivos.sort(function (a, b) {
         return a.name.localeCompare(b.name, 'pt', { numeric: true, sensitivity: 'base' });
       });
-      var entraram = 0;
+      var entraram = 0, falharam=[];
       for (var i = 0; i < arquivos.length; i++) {
         var f = arquivos[i];
-        var texto = await f.text();
-        if (!texto.trim()) continue;
+        var texto;
+        try{
+          if(f.size>64*1024*1024)throw new Error('arquivo de legenda maior que 64 MB; divida em partes menores');
+          texto=await f.text();
+          if(!texto.trim())throw new Error('arquivo vazio');
+        }catch(e){falharam.push(f.name+': '+e.message);continue;}
 
         /* O atalho «Pegar do YouTube» junta uma playlist inteira num ficheiro
            só: são muitos vídeos, e um download por vídeo o navegador bloqueia
@@ -6635,13 +6657,18 @@ var Tubo = (function () {
         }
         if (lote) {
           lote.videos.forEach(function (v) {
-            if (!v || !v.legenda) return;
+            if(!v||typeof v.legenda!=='string'||!v.legenda.trim()){
+              falharam.push(f.name+': entrada sem legenda de texto');return;
+            }
+            if(v.videoId&&!Nomes.videoId(v.videoId)){
+              falharam.push(f.name+': identificador inválido; legenda mantida sem link');
+            }
             novoItem({
               legenda: v.legenda, origem: 'playlist',
-              videoId: v.videoId || '', url: v.videoId ? Tubo.urlDoVideo(v.videoId) : '',
+              videoId: Nomes.videoId(v.videoId), url:Tubo.urlDoVideo(v.videoId),
               titulo: v.titulo || '', canal: v.canal || '',
               duracao: v.duracao == null ? null : v.duracao,
-              playlist: lote.playlist || ''
+              playlist: typeof lote.playlist==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(lote.playlist)?lote.playlist:''
             });
             entraram++;
           });
@@ -6659,7 +6686,8 @@ var Tubo = (function () {
         entraram++;
       }
       desenharLote();
-      aviso(entraram + ' legenda(s) na lista', 'Prontas para converter.');
+      if(falharam.length)ytResultsEl.appendChild(errorCard('Avisos ao importar legendas',falharam.join(' · ')));
+      aviso(entraram + ' legenda(s) na lista', falharam.length?falharam.length+' aviso(s); confira os detalhes.':'Prontas para converter.',!!falharam.length);
     }
 
     input.addEventListener('change', function () { receber(input.files); input.value = ''; });
