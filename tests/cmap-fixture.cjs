@@ -65,3 +65,17 @@ function encodedPDF(raw,encoding='',{base='Helvetica',flags,embedded=false,unico
  ]);
 }
 module.exports.encodedPDF=encodedPDF;
+
+// Type0 CMap Unicode named in PDF 32000-1 Table 118.
+function unicodeCMapPDF(raw,enc,{ordering='CNS1',registry='Adobe',unicode,subtype='CIDFontType0',supplement=7}={}){
+ const cmap=inicio+'/CMapName /FixtureToUnicode def\n/CMapType 2 def\n/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n'+(unicode||'')+'\n'+fim;
+ return pdf([
+  '<< /Type /Catalog /Pages 2 0 R >>','<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+  '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>',
+  stream('BT /F1 12 Tf 40 720 Td <'+raw+'> Tj ET'),
+  '<< /Type /Font /Subtype /Type0 /BaseFont /FixtureUnicode /Encoding /'+enc+' /DescendantFonts [6 0 R] '+(unicode?'/ToUnicode 7 0 R':'')+' >>',
+  '<< /Type /Font /Subtype /'+subtype+' /BaseFont /FixtureUnicode /CIDSystemInfo << /Registry ('+registry+') /Ordering ('+ordering+') /Supplement '+supplement+' >> /DW 1000 >>',
+  stream(cmap)
+ ]);
+}
+module.exports.unicodeCMapPDF=unicodeCMapPDF;
