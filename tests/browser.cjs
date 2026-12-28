@@ -262,7 +262,7 @@ const root=path.resolve(__dirname,'..');
     await p.waitForFunction(()=>document.querySelector('#ytResults').textContent.includes('Importação interrompida'));
     await p.evaluate(()=>window.restaurarLeituraFicticia());
     assert.equal(await p.locator('#ytLista .yt-item').count(),1);
-    assert.match(await p.locator('#ytLista').textContent,/01 pronto/i);
+    assert.match(await p.locator('#ytLista').textContent(),/01 pronto/i);
     assert(!await p.locator('#ytUsarCola').isDisabled());
     assert(await p.locator('#ytCancelar').isHidden());
     await p.locator('#ytLimparLote').click();
