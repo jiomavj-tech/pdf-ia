@@ -94,6 +94,18 @@ const root=path.resolve(__dirname,'..');
    await p.locator('#ytCancelar').focus();await p.keyboard.press('Enter');await p.waitForFunction(()=>document.querySelector('#ytProgress').hidden);
    assert.equal(await p.locator('#ytLista textarea').inputValue(),'');
    await p.locator('#aba-pro').click();await p.locator('#proApagar').click();
+   await p.locator('#aba-yt').click();await p.locator('#ytLimparLote').click();
+   if(!(await p.locator('#ytUrl2').isVisible()))await p.locator('.yt-outras > summary').click();
+   await p.locator('#ytUrl2').fill('https://youtu.be/abcdefghijk');await p.locator('#ytAdd').click();
+   await p.evaluate(()=>{LegendasEntrada.admitir=()=>{throw Error('Limite sintético para auditoria');};});
+   const dr=p.locator('#ytLista textarea');await dr.fill('Rascunho sintético editável.');await dr.press('Tab');
+   assert.equal(await dr.getAttribute('aria-invalid'),'true');assert.equal(await dr.inputValue(),'Rascunho sintético editável.');
+   const erro=await dr.getAttribute('aria-describedby');assert.match(await p.locator('#'+erro).textContent(),/rascunho continua/);
+   const draftAudit=await p.evaluate(async()=>{const a=await axe.run(document,{runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa']}});return a.violations.map(v=>({id:v.id,nodes:v.nodes.map(n=>n.target)}));});
+   console.log('AXE_RASCUNHO',JSON.stringify(draftAudit));assert.deepEqual(draftAudit,[]);
+   assert((await p.getByRole('button',{name:'Usar transcrição de abcdefghijk'}).boundingBox()).height>=44);
+   assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+
 
  }finally{if(b)await b.close();server.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

@@ -274,13 +274,13 @@
   .aviso-corpo{flex:1;min-width:0}
   .aviso-titulo{font-weight:700;font-size:14px;letter-spacing:-.01em;
     word-break:break-word;line-height:1.3}
-  .aviso-sub{font-family:var(--mono);font-size:11.5px;opacity:.82;margin-top:3px;
+  .aviso-sub{font-family:var(--mono);font-size:11.5px;opacity:1;margin-top:3px;
     line-height:1.45}
   .aviso-fechar{flex:none;background:transparent;border:none;color:var(--sheet);
-    opacity:.65;font-size:17px;line-height:1;padding:0 2px;cursor:pointer}
+    opacity:.9;font-size:17px;line-height:1;padding:0 2px;cursor:pointer}
   .aviso-fechar:hover{opacity:1}
   .aviso--erro{background:#8C2A1C;box-shadow:5px 5px 0 #4A140C}
-  @keyframes aviso-entra{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+  @keyframes aviso-entra{from{transform:translateY(10px)}to{transform:none}}
   @media (prefers-reduced-motion:reduce){.aviso{animation:none}}
   @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 
@@ -350,6 +350,7 @@
   .yt-item-x{background:none;border:none;color:var(--muted);font-size:20px;line-height:1;
     cursor:pointer;padding:0 4px;width:44px;height:44px;flex:none}
   .yt-item-incluir{display:flex;align-items:center;gap:6px;min-height:44px;font-size:13px;cursor:pointer}
+  .yt-item-erro{margin:8px 0 0;font-size:12.5px;line-height:1.4;color:var(--warn);overflow-wrap:anywhere}
   .yt-item-x:hover{color:var(--ink)}
   .yt-item-cola{width:100%;margin-top:8px;min-height:74px;resize:vertical;
     font-family:var(--mono);font-size:12px;padding:9px;border:1.5px solid var(--line);
@@ -929,7 +930,7 @@
     <p>O leitor de PDF e o de legendas estão embutidos neste arquivo: PDFs e transcrições coladas nunca saem do seu computador, e tudo funciona em modo avião. Há duas exceções, ambas opcionais e ambas desligadas de origem: o repetidor do separador profissional, e o leitor de páginas escaneadas, que da primeira vez baixa ~5&nbsp;MB deste mesmo site. Nem um nem outro envia o que você abriu — e enquanto não os ligar, não há requisição de rede nenhuma.</p>
     <p>No .md, endereços e marcação do texto extraído ficam literais; somente os links da fonte YouTube reconhecida são clicáveis. O .txt mantém o texto extraído. PDFs protegidos só são convertidos se a abertura por usuário e a permissão geral de extração estiverem confirmadas; OCR não contorna restrições. Só a árvore de páginas da referência cruzada atual é lida; PDFs com índice atual incerto devem ser exportados novamente por quem tem autorização. Páginas com anotação explícita de ocultação (/Redact), uso de camada opcional ou CropBox reduzido com visibilidade do texto não confirmada são omitidas; isso não verifica se um PDF está anonimizado. Renderizadores externos podem interpretar Markdown de outras formas. A estimativa de tokens usa a média de ~4 caracteres por token; linhas Markdown com marcação literal protegida podem gerar blocos acima do alvo. PDFs escaneados não têm texto embutido: para esses, ligue «Ler páginas escaneadas» nas opções.</p>
     <p class="direitos">© 2026 Jeovani · Todos os direitos reservados. Usar é livre; copiar, redistribuir, hospedar ou vender exige autorização.
-      <span class="versao">versão <b id="versaoApp">61</b><span id="versaoEstado"></span></span></p>
+      <span class="versao">versão <b id="versaoApp">62</b><span id="versaoEstado"></span></span></p>
   </footer>
 
   <div class="avisos" id="avisos" role="status" aria-live="polite" aria-atomic="false"></div>
@@ -5419,7 +5420,17 @@ var LegendasEntrada=(function(){
     if(itens>=MAX_ITENS)throw new Error('limite de 500 itens por lote; exporte os atuais e abra outro lote');
     if(caracteres+novo.length>MAX_CARACTERES)throw new Error('limite de 32 milhões de caracteres por lote; exporte os atuais e abra outro lote');
   }
-  return {decodificar:decodificar,validarTexto:validarTexto,validarUnicode:validarUnicode,checarLote:checarLote,MAX_ARQUIVO:MAX_ARQUIVO,MAX_ITENS:MAX_ITENS,MAX_CARACTERES:MAX_CARACTERES};
+  function admitir(itens,caracteres,novo){
+    if(typeof novo!=='string')return validarTexto(novo);
+    checarLote(itens,caracteres,novo);return validarTexto(novo);
+  }
+  function validarLote(entradas){
+    if(!Array.isArray(entradas))throw new Error('Seleção inválida.');
+    var n=0;
+    for(var i=0;i<entradas.length;i++){var t=admitir(i,n,entradas[i]);n+=t.length;}
+    return n;
+  }
+  return {decodificar:decodificar,validarTexto:validarTexto,validarUnicode:validarUnicode,checarLote:checarLote,admitir:admitir,validarLote:validarLote,MAX_ARQUIVO:MAX_ARQUIVO,MAX_ITENS:MAX_ITENS,MAX_CARACTERES:MAX_CARACTERES};
 })();
 
 var Legendas = (function () {
@@ -8257,6 +8268,34 @@ var Tubo = (function () {
     return frase.charAt(0).toUpperCase() + frase.slice(1);
   }
 
+  // Accepted text and an unconfirmed draft are separate; drafts never enter conversion.
+  function temRascunho(it){return typeof it.rascunho==='string'&&it.rascunho.length>0;}
+  function admitirLegenda(it,texto){
+    var pos=it?ytLote.indexOf(it):-1;
+    if(it&&pos<0)throw new Error('Este item não está mais na lista.');
+    var total=ytLote.reduce(function(n,o){return n+(o===it?0:o.legenda.length);},0);
+    return LegendasEntrada.admitir(ytLote.length-(pos>=0?1:0),total,texto);
+  }
+  function validarColagem(it,texto){
+    admitirLegenda(it,texto);
+    var lido;
+    try{lido=Legendas.ler(texto);}catch(e){throw new Error('Não foi possível ler esta transcrição; confira o texto original.');}
+    if(!lido.falas.length)throw new Error('Nenhuma fala reconhecida; confira o texto original.');
+    return lido;
+  }
+  function rotuloDaColagem(lido){return Nomes.meta(tituloDoTexto(lido.falas.slice(0,6).map(function(f){return f.texto;}).join(' ')));}
+  function pendentesRedeYT(){return ytLote.filter(function(i){return !i.legenda.trim()&&!temRascunho(i)&&i.url&&!(i.playlist&&!i.videoId);});}
+  function atualizarBuscaYT(){
+    var tudo=$('ytBuscarTudo'),n=pendentesRedeYT().length;
+    tudo.hidden=!(Tubo.repetidor()&&n);tudo.textContent='Buscar '+n+' pelo repetidor';tudo.disabled=ytOcupado();
+  }
+  function atualizarAvisoYT(){
+    var sem=ytLote.filter(function(i){return !i.legenda.trim();}).length,rascunhos=ytLote.filter(temRascunho).length;
+    ytAvisoEl.hidden=!sem;
+    if(sem)ytAvisoEl.textContent=sem+' vídeo(s) ainda sem transcrição — cole a de cada um na caixa do próprio item. Os que já têm podem ser convertidos na mesma.'+
+      (rascunhos?' '+rascunhos+' rascunho(s) não confirmado(s); ficam nesta aba, não entram na conversão.':'');
+  }
+
   function novoItem(dados) {
     var it = {
       id: ++ytSeq,
@@ -8278,13 +8317,13 @@ var Tubo = (function () {
      vídeo, o canal e a duração — que é bem melhor do que adivinhar o título
      pela primeira frase da transcrição. */
   async function buscarItem(it,sinal) {
+    if(temRascunho(it))throw new Error('Confirme ou limpe o rascunho deste item antes de buscar.');
     var fonteId=Tubo.idDoVideo(it.url);
     if(!fonteId||it.videoId&&it.videoId!==fonteId)throw new Error('Endereço de vídeo inválido ou ambíguo; cole o link direto.');
     var dados=await Tubo.buscar(it.url,'pt',sinal);
     if(sinal.aborted||ytCancelado)throw new Error('Busca cancelada.');
     if(dados.tipo!=='video'||!dados.videoId||it.videoId&&it.videoId!==dados.videoId)throw new Error('A resposta não corresponde ao vídeo.');
-    LegendasEntrada.validarTexto(dados.legenda);
-    LegendasEntrada.checarLote(ytLote.length-1,ytLote.reduce(function(n,o){return n+(o===it?0:o.legenda.length);},0),dados.legenda);
+    admitirLegenda(it,dados.legenda);
     it.legenda=dados.legenda;
     if(dados.titulo)it.titulo=dados.titulo;
     if(dados.canal)it.canal=dados.canal;
@@ -8397,24 +8436,47 @@ var Tubo = (function () {
         ta.className = 'yt-item-cola';
         ta.placeholder = 'Cole aqui a transcrição deste vídeo…';
         ta.setAttribute('aria-label','Transcrição de '+(it.titulo||it.videoId||'vídeo '+(i+1)));
-        /* «input» guarda o que foi escrito sem redesenhar; «change» (que só
-           dispara ao sair da caixa) é que redesenha. Redesenhar a cada tecla
-           destruía as outras caixas do lote e levava com elas o texto que o
-           utilizador ainda não tinha confirmado. */
-        ta.addEventListener('input', function () { it.legenda = ta.value; });
-        ta.addEventListener('change', function () {
-          it.legenda = ta.value;
-          if (!it.titulo && !it.rotulo) it.rotulo = tituloDoTexto(primeirasFalas(ta.value));
+        ta.value=it.rascunho||'';
+        var usarRascunho=document.createElement('button');usarRascunho.type='button';usarRascunho.className='ghost';
+        usarRascunho.textContent='Usar texto deste item';usarRascunho.style.marginTop='8px';usarRascunho.style.minHeight='44px';
+        usarRascunho.setAttribute('aria-label','Usar transcrição de '+(it.titulo||it.videoId||'vídeo '+(i+1)));
+        var erroRascunho=document.createElement('p');erroRascunho.className='yt-item-erro';
+        erroRascunho.id='ytRascunhoErro'+it.id;erroRascunho.setAttribute('role','status');
+        function pintarRascunho(){
+          var msg=it.erroRascunho||'';
+          erroRascunho.hidden=!msg;erroRascunho.textContent=msg?msg+' O rascunho continua nesta caixa; corrija ou divida antes de usar.':'';
+          ta.setAttribute('aria-invalid',msg?'true':'false');
+          if(msg)ta.setAttribute('aria-describedby',erroRascunho.id);else ta.removeAttribute('aria-describedby');
+          usarRascunho.hidden=!temRascunho(it);
+          if(busca)busca.hidden=temRascunho(it);
+        }
+        function confirmarRascunho(){
+          if(it.legenda.trim())return;
+          it.rascunho=ta.value;
+          if(ytOcupado())return;
+          if(!temRascunho(it)){delete it.erroRascunho;pintarRascunho();atualizarBuscaYT();atualizarAvisoYT();return;}
+          var lido;
+          try{lido=validarColagem(it,it.rascunho);}
+          catch(e){it.erroRascunho=e.message||'Transcrição não admitida.';pintarRascunho();atualizarBuscaYT();atualizarAvisoYT();return;}
+          it.legenda=it.rascunho;delete it.rascunho;delete it.erroRascunho;
+          if(!it.titulo&&!it.rotulo)it.rotulo=rotuloDaColagem(lido);
           desenharLote();
+        }
+        // Do not redraw on each keystroke. Only a valid explicit/blur confirmation admits the draft.
+        ta.addEventListener('input',function(){
+          if(ytOcupado())return;
+          it.rascunho=ta.value;delete it.erroRascunho;pintarRascunho();atualizarBuscaYT();atualizarAvisoYT();
         });
-        corpo.appendChild(ta);
+        ta.addEventListener('change',confirmarRascunho);
+        usarRascunho.addEventListener('click',confirmarRascunho);
+        corpo.appendChild(ta);corpo.appendChild(usarRascunho);corpo.appendChild(erroRascunho);
 
         if (Tubo.repetidor() && it.url) {
           var busca = document.createElement('button');
           busca.type = 'button'; busca.className = 'ghost';
           busca.style.marginTop = '8px'; busca.textContent = 'Buscar pelo repetidor';
           busca.addEventListener('click', async function () {
-            if(ytOcupado())return;var sinal=comecarRedeYT();ytProgTxt.textContent='Buscando legenda…';
+            if(ytOcupado()||temRascunho(it))return;var sinal=comecarRedeYT();ytProgTxt.textContent='Buscando legenda…';
             busca.disabled = true; busca.textContent = 'A buscar…';
             try {
               await buscarItem(it,sinal);
@@ -8427,26 +8489,14 @@ var Tubo = (function () {
           });
           corpo.appendChild(busca);
         }
+        pintarRascunho();
       }
 
       li.appendChild(n); li.appendChild(corpo); li.appendChild(x);
       ytListaEl.appendChild(li);
     });
 
-    var tudo = $('ytBuscarTudo');
-    var buscaveis = ytLote.filter(function (i) {
-      return !i.legenda.trim() && i.url && !(i.playlist && !i.videoId);
-    }).length;
-    tudo.hidden = !(Tubo.repetidor() && buscaveis);
-    tudo.textContent = 'Buscar ' + buscaveis + ' pelo repetidor';
-    tudo.disabled = ytARodar;
-
-    var semLegenda = ytLote.filter(function(i){return !i.legenda.trim();}).length;
-    if (semLegenda) {
-      ytAvisoEl.hidden = false;
-      ytAvisoEl.textContent = semLegenda + ' vídeo(s) ainda sem transcrição — cole a de cada um na '
-        + 'caixa do próprio item. Os que já têm podem ser convertidos na mesma.';
-    } else { ytAvisoEl.hidden = true; }
+    atualizarBuscaYT();atualizarAvisoYT();
     travarYT();
   }
 
@@ -8464,11 +8514,6 @@ var Tubo = (function () {
       .trim();
     if (!/\s/.test(t)) t = t.replace(/[-_]+/g, ' ');
     return t.replace(/\s{2,}/g, ' ').trim();
-  }
-
-  function primeirasFalas(texto) {
-    var r = Legendas.ler(texto);
-    return r.falas.slice(0, 6).map(function (f) { return f.texto; }).join(' ');
   }
 
   /* ---------- entradas ---------- */
@@ -8644,20 +8689,16 @@ var Tubo = (function () {
 
     usar.addEventListener('click', function () {
       if(ytOcupado())return;
-      var t = cola.value;
-      if (!t.trim()) { aviso('A caixa está vazia', 'Cole a transcrição antes.', true); return; }
-
-      var lido = Legendas.ler(t);
-      if (!lido.falas.length) { aviso('Não deu para ler esta transcrição', 'Confira se copiou o texto todo.', true); return; }
-
-      // um item à espera recebe a transcrição; senão, entra como vídeo avulso
-      var orfao = ytLote.filter(function (i) { return !i.legenda.trim(); })[0];
-      if (orfao) {
-        orfao.legenda = t;
-        if (!orfao.titulo) orfao.rotulo = tituloDoTexto(primeirasFalas(t));
-      } else {
-        var it = novoItem({ legenda: t, origem: 'colagem' });
-        it.rotulo = tituloDoTexto(primeirasFalas(t));
+      var t=cola.value;
+      if(!t.length){aviso('A caixa está vazia','Cole a transcrição antes.',true);return;}
+      // A single transcript belongs to an empty video item, never to a playlist or another draft.
+      var orfao=ytLote.filter(function(i){return !i.legenda.trim()&&!temRascunho(i)&&!(i.playlist&&!i.videoId);})[0],lido;
+      try{lido=validarColagem(orfao,t);}
+      catch(e){aviso('Transcrição não adicionada',(e.message||'Confira o texto.')+' Seu texto continua na caixa.',true);return;}
+      if(orfao){
+        orfao.legenda=t;if(!orfao.titulo)orfao.rotulo=rotuloDaColagem(lido);
+      }else{
+        var it=novoItem({legenda:t,origem:'colagem'});it.rotulo=rotuloDaColagem(lido);
       }
       cola.value = '';
       desenharLote();
@@ -8686,11 +8727,7 @@ var Tubo = (function () {
       });
       var entraram=0, falharam=[], nFalhas=0;
       function falha(msg){nFalhas++;if(falharam.length<30)falharam.push(msg);}
-      function admitir(legenda){
-        LegendasEntrada.validarTexto(legenda);
-        var caracteres=ytLote.reduce(function(n,i){return n+i.legenda.length;},0);
-        LegendasEntrada.checarLote(ytLote.length,caracteres,legenda);
-      }
+      function admitir(legenda){return admitirLegenda(null,legenda);}
       ytImportando=true;comecarLocalYT();
       try{
         for(var i=0;i<arquivos.length;i++){
@@ -8778,9 +8815,7 @@ var Tubo = (function () {
      playlist inteira falha. Uma de cada vez é mais lento e chega ao fim. */
   $('ytBuscarTudo').addEventListener('click', async function () {
     var b = this;
-    var pendentes = ytLote.filter(function (i) {
-      return !i.legenda.trim() && i.url && !(i.playlist && !i.videoId);
-    });
+    var pendentes=pendentesRedeYT();
     if (!pendentes.length || ytARodar || ytImportando) return;
 
     var sinal=comecarRedeYT();b.disabled=true;
@@ -8984,6 +9019,9 @@ var Tubo = (function () {
   $('ytConverter').addEventListener('click', async function () {
     var prontos = ytLote.filter(function (i) { return i.legenda.trim() && i.incluir!==false; });
     if (!prontos.length || ytARodar || ytImportando) return;
+    // Check the accepted selection before replacing any previous results.
+    try{LegendasEntrada.validarLote(prontos.map(function(i){return i.legenda;}));}
+    catch(e){aviso('Conversão não iniciada',(e.message||'Confira as transcrições.')+' Os resultados anteriores foram mantidos.',true);return;}
 
     var op={formato:formatoYT(),blocos:ytBlocosAtual(),perfil:ytPerfilAtual(),pro:ajustesPro()}; ytLoteOp=op;
     prontos=prontos.map(function(it){return Object.assign({},it);});
