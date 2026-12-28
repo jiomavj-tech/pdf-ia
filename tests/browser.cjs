@@ -21,7 +21,9 @@ const root=path.resolve(__dirname,'..');
     const c=await b.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
     const fixture=await c.newPage();
     await fixture.setContent('<h1>Documento de teste</h1><p>Texto original de ensaio sem informacao privada.</p>');
-    const pdf=await fixture.pdf(); await fixture.close();
+    const pdf=await fixture.pdf();
+    await fixture.setContent(Array.from({length:12},(_,i)=>'<section style="break-after:page"><h1>Pagina ficticia '+(i+1)+'</h1><p>Conteudo sintético para cancelamento e preservacao.</p></section>').join(''));
+    const multipage=await fixture.pdf();await fixture.close();
     const p=await c.newPage(); const errors=[]; p.on('pageerror',e=>errors.push(e.message));
     await p.goto(url+'/sibling/');await p.evaluate(async ()=>{
       await caches.open('outro-app-v1');
@@ -32,12 +34,12 @@ const root=path.resolve(__dirname,'..');
     await p.goto(url+'/pdf-ia/');await p.evaluate(()=>navigator.serviceWorker.ready);
     await p.waitForFunction(()=>navigator.serviceWorker.controller!==null);
     assert((await p.evaluate(()=>caches.keys())).includes('outro-app-v1'));
-    assert.equal(await p.locator('#versaoApp').textContent(),'25');
+    assert.equal(await p.locator('#versaoApp').textContent(),'26');
     assert(await p.evaluate(async()=>{const cache=await caches.open('pdf-ia-ocr-r1');return (await(await cache.match('/pdf-ia/ocr/worker.min.js')).text())==='motor anterior' && !(await cache.match('/pdf-ia/ocr/private-file.pdf'));}));
     assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
     await c.setOffline(true);await p.goto(url+'/pdf-ia/?offline=1');
     assert.equal(await p.evaluate(()=>fetch('ocr/worker.min.js').then(r=>r.text())),'motor anterior');
-    assert.equal(await p.locator('#versaoApp').textContent(),'25');
+    assert.equal(await p.locator('#versaoApp').textContent(),'26');
     await p.locator('#file').setInputFiles({name:'teste.pdf',mimeType:'application/pdf',buffer:pdf});
     await p.locator('#pages').fill('0');await p.locator('#btnConverter').click();
     assert.match(await p.locator('#results').textContent(),/Intervalo de páginas inválido/);
@@ -72,6 +74,36 @@ const root=path.resolve(__dirname,'..');
     await p.locator('#pdfPadrao').click();
     assert(await p.locator('input[name=fmt][value=txt]').isChecked());
     assert(!(await p.locator('#optPages').isChecked()));assert.equal(await p.locator('#blocos').inputValue(),'0');
+    await p.locator('#file').setInputFiles({name:'longo.pdf',mimeType:'application/pdf',buffer:multipage});
+    assert((await p.locator('#filaLista .fila-x').first().boundingBox()).width>=44);
+    await p.setViewportSize({width:320,height:700});
+    assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+    await p.evaluate(()=>{
+      const el=document.querySelector('#progressText'),obs=new MutationObserver(()=>{
+        if(el.textContent.includes('página 1 (')){obs.disconnect();document.querySelector('#btnCancel').click();}
+      });obs.observe(el,{childList:true,characterData:true,subtree:true});
+    });
+    await p.locator('#btnConverter').click();
+    await p.waitForFunction(()=>document.querySelector('#results').textContent.includes('Conversão cancelada'));
+    assert.match(await p.locator('#results').textContent(),/longo-parcial.txt/);
+    assert.match(await p.locator('#results').textContent(),/Conversão interrompida/);
+    assert.match(await p.locator('#results article pre').textContent(),/Pagina ficticia 1/);
+    assert(!/Pagina ficticia 12/.test(await p.locator('#results article pre').textContent()));
+    await p.locator('#file').setInputFiles({name:'invalido.zip',mimeType:'application/zip',buffer:Buffer.from('nao e zip')});
+    await p.waitForFunction(()=>document.querySelector('#results').textContent.includes('ZIP válido'));
+    assert.match(await p.locator('#results').textContent(),/longo-parcial.txt/);
+    await p.locator('#filaLimpar').click();
+    const zip=Buffer.from(await p.evaluate(async()=>Array.from(new Uint8Array(await(await MakeZip.makeZip(Array.from({length:6},(_,i)=>({name:'p'+i+'.pdf',text:'%PDF sintético '+i})))).arrayBuffer()))));
+    await p.evaluate(()=>{
+      const el=document.querySelector('#progressText'),obs=new MutationObserver(()=>{
+        if(el.textContent.includes('Tirando do zip: p1.pdf')){obs.disconnect();document.querySelector('#btnCancel').click();}
+      });obs.observe(el,{childList:true,characterData:true,subtree:true});
+    });
+    await p.locator('#file').setInputFiles({name:'lote.zip',mimeType:'application/zip',buffer:zip});
+    await p.waitForFunction(()=>document.querySelector('#results').textContent.includes('Importação interrompida'));
+    const quantidade=await p.locator('#filaLista li').count();assert(quantidade>=1&&quantidade<6);
+    await p.locator('#filaLimpar').click();
+    await p.setViewportSize({width:390,height:844});
     await p.locator('#aba-yt').click();
     await p.locator('#ytBlocos').selectOption('32000');
     await p.locator('#ytCola').fill('Uma transcricao de teste criada somente para verificacao offline. Fiquem com Deus. O link na descrição é referência de estudo.');
