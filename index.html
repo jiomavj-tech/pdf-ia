@@ -837,6 +837,13 @@
         </span>
       </div>
       <div id="ytLista"></div>
+      <div class="fila-paginas" id="ytPaginas" hidden role="group" aria-label="Páginas da fila de transcrições">
+        <button type="button" class="ghost" id="ytPrimeira" aria-label="Primeira página das transcrições">Primeira</button>
+        <button type="button" class="ghost" id="ytAnterior" aria-label="Página anterior das transcrições">Anterior</button>
+        <button type="button" class="ghost" id="ytProxima" aria-label="Próxima página das transcrições">Próxima</button>
+        <button type="button" class="ghost" id="ytUltima" aria-label="Última página das transcrições">Última</button>
+        <span id="ytPaginaInfo" role="status"></span>
+      </div>
       <div class="fila-rodape">
         <button type="button" class="btn-converter" id="ytConverter">Converter</button>
         <span class="fila-aviso" id="ytAviso" role="status" hidden></span>
@@ -987,7 +994,7 @@
       <p>PDFs protegidos só são convertidos se a abertura por usuário e a permissão geral de extração estiverem confirmadas; OCR não contorna restrições. Só a árvore de páginas da referência cruzada atual é lida. Alguns casos de ocultação explícita, camadas opcionais, CropBox, recorte de texto (Tr 7) e extensão declarada fora de BBox de formulário levam à omissão da página com nota. <b>Não é um verificador de anonimização ou da aparência visível.</b> Use uma cópia autorizada com apenas o conteúdo visível incorporado e conferido quando houver material sigiloso ou ocultado. Confira a conversão no original.</p>
     </details>
     <p class="direitos">© 2026 Jeovani · Todos os direitos reservados. Usar é livre; copiar, redistribuir, hospedar ou vender exige autorização.
-      <span class="versao">versão <b id="versaoApp">81</b><span id="versaoEstado"></span></span></p>
+      <span class="versao">versão <b id="versaoApp">82</b><span id="versaoEstado"></span></span></p>
   </footer>
 
   <div class="avisos" id="avisos" role="status" aria-live="polite" aria-atomic="false"></div>
@@ -8812,7 +8819,7 @@ var Tubo = (function () {
 
   /* ---------- lote de vídeos ---------- */
 
-  var ytLote = [], ytSeq = 0, ytResultados = [], ytARodar = false, ytImportando=false, ytCancelado=false, ytParcial=false,ytLoteTotal=0,selecaoYT=null;
+  var ytLote = [], paginaYT=0,TAM_PAGINA_YT=40, ytSeq = 0, ytResultados = [], ytARodar = false, ytImportando=false, ytCancelado=false, ytParcial=false,ytLoteTotal=0,selecaoYT=null;
   var ytLoteEl = $('ytLote'), ytListaEl = $('ytLista'), ytResumoEl = $('ytResumo'),
       ytAvisoEl = $('ytAviso'), ytResultsEl = $('ytResults'),
       ytProg = $('ytProgress'), ytProgTxt = $('ytProgressText'), ytProgBar = $('ytProgressBar');
@@ -8942,11 +8949,22 @@ var Tubo = (function () {
     return novos.length;
   }
 
+  var navYT=$('ytPaginas'),primeiraYT=$('ytPrimeira'),anteriorYT=$('ytAnterior'),proximaYT=$('ytProxima'),ultimaYT=$('ytUltima');
+  function irPaginaYT(n){
+    var ativo=document.activeElement;paginaYT=n;desenharLote();ytListaEl.scrollTop=0;
+    if((ativo===primeiraYT||ativo===anteriorYT)&&anteriorYT.disabled)proximaYT.focus();
+    else if((ativo===proximaYT||ativo===ultimaYT)&&proximaYT.disabled)anteriorYT.focus();
+  }
+  primeiraYT.addEventListener('click',function(){irPaginaYT(0);});
+  anteriorYT.addEventListener('click',function(){irPaginaYT(paginaYT-1);});
+  proximaYT.addEventListener('click',function(){irPaginaYT(paginaYT+1);});
+  ultimaYT.addEventListener('click',function(){irPaginaYT(Math.ceil(ytLote.length/TAM_PAGINA_YT)-1);});
+
   function desenharLote() {
     atualizarProtecaoSessao();
     if (!ytListaEl) return;
     ytListaEl.innerHTML = '';
-    if (!ytLote.length) { ytLoteEl.hidden = true; $('ytConverter').disabled=true; $('ytConverter').textContent='Traga o arquivo do atalho (passo 3)'; travarYT();return; }
+    if (!ytLote.length) { ytLoteEl.hidden = true;navYT.hidden=true;paginaYT=0; $('ytConverter').disabled=true; $('ytConverter').textContent='Traga o arquivo do atalho (passo 3)'; travarYT();return; }
     ytLoteEl.hidden = false;
 
     function atualizarSelecao(){
@@ -8960,7 +8978,15 @@ var Tubo = (function () {
     }
     atualizarSelecao();
 
-    ytLote.forEach(function (it, i) {
+    var paginas=Math.ceil(ytLote.length/TAM_PAGINA_YT);
+    paginaYT=Math.min(Math.max(0,paginaYT),paginas-1);
+    var inicio=paginaYT*TAM_PAGINA_YT,fim=Math.min(ytLote.length,inicio+TAM_PAGINA_YT);
+    navYT.hidden=paginas<2;
+    primeiraYT.disabled=anteriorYT.disabled=paginaYT===0;
+    proximaYT.disabled=ultimaYT.disabled=paginaYT===paginas-1;
+    $('ytPaginaInfo').textContent=(inicio+1)+'–'+fim+' de '+ytLote.length+' · página '+(paginaYT+1)+' de '+paginas;
+    ytLote.slice(inicio,fim).forEach(function (it, j) {
+      var i=inicio+j;
       var temLegenda = !!it.legenda.trim();
       var li = document.createElement('div');
       li.className = 'yt-item ' + (temLegenda ? 'pronto' : 'falta');
@@ -8975,7 +9001,7 @@ var Tubo = (function () {
         if(ytOcupado())return;
         LegendasResumo.invalidar(it);ytLote = ytLote.filter(function (o) { return o.id !== it.id; });
         desenharLote();
-        var prox=ytListaEl.querySelectorAll('.yt-item-x')[Math.min(i,ytLote.length-1)];
+        var prox=ytListaEl.querySelectorAll('.yt-item-x')[Math.min(i,ytLote.length-1)-paginaYT*TAM_PAGINA_YT];
         (prox||$('ytFile')).focus();
       });
 
