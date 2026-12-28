@@ -33,6 +33,16 @@ for(const [first,crop] of [[true,false],[true,true],[false,false]]){
  if(first)assert(JSON.stringify(r).includes('PRIMEIRA PAGINA COMPLETA'));
  console.log('CONTENT_CANCEL_TIMER',JSON.stringify({first,crop,timerMs:Math.round(fired),finishedPages:r.pages.length,cancelado:r.cancelado,paginaInterrompida:r.paginaInterrompida}));
 }
+// Cancellation during optional-content preinspection also records the
+// observed page and cannot export any part as if the page were complete.
+let scans=0,scanRequested=false,scanTime=0;
+const scanSrc=base.replace('Doc.prototype.pageOptionalContent=async function(pg,buf,resDict,fluxoIncompleto,cancelado){','Doc.prototype.pageOptionalContent=async function(pg,buf,resDict,fluxoIncompleto,cancelado){onScanStart();');
+assert.notEqual(scanSrc,base);
+const scanCtx=vm.createContext({...env,onScanStart:()=>{if(++scans===2){const t=performance.now();setTimeout(()=>{scanRequested=true;scanTime=performance.now()-t},0);}}});
+vm.runInContext(scanSrc,scanCtx);
+const scanResult=await scanCtx.PDFText.extract(Uint8Array.from(contentCancelPDF({ocContext:true})),{cancelado:()=>scanRequested});
+assert(scanRequested);assert(scanResult.cancelado);assert.equal(scanResult.paginaInterrompida,2);assert.equal(scanResult.pages.length,1);assert(!JSON.stringify(scanResult).includes('INICIO DA PAGINA INTERROMPIVEL'));
+console.log('CONTENT_PREINSPECTION_CANCEL',JSON.stringify({timerMs:Math.round(scanTime),paginaInterrompida:scanResult.paginaInterrompida,finishedPages:scanResult.pages.length}));
 const prov=new Function('Nomes',html.slice(html.indexOf('  function paginasEmFaixas('),html.indexOf('  function card(file,res,ocrInfo,wanted,op){'))+';return provenienciaPDF')({meta:v=>String(v).replace(/\n/g,' ')});
 const note=prov({numPages:2,pages:[{n:1,lines:[{text:'PRIMEIRA PAGINA COMPLETA'}]}],cancelado:true,paginaInterrompida:2},null,null,[]);
 assert(note.parcial);assert.match(note.nota,/Página 2 interrompida durante a leitura: não exportada/);assert.match(note.nota,/1 de 2/);

@@ -3552,7 +3552,7 @@ var PDFText = (function () {
       var res=doc.resolve(pg.dict.Resources!==undefined?pg.dict.Resources:pg.inh.Resources);
       var resDict=isDict(res)?res.__d:null;
       var camada=await doc.pageOptionalContent(pg,buf,resDict,!!falhas.length,opts.cancelado);
-      if(camada.cancelado){interrompido=true;break;}
+      if(camada.cancelado||(opts.cancelado&&opts.cancelado())){interrompido=true;paginaInterrompida=n;break;}
       if(camada.bloqueado){
         out.push({n:n,lines:[],falhas:[CAMADAS_AVISO],camadasBloqueada:true,glifosRecuperados:0,codigosUnicodeDiretos:0});
         if(opts.onPage)opts.onPage(out.length,wanted?wanted.size:pages.length,n);
@@ -3572,6 +3572,7 @@ var PDFText = (function () {
         recorte:recorte.area,recortePassos:0,formRecortePassos:0
       };
       var fonts=await fontesDeRecursos(doc,resDict,budget.fontes),items=[],glifosRecuperados=0,codigosUnicodeDiretos=0;
+      if(opts.cancelado&&opts.cancelado()){interrompido=true;paginaInterrompida=n;break;}
       if(buf){
         try{
           var leitura=await runContent(doc,buf,fonts,items,resDict,budget,orientacao.matriz?{ctm:orientacao.matriz}:undefined);
