@@ -77,6 +77,12 @@ function scanPDF(jpeg,mixed,copies=1,config={}){
    }
    await convert(pure,'imagem-ficticia.pdf');
    await p.waitForFunction(()=>document.querySelector('#progress').hidden);
+   await p.locator('#results .busca-resultado summary').click();
+   const buscaOcr=p.locator('#results').getByRole('searchbox',{name:'Palavra ou frase'});
+   await buscaOcr.fill('Documento de teste digitalizado');await buscaOcr.press('Enter');
+   await p.waitForFunction(()=>document.querySelector('#results .busca-status').textContent.includes('Página de origem: 1 (página contém OCR'));
+   await buscaOcr.fill('OCR aplicado nas páginas');await buscaOcr.press('Enter');
+   await p.waitForFunction(()=>document.querySelector('#results .busca-status').textContent.includes('Página de origem não atribuída'));
    const assetCount=await p.evaluate(async()=>(await(await caches.open('pdf-ia-ocr-r1')).keys()).length);
    assert(assetCount>=3,'motor OCR cacheado');
    assert(!requests.some(r=>r.method!=='GET'),'nenhum upload');
@@ -87,6 +93,12 @@ function scanPDF(jpeg,mixed,copies=1,config={}){
    await convert(mixed,'misto-ficticio.pdf');
    assert.match(await p.locator('#results').textContent(),/PROTOCOLO 123/);
    assert.match(await p.locator('#results').textContent(),/texto embutido preservado/);
+   await p.locator('#results .busca-resultado summary').click();
+   const buscaMisto=p.locator('#results').getByRole('searchbox',{name:'Palavra ou frase'});
+   await buscaMisto.fill('PROTOCOLO 123');await buscaMisto.press('Enter');
+   await p.waitForFunction(()=>document.querySelector('#results .busca-status').textContent.includes('Página de origem: 1 (página contém OCR'));
+   await buscaMisto.fill('Documento de teste digitalizado');await buscaMisto.press('Enter');
+   await p.waitForFunction(()=>document.querySelector('#results .busca-status').textContent.includes('Página de origem: 1 (página contém OCR'));
    // Imagens declaradas mas nunca pintadas e imagens cobertas não podem
    // entrar no OCR. A última pintura visível prevalece mesmo com reuso.
    const {paintedScanPDF}=require('./images-fixture.cjs');
