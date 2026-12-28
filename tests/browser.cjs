@@ -38,13 +38,13 @@ const root=path.resolve(__dirname,'..');
     await p.goto(url+'/pdf-ia/');await p.evaluate(()=>navigator.serviceWorker.ready);
     await p.waitForFunction(()=>navigator.serviceWorker.controller!==null);
     assert((await p.evaluate(()=>caches.keys())).includes('outro-app-v1'));
-    assert.equal(await p.locator('#versaoApp').textContent(),'53');
+    assert.equal(await p.locator('#versaoApp').textContent(),'54');
     assert(await p.locator('#batch').isHidden());assert(await p.locator('#ytBatch').isHidden());
     assert(await p.evaluate(async()=>{const cache=await caches.open('pdf-ia-ocr-r1');return (await(await cache.match('/pdf-ia/ocr/worker.min.js')).text())==='motor anterior' && !(await cache.match('/pdf-ia/ocr/private-file.pdf'));}));
     assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
     await c.setOffline(true);await p.goto(url+'/pdf-ia/?offline=1');
     assert.equal(await p.evaluate(()=>fetch('ocr/worker.min.js').then(r=>r.text())),'motor anterior');
-    assert.equal(await p.locator('#versaoApp').textContent(),'53');
+    assert.equal(await p.locator('#versaoApp').textContent(),'54');
     assert(await p.locator('#batch').isHidden());assert(await p.locator('#ytBatch').isHidden());
     await p.locator('#file').setInputFiles({name:'teste.pdf',mimeType:'application/pdf',buffer:pdf});
     await p.locator('#pages').fill('0');await p.locator('#btnConverter').click();
@@ -171,11 +171,11 @@ const root=path.resolve(__dirname,'..');
     await p.locator('#filaLimpar').click();assert.equal(await globalPdf.locator('details').count(),0);
     // ZIP com dois PDFs sintéticos em pastas distintas. Nome CP437 preservado;
     // caminho de origem somente no rótulo local, não no ZIP exportado.
-    const pathArchive=Buffer.from(await p.evaluate(bodies=>{
+    const makeStoredZip=async(bodies,pastas=false)=>Buffer.from(await p.evaluate(({bodies,pastas})=>{
       const enc=new TextEncoder(),all=[],central=[];let off=0;
       for(let i=0;i<bodies.length;i++){
-        const name=enc.encode(i===0?'pasta-X/relatorio.pdf':'pasta-Z/relatorio.pdf');
-        name[6]=i===0?0x82:0x84; // é / ä CP437; flag EFS desligada
+        const name=enc.encode(pastas?(i===0?'pasta-X/relatorio.pdf':'pasta-Z/relatorio.pdf'):'p'+i+'.pdf');
+        if(pastas)name[6]=i===0?0x82:0x84; // é / ä CP437; flag EFS desligada
         const data=new Uint8Array(bodies[i]),crc=MakeZip._crc32(data);
         const l=new Uint8Array(30),lv=new DataView(l.buffer);lv.setUint32(0,0x04034b50,true);lv.setUint16(4,20,true);lv.setUint32(14,crc,true);lv.setUint32(18,data.length,true);lv.setUint32(22,data.length,true);lv.setUint16(26,name.length,true);
         const c=new Uint8Array(46),cv=new DataView(c.buffer);cv.setUint32(0,0x02014b50,true);cv.setUint16(4,20,true);cv.setUint16(6,20,true);cv.setUint32(16,crc,true);cv.setUint32(20,data.length,true);cv.setUint32(24,data.length,true);cv.setUint16(28,name.length,true);cv.setUint32(42,off,true);
@@ -183,7 +183,8 @@ const root=path.resolve(__dirname,'..');
       }
       const bytes=central.reduce((n,a)=>n+a.length,0),end=new Uint8Array(22),ev=new DataView(end.buffer);ev.setUint32(0,0x06054b50,true);ev.setUint16(8,bodies.length,true);ev.setUint16(10,bodies.length,true);ev.setUint32(12,bytes,true);ev.setUint32(16,off,true);
       return new Blob([...all,...central,end]).arrayBuffer().then(a=>Array.from(new Uint8Array(a)));
-    },[Array.from(pdf),Array.from(segundoPdf)]));
+    },{bodies:bodies.map(x=>Array.from(x)),pastas}));
+    const pathArchive=await makeStoredZip([pdf,segundoPdf],true);
     await p.locator('#file').setInputFiles({name:'pastas.zip',mimeType:'application/zip',buffer:pathArchive});
     await p.waitForFunction(()=>document.querySelectorAll('#filaLista li').length===2);
     assert.match(await p.locator('#filaLista').textContent(),/pasta-é\/relatorio.pdf/);
@@ -203,6 +204,56 @@ const root=path.resolve(__dirname,'..');
     assert(await p.evaluate(()=>!JSON.stringify(Object.entries(localStorage)).includes('pasta-é')&&!JSON.stringify(Object.entries(sessionStorage)).includes('pasta-ä')));
     await p.setViewportSize({width:320,height:700});assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
     await p.setViewportSize({width:390,height:844});
+    await p.locator('#filaLimpar').click();
+    // Importação de ZIP com um membro recusado; a conversão do outro é completa.
+    const damaged=Buffer.from(pathArchive);damaged[30]^=1;
+    await p.locator('#file').setInputFiles({name:'origem-omitida.zip',mimeType:'application/zip',buffer:damaged});
+    await p.waitForFunction(()=>document.querySelectorAll('#filaLista li').length===1&&document.querySelector('#importacaoAviso').textContent.includes('1 PDF(s) identificado(s) recusado(s)'));
+    await p.locator('#btnConverter').click();await p.locator('#batch').waitFor({state:'visible'});
+    assert.match(await p.locator('#batchCount').textContent(),/Importação incompleta/);
+    assert(!/Lote parcial/.test(await p.locator('#batchCount').textContent()));
+    assert.match(await p.locator('#importacaoResultado').textContent(),/1 PDF\(s\) identificado\(s\) recusado\(s\)/);
+    const singleText=await p.locator('#results pre').textContent();assert.match(singleText,/segundo resultado distinto/);
+    const importZip=await zipBytes('#btnZip');assert.equal(importZip.length,2);
+    assert.equal(importZip[0][0],'LEIA-ME-importacao-incompleta.txt');assert.match(importZip[0][1],/1 PDF\(s\) identificado\(s\) recusado\(s\)/);
+    assert(!/pasta-|origem-omitida|quantidade de membros desconhecida/.test(importZip[0][1]));
+    assert.deepEqual(importZip[1],['relatorio.txt',singleText]);
+    const onlyWait=p.waitForEvent('download');await p.locator('#results article').getByRole('button',{name:/Baixar/}).click();
+    const only=await onlyWait;assert.equal(fs.readFileSync(await only.path(),'utf8'),singleText);
+    const joinImp=p.waitForEvent('download');await p.locator('#btnJoin').click();
+    const jImp=await joinImp;assert.equal(jImp.suggestedFilename(),'documentos-juntos-importacao-incompleta.txt');
+    assert(fs.readFileSync(await jImp.path(),'utf8').endsWith(singleText));
+    // Nova tentativa de importação não muda retroativamente o snapshot anterior.
+    await p.locator('#file').setInputFiles({name:'nao-lido.zip',mimeType:'application/zip',buffer:Buffer.from('catalogo incerto')});
+    await p.waitForFunction(()=>document.querySelector('#importacaoAviso').textContent.includes('quantidade de membros desconhecida'));
+    assert(!/sem catálogo confirmado/.test(await p.locator('#importacaoResultado').textContent()));
+    assert.deepEqual(await zipBytes('#btnZip'),importZip);
+    await p.locator('#btnConverter').click();await p.locator('#batch').waitFor({state:'visible'});
+    const snapshotUpdated=await zipBytes('#btnZip');
+    assert.match(snapshotUpdated[0][1],/1 ZIP\(s\) sem catálogo confirmado \(quantidade de membros desconhecida\)/);
+    assert.match(snapshotUpdated[0][1],/1 PDF\(s\) identificado\(s\) recusado\(s\)/);
+    await p.locator('#filaLimpar').click();assert(await p.locator('#importacaoAviso').isHidden());assert(await p.locator('#importacaoResultado').isHidden());
+    // Catálogo incerto junto com PDF direto: desconhecido não vira contagem de PDF.
+    await p.locator('#file').setInputFiles([{name:'arquivo-ignorado.zip',mimeType:'application/zip',buffer:Buffer.from('zip inválido')},{name:'direto.pdf',mimeType:'application/pdf',buffer:pdf}]);
+    await p.waitForFunction(()=>document.querySelectorAll('#filaLista li').length===1);
+    await p.locator('#btnConverter').click();await p.locator('#batch').waitFor({state:'visible'});
+    const unknownZip=await zipBytes('#btnZip');assert.equal(unknownZip.length,2);
+    assert.match(unknownZip[0][1],/quantidade de membros desconhecida/);
+    assert(!/PDF\(s\) identificado\(s\) recusado|arquivo-ignorado/.test(unknownZip[0][1]));
+    await p.locator('#filaLimpar').click();
+    // Importação, conversão e seleção são três dimensões independentes.
+    await p.locator('#file').setInputFiles([{name:'origem-omitida.zip',mimeType:'application/zip',buffer:damaged},{name:'direto.pdf',mimeType:'application/pdf',buffer:pdf},{name:'falhou-conversao.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.4 truncado')}]);
+    await p.waitForFunction(()=>document.querySelectorAll('#filaLista li').length===3);
+    await p.locator('#btnConverter').click();await p.locator('#batch').waitFor({state:'visible'});
+    assert.match(await p.locator('#batchCount').textContent(),/Importação incompleta · Lote parcial/);
+    await p.locator('#selecaoPDF summary').click();await p.locator('#selecaoPDF').getByRole('checkbox').first().uncheck();
+    const triZip=await zipBytes('#btnZip');
+    assert.deepEqual(triZip.map(x=>x[0]),['LEIA-ME-selecao.txt','LEIA-ME-importacao-incompleta.txt','LEIA-ME-lote-parcial.txt','direto.txt']);
+    assert.match(triZip[0][1],/1 de 2 resultados convertidos/);
+    assert.match(triZip[1][1],/1 PDF\(s\) identificado\(s\) recusado\(s\)/);
+    assert.match(triZip[2][1],/2 arquivo\(s\) com resultado de 3 selecionado/);
+    assert(!JSON.stringify(triZip.slice(0,3)).match(/pasta-|origem-omitida|falhou-conversao/));
+    assert(await p.evaluate(()=>!JSON.stringify(Object.entries(localStorage)).includes('importacao-incompleta')));
     await p.locator('#filaLimpar').click();
     await p.locator('input[name=fmt][value=md]').check();
 
@@ -260,7 +311,7 @@ const root=path.resolve(__dirname,'..');
     await p.waitForFunction(()=>document.querySelector('#results').textContent.includes('catálogo ZIP truncado, tamanho ou contagem inválida'));
     assert.equal(await p.locator('#filaLista li').count(),0);
     assert(await p.locator('#filaLimpar').isHidden());
-    const zip=Buffer.from(await p.evaluate(async()=>Array.from(new Uint8Array(await(await MakeZip.makeZip(Array.from({length:6},(_,i)=>({name:'p'+i+'.pdf',text:'%PDF sintético '+i})))).arrayBuffer()))));
+    const zip=await makeStoredZip(Array.from({length:6},()=>pdf));
     await p.evaluate(()=>{
       const el=document.querySelector('#progressText'),obs=new MutationObserver(()=>{
         if(el.textContent.includes('Tirando do zip: p1.pdf')){obs.disconnect();document.querySelector('#btnCancel').click();}
@@ -269,7 +320,14 @@ const root=path.resolve(__dirname,'..');
     await p.locator('#file').setInputFiles({name:'lote.zip',mimeType:'application/zip',buffer:zip});
     await p.waitForFunction(()=>document.querySelector('#results').textContent.includes('Importação interrompida'));
     const quantidade=await p.locator('#filaLista li').count();assert(quantidade>=1&&quantidade<6);
-    await p.locator('#filaLimpar').click();
+    assert((await p.locator('#importacaoAviso').textContent()).includes((6-quantidade)+' PDF(s) identificado(s) não processado(s)'));
+    await p.locator('#btnConverter').click();await p.locator('#batch').waitFor({state:'visible'});
+    const cancelledImport=await zipBytes('#btnZip');
+    assert.equal(cancelledImport.length,quantidade+1);
+    assert(cancelledImport[0][1].includes((6-quantidade)+' PDF(s) identificado(s) não processado(s)'));
+    assert.match(cancelledImport[0][1],/quantidade de membros desconhecida/);
+    assert(!/PDF\(s\) identificado\(s\) recusado/.test(cancelledImport[0][1]));
+    await p.locator('#filaLimpar').click();assert(await p.locator('#importacaoAviso').isHidden());
     await p.setViewportSize({width:390,height:844});
     await p.locator('#file').setInputFiles({name:'colunas.pdf',mimeType:'application/pdf',buffer:colpdf});
     await p.locator('#optColunas').check();

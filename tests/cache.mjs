@@ -43,7 +43,7 @@ assert.equal(get(scope+'private-user.pdf','cors'),undefined);
 assert.equal(get(scope+'repetidor/','cors'),undefined);
 assert.equal(get(scope+'ocr/private-file.pdf','cors'),undefined);
 assert.equal(await (await get(scope+'?v=20')).text(),'<html>ok</html>');
-assert(!buckets.get('pdf-ia-v53').has(scope+'?v=20'));
+assert(!buckets.get('pdf-ia-v54').has(scope+'?v=20'));
 nextResponse=()=>new Response('oops',{status:404});
 assert.equal((await get(scope)).status,404);
 nextResponse=()=>new Response('oops',{status:503});
@@ -58,4 +58,4 @@ assert.equal(await(await get(ocr,'cors')).text(),'ocr');
 console.log('Cache: isolamento de apps, URLs, fallback, erros HTTP e OCR aprovados.');
 
 assert(buckets.get('pdf-ia-ocr-r1').has(ocr));
-assert(!buckets.get('pdf-ia-v53').has(ocr));
+assert(!buckets.get('pdf-ia-v54').has(ocr));
