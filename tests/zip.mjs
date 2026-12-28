@@ -26,11 +26,11 @@ const corrupt=await ReadZip.pdfsDoZip(bad);
 assert.equal(corrupt.arquivos.length,1);assert.match(corrupt.problemas[0],/CRC inválido/);
 const bomb=bytes.slice();new DataView(bomb.buffer).setUint32(central+24,1,true);
 const exceeded=await ReadZip.pdfsDoZip(bomb);
-assert.equal(exceeded.arquivos.length,1);assert.match(exceeded.problemas[0],/excede o declarado/);
+assert.equal(exceeded.arquivos.length,1);assert.match(exceeded.problemas[0],/tamanho divergente no cabeçalho local/);
 const packed=bytes.slice();new DataView(packed.buffer).setUint32(central+20,0x7fffffff,true);
 assert.match((await ReadZip.pdfsDoZip(packed)).problemas[0],/dados ZIP truncados/);
 const count=bytes.slice();new DataView(count.buffer).setUint16(count.length-22+10,3,true);
-assert.throws(()=>ReadZip.listar(count),/catálogo ZIP truncado/);
+assert.throws(()=>ReadZip.listar(count),/contagem de catálogo ZIP divergente/);
 const oversized=bytes.slice();new DataView(oversized.buffer).setUint32(central+24,257*1024*1024,true);
 assert.match((await ReadZip.pdfsDoZip(oversized)).problemas[0],/excede 256 MB/);
 assert.throws(()=>ReadZip.listar(bytes.slice(0,-2)),/ZIP válido/);
@@ -58,3 +58,99 @@ for(const alvo of [8000,32000,100000]) for(const ext of ['.md','.txt']){
 }
 assert.equal(dividir('pequeno',8000,'teste','.md'),null);
 console.log('Blocos ZIP UTF-8: reconstrução integral, CRLF/espaços e emoji preservados.');
+
+
+// APPNOTE §4.3.2, 4.3.7/9/12–16: local-central identity, bounds, descriptors/ZIP64.
+const badName=bytes.slice();badName[30]^=1;
+const named=await ReadZip.pdfsDoZip(badName);
+assert.equal(named.arquivos.length,1);assert.match(named.problemas[0],/nome divergente/);
+assert.equal(named.arquivos[0].origemZip,'b/relatorio.pdf');
+const wrongFlags=bytes.slice();new DataView(wrongFlags.buffer).setUint16(6,0,true);
+assert.match((await ReadZip.pdfsDoZip(wrongFlags)).problemas[0],/flags divergentes/);
+const catSize=bytes.slice();new DataView(catSize.buffer).setUint32(bytes.length-22+12,1,true);
+assert.throws(()=>ReadZip.listar(catSize),/catálogo ZIP.*(tamanho|truncado)/);
+const wrongCounts=bytes.slice();new DataView(wrongCounts.buffer).setUint16(bytes.length-22+8,1,true);
+assert.throws(()=>ReadZip.listar(wrongCounts),/contagem de catálogo ZIP/);
+const overlapping=bytes.slice();const ov=new DataView(overlapping.buffer);ov.setUint32(central+20,central,true);
+assert.match((await ReadZip.pdfsDoZip(overlapping)).problemas[0],/fora do membro/);
+const sameOffset=bytes.slice();const sv=new DataView(sameOffset.buffer);const second=central+46+sv.getUint16(central+28,true);
+sv.setUint32(second+42,0,true);const overlaps=await ReadZip.pdfsDoZip(sameOffset);
+assert.equal(overlaps.arquivos.length,0);assert(overlaps.problemas.every(x=>x.includes('offset local ZIP repetido')));
+const realBomb=bytes.slice();const rv=new DataView(realBomb.buffer);rv.setUint32(22,1,true);rv.setUint32(central+24,1,true);
+assert.match((await ReadZip.pdfsDoZip(realBomb)).problemas[0],/excede o declarado/);
+const ambiguous=new Uint8Array(bytes.length+22);ambiguous.set(bytes);
+const av=new DataView(ambiguous.buffer);av.setUint16(bytes.length-2,22,true);av.setUint32(bytes.length,0x06054b50,true);
+assert.throws(()=>ReadZip.listar(ambiguous),/catálogo ZIP ambíguo/);
+// Fixture generator: small STORED member, optional signed/unsigned descriptors,
+// local+central ZIP64 size extras, optional complete ZIP64 EOCD and digital signature.
+function descriptorFixture({descriptor=true,signature=true,zip64=false,zip64end=false,digital=false}={}){
+ const name=new TextEncoder().encode('sintetico.pdf'), data=new TextEncoder().encode('%PDF-1.4 teste sintético');
+ const crc=MakeZip._crc32(data),flags=0x800|(descriptor?8:0);
+ const local=new Uint8Array(30+name.length+(zip64?20:0)),lv=new DataView(local.buffer);
+ lv.setUint32(0,0x04034b50,true);lv.setUint16(4,zip64?45:20,true);lv.setUint16(6,flags,true);
+ lv.setUint32(14,descriptor?0:crc,true);
+ lv.setUint32(18,zip64?0xffffffff:descriptor?0:data.length,true);lv.setUint32(22,zip64?0xffffffff:descriptor?0:data.length,true);
+ lv.setUint16(26,name.length,true);lv.setUint16(28,zip64?20:0,true);local.set(name,30);
+ if(zip64){let e=30+name.length;lv.setUint16(e,1,true);lv.setUint16(e+2,16,true);lv.setBigUint64(e+4,BigInt(descriptor?0:data.length),true);lv.setBigUint64(e+12,BigInt(descriptor?0:data.length),true);}
+ const dd=new Uint8Array(descriptor?((signature?4:0)+(zip64?20:12)):0),dv=new DataView(dd.buffer);
+ if(descriptor){let k=signature?4:0;if(signature)dv.setUint32(0,0x08074b50,true);dv.setUint32(k,crc,true);if(zip64){dv.setBigUint64(k+4,BigInt(data.length),true);dv.setBigUint64(k+12,BigInt(data.length),true);}else{dv.setUint32(k+4,data.length,true);dv.setUint32(k+8,data.length,true);}}
+ const cd=new Uint8Array(46+name.length+(zip64?28:0)),cv=new DataView(cd.buffer);
+ cv.setUint32(0,0x02014b50,true);cv.setUint16(4,zip64?45:20,true);cv.setUint16(6,zip64?45:20,true);cv.setUint16(8,flags,true);cv.setUint32(16,crc,true);
+ cv.setUint32(20,zip64?0xffffffff:data.length,true);cv.setUint32(24,zip64?0xffffffff:data.length,true);cv.setUint16(28,name.length,true);cv.setUint16(30,zip64?28:0,true);
+ cv.setUint32(42,zip64?0xffffffff:0,true);cd.set(name,46);
+ if(zip64){const e=46+name.length;cv.setUint16(e,1,true);cv.setUint16(e+2,24,true);cv.setBigUint64(e+4,BigInt(data.length),true);cv.setBigUint64(e+12,BigInt(data.length),true);cv.setBigUint64(e+20,0n,true);}
+ const sig=new Uint8Array(digital?9:0);if(digital){const v=new DataView(sig.buffer);v.setUint32(0,0x05054b50,true);v.setUint16(4,3,true);sig.set([1,2,3],6);}
+ const off=local.length+data.length+dd.length,cdSize=cd.length+sig.length;
+ const z64=new Uint8Array(zip64end?76:0);
+ if(zip64end){const v=new DataView(z64.buffer);v.setUint32(0,0x06064b50,true);v.setBigUint64(4,44n,true);v.setUint16(12,45,true);v.setUint16(14,45,true);v.setBigUint64(24,1n,true);v.setBigUint64(32,1n,true);v.setBigUint64(40,BigInt(cdSize),true);v.setBigUint64(48,BigInt(off),true);v.setUint32(56,0x07064b50,true);v.setBigUint64(64,BigInt(off+cdSize),true);v.setUint32(72,1,true);}
+ const end=new Uint8Array(22),ev=new DataView(end.buffer);ev.setUint32(0,0x06054b50,true);ev.setUint16(8,zip64end?0xffff:1,true);ev.setUint16(10,zip64end?0xffff:1,true);ev.setUint32(12,zip64end?0xffffffff:cdSize,true);ev.setUint32(16,zip64end?0xffffffff:off,true);
+ const all=new Uint8Array(off+cdSize+z64.length+22);let at=0;for(const chunk of [local,data,dd,cd,sig,z64,end]){all.set(chunk,at);at+=chunk.length;}
+ return {all,off,data,ddStart:local.length+data.length,ddLength:dd.length,z64Start:off+cdSize};
+}
+for(const options of [
+ {},{signature:false},{zip64:true},{zip64:true,signature:false},{zip64:true,zip64end:true},{zip64end:true,digital:true},
+ {descriptor:false,zip64:true,zip64end:true},{descriptor:false,digital:true}
+]){
+ const f=descriptorFixture(options),r=await ReadZip.pdfsDoZip(f.all);
+ assert.equal(r.arquivos.length,1,JSON.stringify([options,r.problemas]));
+ assert.deepEqual(new Uint8Array(await r.arquivos[0].arrayBuffer()),f.data);
+ assert.equal(r.problemas.length,0);
+}
+const brokenDescriptor=descriptorFixture();brokenDescriptor.all[brokenDescriptor.ddStart+4]^=1;
+assert.match((await ReadZip.pdfsDoZip(brokenDescriptor.all)).problemas[0],/data descriptor ZIP/);
+const missingDescriptor=descriptorFixture();missingDescriptor.all.fill(0,missingDescriptor.ddStart,missingDescriptor.ddStart+missingDescriptor.ddLength);
+assert.match((await ReadZip.pdfsDoZip(missingDescriptor.all)).problemas[0],/data descriptor ZIP/);
+const broken64=descriptorFixture({zip64:true,zip64end:true});
+new DataView(broken64.all.buffer).setBigUint64(broken64.z64Start+4,45n,true);
+assert.throws(()=>ReadZip.listar(broken64.all),/fim do catálogo ZIP64/);
+const broken64extra=descriptorFixture({zip64:true});
+new DataView(broken64extra.all.buffer).setUint16(broken64extra.off+46+'sintetico.pdf'.length,2,true);
+assert.match((await ReadZip.pdfsDoZip(broken64extra.all)).problemas[0],/extra field ZIP64 ausente/);
+const ambig32=descriptorFixture({zip64end:true});
+new DataView(ambig32.all.buffer).setUint16(ambig32.all.length-22+10,2,true);
+assert.throws(()=>ReadZip.listar(ambig32.all),/catálogos ZIP e ZIP64 divergentes/);
+// Count rejected before touching any names, without creating 65k files.
+const excessive=new Array(65535);Object.defineProperty(excessive,0,{get(){throw Error('nome não deve ser lido');}});
+await assert.rejects(MakeZip.makeZip(excessive),/excede 65.534 itens/);
+// Preserve sequential, case-insensitive disambiguation exactly (incl. collisions).
+const mixedNames=['a.txt','A (2).txt','A.txt','a.txt','a (3).txt','a (2).txt','a.txt'];
+const dedup=MakeZip._nomes(mixedNames.map(name=>({name,text:''}))).map(x=>x.name);
+assert.deepEqual(Array.from(dedup),['a.txt','A (2).txt','A (3).txt','a (4).txt','a (3) (2).txt','a (2) (2).txt','a (5).txt']);
+const manyNames=Array.from({length:4000},()=>({name:'mesmo.pdf',text:''})),clock=performance.now();
+const renamed=MakeZip._nomes(manyNames);assert.equal(renamed.at(-1).name,'mesmo (4000).pdf');assert.equal(new Set(renamed.map(e=>e.name)).size,4000);
+console.log('ZIP integridade: catálogo, identidade local-central, limites, bit 3 e ZIP64 válidos/negativos, membro bom preservado, 4.000 homônimos em',Math.round(performance.now()-clock),'ms.');
+const pythonZips=JSON.parse(fs.readFileSync(new URL('./zip-python-fixture.json',import.meta.url),'utf8'));
+for(const [name,encoded] of Object.entries(pythonZips)){
+ const py=await ReadZip.pdfsDoZip(new Uint8Array(Buffer.from(encoded,'base64')));
+ assert.equal(py.arquivos.length,2,name+JSON.stringify(py.problemas));assert.equal(py.problemas.length,0);
+ assert.equal(await py.arquivos[0].text(),'%PDF-1.4 exemplo A');assert.equal(await py.arquivos[1].text(),'%PDF-1.4 exemplo B');
+}
+console.log('ZIP Python zipfile: quatro arquivos deflate, seekable/streaming ± force_zip64, comentários preservados.');
+// Fixed local timestamp V51 golden proves output bytes (names, CRCs, ZIP32) unchanged.
+const {createHash}=await import('node:crypto');
+class FixedDate extends Date{constructor(...args){super(...(args.length?args:[2026,11,28,2,4,6]));}}
+const goldenCtx=vm.createContext({TextEncoder,TextDecoder,Uint8Array,Uint32Array,DataView,Blob,CompressionStream,DecompressionStream,Response,Set,console,setTimeout,Date:FixedDate});
+vm.runInContext(html.slice(html.indexOf('var Nomes ='),html.indexOf('var ReadZip =')),goldenCtx);
+const goldenNames=['a.txt','A (2).txt','A.txt','a.txt','a (3).txt','a (2).txt','a.txt','Árvore.txt'];
+const goldenBlob=await goldenCtx.MakeZip.makeZip(goldenNames.map((name,i)=>({name,text:'á😀'+i})));
+assert.equal(createHash('sha256').update(Buffer.from(await goldenBlob.arrayBuffer())).digest('hex'),'5a98a1e044240be461c5680e71f24d1f161b2b74a2e25e01e8816fabf6dcb67d');

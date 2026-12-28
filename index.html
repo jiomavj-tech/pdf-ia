@@ -928,7 +928,7 @@
     <p>O leitor de PDF e o de legendas estão embutidos neste arquivo: PDFs e transcrições coladas nunca saem do seu computador, e tudo funciona em modo avião. Há duas exceções, ambas opcionais e ambas desligadas de origem: o repetidor do separador profissional, e o leitor de páginas escaneadas, que da primeira vez baixa ~5&nbsp;MB deste mesmo site. Nem um nem outro envia o que você abriu — e enquanto não os ligar, não há requisição de rede nenhuma.</p>
     <p>No .md, endereços e marcação do texto extraído ficam literais; somente os links da fonte YouTube reconhecida são clicáveis. O .txt mantém o texto extraído. PDFs protegidos só são convertidos se a abertura por usuário e a permissão geral de extração estiverem confirmadas; OCR não contorna restrições. Só a árvore de páginas da referência cruzada atual é lida; PDFs com índice atual incerto devem ser exportados novamente por quem tem autorização. Páginas com anotação explícita de ocultação (/Redact) são omitidas; isso não verifica se um PDF está anonimizado. Renderizadores externos podem interpretar Markdown de outras formas. A estimativa de tokens usa a média de ~4 caracteres por token; linhas Markdown com marcação literal protegida podem gerar blocos acima do alvo. PDFs escaneados não têm texto embutido: para esses, ligue «Ler páginas escaneadas» nas opções.</p>
     <p class="direitos">© 2026 Jeovani · Todos os direitos reservados. Usar é livre; copiar, redistribuir, hospedar ou vender exige autorização.
-      <span class="versao">versão <b id="versaoApp">51</b><span id="versaoEstado"></span></span></p>
+      <span class="versao">versão <b id="versaoApp">52</b><span id="versaoEstado"></span></span></p>
   </footer>
 
   <div class="avisos" id="avisos" role="status" aria-live="polite" aria-atomic="false"></div>
@@ -3805,19 +3805,20 @@ var MakeZip = (function () {
 
   // Evita nomes repetidos dentro do arquivo.
   function uniqueNames(entries) {
-    var used = Object.create(null);
+    var used = Object.create(null), next=Object.create(null);
     return entries.map(function (e) {
       var partes=String(e.name||'arquivo').split('/');
-      var name = partes.map(Nomes.arquivo).join('/'), base = name.replace(/\.[^.]*$/, ""), ext = name.slice(base.length), n = 2;
+      var name = partes.map(Nomes.arquivo).join('/'), base = name.replace(/\.[^.]*$/, ""), ext = name.slice(base.length), key=name.toLowerCase(), n = next[key]||2;
       while (used[name.toLowerCase()]) { name = base + " (" + n + ")" + ext; n++; }
+      next[key]=n;
       used[name.toLowerCase()] = 1;
       return { name: name, text: e.text };
     });
   }
 
   async function makeZip(entries, onProgress) {
-    entries = uniqueNames(entries);
     if(entries.length>=65535) throw new Error("ZIP de saída excede 65.534 itens; divida o lote.");
+    entries = uniqueNames(entries);
     var enc = new TextEncoder();
     var stamp = dosDateTime(new Date());
     var chunks = [], central = [], offset = 0;
@@ -3829,7 +3830,9 @@ var MakeZip = (function () {
       var raw = enc.encode(entries[i].text);
       var crc = crc32(raw);
       var rawLen = raw.length;
+      if(rawLen>=0xffffffff)throw new Error("Item ZIP de saída grande demais; divida os blocos.");
       var packed = await deflateRaw(raw);
+      if(packed.data.length>=0xffffffff)throw new Error("Item ZIP de saída grande demais; divida os blocos.");
       raw = null;
 
       var local = new Uint8Array(30 + nameBytes.length);
@@ -3871,7 +3874,7 @@ var MakeZip = (function () {
     }
 
     var centralSize = central.reduce(function (n, c) { return n + c.length; }, 0);
-    if(offset+centralSize>=0xffffffff) throw new Error("ZIP de saída grande demais; divida o lote.");
+    if(offset+centralSize+22>=0xffffffff) throw new Error("ZIP de saída grande demais; divida o lote.");
     var end = new Uint8Array(22);
     var ev = new DataView(end.buffer);
     ev.setUint32(0, 0x06054b50, true);
@@ -3883,7 +3886,7 @@ var MakeZip = (function () {
     return new Blob(chunks.concat(central, [end]), { type: "application/zip" });
   }
 
-  return { makeZip: makeZip, _crc32: crc32 };
+  return { makeZip: makeZip, _crc32: crc32, _nomes: uniqueNames };
 })();
 
 if (typeof module !== "undefined" && module.exports) module.exports = MakeZip;
@@ -3917,31 +3920,38 @@ var ReadZip = (function () {
 
   // Procura o End Of Central Directory a partir do fim do ficheiro.
   function findEOCD(bytes) {
-    var max = Math.min(bytes.length, 66000);           // comentário cabe em 64 KB
+    var max = Math.min(bytes.length, 66000), achado=-1;
     for (var i = bytes.length - 22; i >= bytes.length - max && i >= 0; i--) {
       if (bytes[i] === 0x50 && bytes[i + 1] === 0x4b &&
           bytes[i + 2] === 0x05 && bytes[i + 3] === 0x06 &&
-          i + 22 + bytes[i+20] + 256*bytes[i+21] === bytes.length) return i;
+          i + 22 + bytes[i+20] + 256*bytes[i+21] === bytes.length){
+        if(achado>=0)throw new Error("catálogo ZIP ambíguo: mais de um fim válido");
+        achado=i;
+      }
     }
-    return -1;
+    return achado;
   }
 
-  // Zip64: se os campos de 32 bits estiverem saturados, o valor real está no extra field 0x0001.
+  // APPNOTE §4.5.3: somente interpretar campos ZIP64 conforme os sentinelas.
+  // A presença do extra também determina a largura do data descriptor.
   function readZip64Extra(view, start, len, need) {
-    var p = start, out = {};
-    while (p + 4 <= start + len) {
-      var id = u16(view, p), size = u16(view, p + 2);
-      if(p+4+size>start+len) throw new Error("extra field ZIP inválido");
-      if (id === 0x0001) {
-        var q = p + 4;
-        if ((need.size+need.packed+need.offset)*8>size) throw new Error("extra field ZIP64 incompleto");
-        if (need.size)   { out.size   = Number(view.getBigUint64(q, true)); q += 8; }
-        if (need.packed) { out.packed = Number(view.getBigUint64(q, true)); q += 8; }
-        if (need.offset) { out.offset = Number(view.getBigUint64(q, true)); q += 8; }
-        return out;
+    var p=start,out={presente:false};
+    while(p+4<=start+len){
+      var id=u16(view,p),size=u16(view,p+2);
+      if(p+4+size>start+len)throw new Error("extra field ZIP inválido");
+      if(id===0x0001){
+        if(out.presente)throw new Error("extra field ZIP64 duplicado");
+        out.presente=true;
+        var q=p+4;
+        if((Number(need.size)+Number(need.packed)+Number(need.offset))*8+(need.disk?4:0)>size)throw new Error("extra field ZIP64 incompleto");
+        if(need.size){out.size=Number(view.getBigUint64(q,true));q+=8;}
+        if(need.packed){out.packed=Number(view.getBigUint64(q,true));q+=8;}
+        if(need.offset){out.offset=Number(view.getBigUint64(q,true));q+=8;}
+        if(need.disk){out.disk=u32(view,q);}
       }
-      p += 4 + size;
+      p+=4+size;
     }
+    if((need.size||need.packed||need.offset||need.disk)&&!out.presente)throw new Error("extra field ZIP64 ausente");
     return out;
   }
 
@@ -3961,70 +3971,96 @@ var ReadZip = (function () {
   }
 
   function listar(bytes) {
-    var view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    var eocd = findEOCD(bytes);
-    if (eocd < 0) throw new Error("Não parece ser um arquivo ZIP válido.");
-
-    if(u16(view,eocd+4)!==0 || u16(view,eocd+6)!==0) throw new Error("ZIP dividido em discos não é suportado.");
-    var total = u16(view, eocd + 10);
-    var cdOff = u32(view, eocd + 16);
-
-    // Localizador Zip64, se existir logo antes do EOCD.
-    if (cdOff === 0xffffffff || total === 0xffff) {
-      var loc = eocd - 20;
-      if (loc >= 0 && u32(view, loc) === 0x07064b50) {
-        var z64 = Number(view.getBigUint64(loc + 8, true));
-        if (Number.isSafeInteger(z64) && z64>=0 && z64+56<=bytes.length && u32(view, z64) === 0x06064b50) {
-          total = Number(view.getBigUint64(z64 + 32, true));
-          cdOff = Number(view.getBigUint64(z64 + 48, true));
-        }
-      }
+    var view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength),eocd=findEOCD(bytes);
+    if(eocd<0)throw new Error("Não parece ser um arquivo ZIP válido.");
+    var disk=u16(view,eocd+4),cdDisk=u16(view,eocd+6),onDisk=u16(view,eocd+8),total=u16(view,eocd+10);
+    var cdSize=u32(view,eocd+12),cdOff=u32(view,eocd+16),fimCatalogo=eocd;
+    if((disk!==0&&disk!==0xffff)||(cdDisk!==0&&cdDisk!==0xffff))throw new Error("ZIP dividido em discos não é suportado.");
+    // Validar o ZIP64 mesmo em arquivos pequenos, quando o localizador existe.
+    var loc=eocd-20,temLoc=loc>=0&&u32(view,loc)===0x07064b50;
+    var precisa64=disk===0xffff||cdDisk===0xffff||onDisk===0xffff||total===0xffff||cdSize===0xffffffff||cdOff===0xffffffff;
+    if(temLoc||precisa64){
+      if(!temLoc||u32(view,loc+4)!==0||u32(view,loc+16)!==1)throw new Error("localizador ZIP64 inválido ou dividido em discos");
+      var z=Number(view.getBigUint64(loc+8,true));
+      if(!Number.isSafeInteger(z)||z<0||z+56>loc||u32(view,z)!==0x06064b50)throw new Error("fim do catálogo ZIP64 inválido");
+      var tam=Number(view.getBigUint64(z+4,true)),n=Number(view.getBigUint64(z+32,true)),ns=Number(view.getBigUint64(z+24,true));
+      var sz=Number(view.getBigUint64(z+40,true)),off=Number(view.getBigUint64(z+48,true));
+      if(!Number.isSafeInteger(tam)||tam<44||z+12+tam!==loc||u32(view,z+16)!==0||u32(view,z+20)!==0||ns!==n)throw new Error("fim do catálogo ZIP64 inválido ou dividido em discos");
+      if((onDisk!==0xffff&&onDisk!==ns)||(total!==0xffff&&total!==n)||(cdSize!==0xffffffff&&cdSize!==sz)||(cdOff!==0xffffffff&&cdOff!==off))throw new Error("catálogos ZIP e ZIP64 divergentes");
+      total=n;cdSize=sz;cdOff=off;fimCatalogo=z;
+    }else if(disk!==0||cdDisk!==0||onDisk!==total)throw new Error("contagem de catálogo ZIP divergente");
+    if(!Number.isSafeInteger(total)||total<0||total>100000||!Number.isSafeInteger(cdOff)||cdOff<0||
+       !Number.isSafeInteger(cdSize)||cdSize<0||cdOff+cdSize!==fimCatalogo||total*46>cdSize)
+      throw new Error("catálogo ZIP truncado, tamanho ou contagem inválida");
+    var itens=[],p=cdOff;
+    for(var i=0;i<total;i++){
+      if(p+46>fimCatalogo||u32(view,p)!==0x02014b50)throw new Error("catálogo ZIP truncado ou inválido");
+      var flag=u16(view,p+8),metodo=u16(view,p+10),packed=u32(view,p+20),size=u32(view,p+24),
+          nLen=u16(view,p+28),eLen=u16(view,p+30),cLen=u16(view,p+32),diskStart=u16(view,p+34),offset=u32(view,p+42);
+      if(p+46+nLen+eLen+cLen>fimCatalogo)throw new Error("entrada de catálogo ZIP truncada");
+      var nomeBytes=bytes.subarray(p+46,p+46+nLen),nome=decodeName(nomeBytes,(flag&0x800)!==0);
+      var invalido='',zip64=false;
+      try{
+        var ex=readZip64Extra(view,p+46+nLen,eLen,{size:size===0xffffffff,packed:packed===0xffffffff,offset:offset===0xffffffff,disk:diskStart===0xffff});
+        zip64=ex.presente;
+        if(ex.size!==undefined)size=ex.size;
+        if(ex.packed!==undefined)packed=ex.packed;
+        if(ex.offset!==undefined)offset=ex.offset;
+        if(ex.disk!==undefined)diskStart=ex.disk;
+        if(diskStart!==0)throw new Error("membro ZIP em outro disco");
+        if(!Number.isSafeInteger(size)||size<0||!Number.isSafeInteger(packed)||packed<0||!Number.isSafeInteger(offset)||offset<0||offset>=cdOff)throw new Error("limites do membro ZIP inválidos");
+      }catch(e){invalido=e.message;}
+      itens.push({nome:nome,nomeBytes:nomeBytes,flag:flag,metodo:metodo,packed:packed,size:size,offset:offset,crc:u32(view,p+16),cifrado:!!(flag&(1|64|8192)),zip64:zip64,invalido:invalido,limite:cdOff});
+      p+=46+nLen+eLen+cLen;
     }
-
-    if(!Number.isSafeInteger(total)||total>100000||!Number.isSafeInteger(cdOff)||cdOff<0||cdOff>eocd) throw new Error("catálogo ZIP inválido ou grande demais");
-    var itens = [], p = cdOff;
-    for (var i = 0; i < total; i++) {
-      if (p+46>eocd || u32(view, p) !== 0x02014b50) throw new Error("catálogo ZIP truncado ou inválido");
-      var flag    = u16(view, p + 8),
-          metodo  = u16(view, p + 10),
-          packed  = u32(view, p + 20),
-          size    = u32(view, p + 24),
-          nLen    = u16(view, p + 28),
-          eLen    = u16(view, p + 30),
-          cLen    = u16(view, p + 32),
-          offset  = u32(view, p + 42);
-
-      if(p+46+nLen+eLen+cLen>eocd) throw new Error("entrada de catálogo ZIP truncada");
-      var nome = decodeName(bytes.subarray(p + 46, p + 46 + nLen), (flag & 0x800) !== 0);
-
-      if (size === 0xffffffff || packed === 0xffffffff || offset === 0xffffffff) {
-        var ex = readZip64Extra(view, p + 46 + nLen, eLen, {
-          size: size === 0xffffffff,
-          packed: packed === 0xffffffff,
-          offset: offset === 0xffffffff
-        });
-        if (ex.size !== undefined) size = ex.size;
-        if (ex.packed !== undefined) packed = ex.packed;
-        if (ex.offset !== undefined) offset = ex.offset;
-      }
-
-      itens.push({ nome: nome, metodo: metodo, packed: packed, size: size,
-                   offset: offset, crc: u32(view,p+16), cifrado: (flag & 0x1) !== 0 });
-      p += 46 + nLen + eLen + cLen;
+    // Assinatura digital opcional: validar estrutura, sem afirmar autenticação.
+    if(p!==fimCatalogo){
+      if(p+6>fimCatalogo||u32(view,p)!==0x05054b50||p+6+u16(view,p+4)!==fimCatalogo)throw new Error("catálogo ZIP: tamanho declarado não coincide com entradas");
+    }
+    // Cada registro local deve terminar antes do próximo registro indexado.
+    // Dois índices para o mesmo offset são ambíguos; não extrair nenhum deles.
+    var ordenados=itens.filter(function(it){return !it.invalido;}).slice().sort(function(a,b){return a.offset-b.offset;});
+    for(var j=0;j<ordenados.length;j++){
+      var it=ordenados[j],prev=ordenados[j-1],next=ordenados[j+1];
+      if((prev&&prev.offset===it.offset)||(next&&next.offset===it.offset))it.invalido="offset local ZIP repetido no catálogo";
+      if(next&&next.offset>it.offset)it.limite=next.offset;
     }
     return itens;
   }
 
+  function descriptorValido(view,ini,limite,it,zip64){
+    var tamanho=zip64?20:12,validos=0;
+    function teste(p){
+      if(p+tamanho>limite||u32(view,p)!==it.crc)return;
+      var packed=zip64?Number(view.getBigUint64(p+4,true)):u32(view,p+4);
+      var size=zip64?Number(view.getBigUint64(p+12,true)):u32(view,p+8);
+      if(packed===it.packed&&size===it.size)validos++;
+    }
+    teste(ini);
+    if(ini+4<=limite&&u32(view,ini)===0x08074b50)teste(ini+4);
+    return validos===1;
+  }
+
   async function extrair(bytes, item) {
-    var view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    var lh = item.offset;
-    if(!Number.isSafeInteger(lh)||lh<0||lh+30>bytes.length||u32(view, lh)!==0x04034b50) throw new Error("cabeçalho local inválido");
-    if(item.cifrado || (u16(view,lh+6)&1)) throw new Error("protegido por senha");
-    if(u16(view,lh+8)!==item.metodo) throw new Error("método divergente no cabeçalho local");
-    if(!Number.isSafeInteger(item.size)||item.size<0||item.size>MAX_PDF) throw new Error("PDF compactado excede 256 MB; extraia-o separadamente");
-    var nLen = u16(view, lh + 26), eLen = u16(view, lh + 28);
-    var ini = lh + 30 + nLen + eLen;
-    if(!Number.isSafeInteger(item.packed)||item.packed<0||ini+item.packed>bytes.length) throw new Error("dados ZIP truncados");
+    if(item.invalido)throw new Error(item.invalido);
+    var view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength),lh=item.offset,limite=item.limite;
+    if(!Number.isSafeInteger(limite)||limite>bytes.length||!Number.isSafeInteger(lh)||lh<0||lh+30>limite||u32(view,lh)!==0x04034b50)throw new Error("cabeçalho local inválido");
+    var flag=u16(view,lh+6);
+    if(item.cifrado||(flag&(1|64|8192)))throw new Error("protegido por senha");
+    if(flag!==item.flag)throw new Error("flags divergentes no cabeçalho local");
+    if(u16(view,lh+8)!==item.metodo)throw new Error("método divergente no cabeçalho local");
+    if(!Number.isSafeInteger(item.size)||item.size<0||item.size>MAX_PDF)throw new Error("PDF compactado excede 256 MB; extraia-o separadamente");
+    var nLen=u16(view,lh+26),eLen=u16(view,lh+28),ini=lh+30+nLen+eLen;
+    if(ini>limite||!Number.isSafeInteger(item.packed)||item.packed<0||ini+item.packed>limite)throw new Error("dados ZIP truncados ou fora do membro");
+    if(!item.nomeBytes||nLen!==item.nomeBytes.length)throw new Error("nome divergente no cabeçalho local");
+    for(var i=0;i<nLen;i++)if(bytes[lh+30+i]!==item.nomeBytes[i])throw new Error("nome divergente no cabeçalho local");
+    var crcLocal=u32(view,lh+14),packedLocal=u32(view,lh+18),sizeLocal=u32(view,lh+22),descriptor=!!(flag&8);
+    var ex=readZip64Extra(view,lh+30+nLen,eLen,{size:sizeLocal===0xffffffff,packed:packedLocal===0xffffffff,offset:false,disk:false});
+    if(ex.size!==undefined)sizeLocal=ex.size;
+    if(ex.packed!==undefined)packedLocal=ex.packed;
+    if((!descriptor||crcLocal!==0)&&crcLocal!==item.crc)throw new Error("CRC inválido ou divergente no cabeçalho local");
+    if((!descriptor||sizeLocal!==0)&&sizeLocal!==item.size||(!descriptor||packedLocal!==0)&&packedLocal!==item.packed)throw new Error("tamanho divergente no cabeçalho local");
+    if(descriptor&&!descriptorValido(view,ini+item.packed,limite,item,item.zip64||ex.presente))throw new Error("data descriptor ZIP ausente, inválido ou divergente");
     var cru = bytes.subarray(ini, ini + item.packed), dados;
     if (item.metodo === 0) {
       if(cru.length!==item.size) throw new Error("tamanho divergente");
@@ -4052,6 +4088,7 @@ var ReadZip = (function () {
       if (onProgress) onProgress(i, itens.length, it.nome.split("/").pop());
       if (it.cifrado) { problemas.push(it.nome + " (protegido por senha)"); continue; }
       try {
+        if(it.invalido)throw new Error(it.invalido);
         if(peso+it.size>MAX_LOTE) throw new Error("limite de 512 MB extraídos por ZIP; divida o lote");
         var dados = await extrair(bytes, it);
         peso+=dados.length;
@@ -4063,7 +4100,7 @@ var ReadZip = (function () {
       }
       await new Promise(function (r) { setTimeout(r, 0); });
     }
-    return { arquivos: saida, problemas: problemas, totalNoZip: todos.length };
+    return { arquivos: saida, problemas: problemas, totalNoZip: todos.length,totalPDFs:itens.length };
   }
 
   return { listar: listar, extrair: extrair, pdfsDoZip: pdfsDoZip };
@@ -6891,8 +6928,7 @@ var Tubo = (function () {
         },function(){return cancelar;});
         zb=null;
         if(!r.arquivos.length&&!cancelar){
-          avisos.push({nome:f.name, msg:'Nenhum PDF encontrado dentro deste zip'+
-            (r.totalNoZip?' ('+r.totalNoZip+' item(ns) de outros tipos).':'.')});
+          avisos.push({nome:f.name,msg:r.totalPDFs?'Nenhum dos '+r.totalPDFs+' PDFs do ZIP pôde ser extraído com segurança; confira os erros abaixo e solicite um arquivo válido.':'Nenhum PDF encontrado dentro deste zip'+(r.totalNoZip?' ('+r.totalNoZip+' item(ns) de outros tipos).':'.')});
         }
         r.problemas.forEach(function(p){
           avisos.push({nome:f.name, msg:'Não deu para tirar do zip: '+p});
