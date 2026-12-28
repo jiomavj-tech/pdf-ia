@@ -1011,7 +1011,7 @@
       <p>PDFs protegidos só são convertidos se a abertura por usuário e a permissão geral de extração estiverem confirmadas; OCR não contorna restrições. Só a árvore de páginas da referência cruzada atual é lida. Alguns casos de ocultação explícita, camadas opcionais, CropBox, recorte de texto (Tr 7) e extensão declarada fora de BBox de formulário levam à omissão da página com nota. <b>Não é um verificador de anonimização ou da aparência visível.</b> Use uma cópia autorizada com apenas o conteúdo visível incorporado e conferido quando houver material sigiloso ou ocultado. Confira a conversão no original.</p>
     </details>
     <p class="direitos">© 2026 Jeovani · Todos os direitos reservados. Usar é livre; copiar, redistribuir, hospedar ou vender exige autorização.
-      <span class="versao">versão <b id="versaoApp">90</b><span id="versaoEstado"></span></span></p>
+      <span class="versao">versão <b id="versaoApp">91</b><span id="versaoEstado"></span></span></p>
   </footer>
 
   <div class="avisos" id="avisos" role="status" aria-live="polite" aria-atomic="false"></div>
@@ -8124,7 +8124,7 @@ var Tubo = (function () {
         if(f.size>512*1024*1024) throw new Error('ZIP excede 512 MB; separe-o em arquivos menores.');
         zb=await lerBytesLocal(f,function(feito,total){
           andamentoPreparo(f,'Lendo ZIP',feito,total,false);
-        });
+        },function(){return cancelar;});
         if(cancelar) break;
         var r=await ReadZip.pdfsDoZip(zb,function(feito,total,nome){
           progText.textContent='Tirando do zip: '+nome+' ('+(feito+1)+'/'+total+')';
@@ -8380,17 +8380,17 @@ var Tubo = (function () {
 
   // Lê arquivos grandes em partes para oferecer pontos de parada à interface.
   // O extrator ainda requer todos os bytes; não é uma redução de memória.
-  async function lerBytesLocal(file,onProgress){
+  async function lerBytesLocal(file,onProgress,foiCancelado){
     var bloco=4*1024*1024;
     function verificar(){
-      if(cancelar){var e=new Error('Leitura cancelada.');e.code='local-read-canceled';throw e;}
+      if(foiCancelado&&foiCancelado()){var e=new Error('Leitura cancelada.');e.code='local-read-canceled';throw e;}
     }
     verificar();
     if(file.size<=bloco){
       var unico;
       try{unico=new Uint8Array(await file.arrayBuffer());}
       catch(e){verificar();throw e;}
-      verificar();return unico;
+      verificar();if(unico.length!==file.size)throw new Error('Leitura incompleta do arquivo.');return unico;
     }
     var destino=new Uint8Array(file.size);
     for(var inicio=0;inicio<file.size;inicio+=bloco){
@@ -8436,7 +8436,7 @@ var Tubo = (function () {
         if(file.size>512*1024*1024)throw new Error('PDF acima de 512 MB; divida em partes antes de converter.');
         bytes=await lerBytesLocal(file,function(feito,total){
           andamentoPreparo(file,'Lendo arquivo',feito,total,false);
-        });
+        },function(){return cancelar;});
         var head='';
         for(var k=0;k<Math.min(1024,bytes.length);k++) head+=String.fromCharCode(bytes[k]);
         if(head.indexOf('%PDF')<0) throw new Error('Este arquivo não parece ser um PDF.');
@@ -9546,11 +9546,16 @@ var Tubo = (function () {
           if(ytLote.length>=LegendasEntrada.MAX_ITENS){
             resumoImportacao.fontesPendentes+=arquivos.length-i;falha((arquivos.length-i)+' arquivo(s) não lidos: limite de 500 itens por lote');break;
           }
+          var bytes=null;
           try{
             if(f.size>LegendasEntrada.MAX_ARQUIVO)throw new Error('arquivo de legenda maior que 64 MB; divida em partes menores');
-            var bytes=await f.arrayBuffer();if(ytCancelado)break;
-            texto=LegendasEntrada.decodificar(new Uint8Array(bytes));
-          }catch(e){if(ytCancelado)break;resumoImportacao.fontesRecusadas++;falha(f.name+': '+e.message);continue;}
+            bytes=await lerBytesLocal(f,function(feito,total){
+              ytProgTxt.textContent='Lendo legenda '+f.name+' · '+fmtBytes(feito)+' / '+fmtBytes(total)+' ('+(i+1)+'/'+arquivos.length+')';
+              ytProgBar.style.width=Math.round(feito/total*100)+'%';
+            },function(){return ytCancelado;});
+            if(ytCancelado)break;
+            texto=LegendasEntrada.decodificar(bytes);bytes=null;
+          }catch(e){bytes=null;if(ytCancelado)break;resumoImportacao.fontesRecusadas++;falha(f.name+': '+e.message);continue;}
 
           var lote=null, json=null, declarado=/\.json3?$/i.test(f.name);
           if(declarado||/^\s*\{/.test(texto)){
