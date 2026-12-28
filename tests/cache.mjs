@@ -36,7 +36,7 @@ assert.equal(get(scope+'compressores/'),undefined);
 assert.equal(get(scope+'private-user.pdf','cors'),undefined);
 assert.equal(get(scope+'repetidor/','cors'),undefined);
 assert.equal(await (await get(scope+'?v=20')).text(),'<html>ok</html>');
-assert(!buckets.get('pdf-ia-v20').has(scope+'?v=20'));
+assert(!buckets.get('pdf-ia-v21').has(scope+'?v=20'));
 nextResponse=()=>new Response('oops',{status:404});
 assert.equal((await get(scope)).status,404);
 nextResponse=()=>new Response('oops',{status:503});

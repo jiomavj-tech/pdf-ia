@@ -859,7 +859,7 @@
     <p>O leitor de PDF e o de legendas estão embutidos neste arquivo: PDFs e transcrições coladas nunca saem do seu computador, e tudo funciona em modo avião. Há duas exceções, ambas opcionais e ambas desligadas de origem: o repetidor do separador profissional, e o leitor de páginas escaneadas, que da primeira vez baixa ~5&nbsp;MB deste mesmo site. Nem um nem outro envia o que você abriu — e enquanto não os ligar, não há requisição de rede nenhuma.</p>
     <p>A estimativa de tokens usa a média de ~4 caracteres por token, para comparar tamanhos. PDFs escaneados não têm texto embutido: para esses, ligue «Ler páginas escaneadas» nas opções.</p>
     <p class="direitos">© 2026 Jeovani · Todos os direitos reservados. Usar é livre; copiar, redistribuir, hospedar ou vender exige autorização.
-      <span class="versao">versão <b id="versaoApp">20</b><span id="versaoEstado"></span></span></p>
+      <span class="versao">versão <b id="versaoApp">21</b><span id="versaoEstado"></span></span></p>
   </footer>
 
   <div class="avisos" id="avisos" role="status" aria-live="polite" aria-atomic="false"></div>
@@ -2768,7 +2768,7 @@ var MakeZip = (function () {
 
   // Evita nomes repetidos dentro do arquivo.
   function uniqueNames(entries) {
-    var used = {};
+    var used = Object.create(null);
     return entries.map(function (e) {
       var name = e.name, base = name.replace(/\.[^.]*$/, ""), ext = name.slice(base.length), n = 2;
       while (used[name.toLowerCase()]) { name = base + " (" + n + ")" + ext; n++; }
@@ -2981,8 +2981,9 @@ var ReadZip = (function () {
       if (it.cifrado) { problemas.push(it.nome + " (protegido por senha)"); continue; }
       try {
         var dados = await extrair(bytes, it);
-        saida.push(new File([dados], it.nome.split("/").pop(),
-                            { type: "application/pdf" }));
+        var arquivo=new File([dados], it.nome.split("/").pop(), { type: "application/pdf" });
+        arquivo.origemZip=it.nome;
+        saida.push(arquivo);
       } catch (e) {
         problemas.push(it.nome + " (" + (e.message || "falhou") + ")");
       }
@@ -4901,12 +4902,16 @@ var Tubo = (function () {
     str=(str||'').trim(); if(!str) return null;
     var set=new Set();
     str.split(',').forEach(function(part){
-      part=part.trim(); if(!part) return;
-      var m=part.match(/^(\d+)\s*[-–]\s*(\d+)$/);
-      if(m){ var a=Math.max(1,+m[1]), b=Math.min(total,+m[2]); for(var i=a;i<=b;i++) set.add(i); }
-      else if(/^\d+$/.test(part)){ var p=+part; if(p>=1&&p<=total) set.add(p); }
+      part=part.trim();
+      var m=part.match(/^(\d+)(?:\s*[-–]\s*(\d+))?$/);
+      var a=m?Number(m[1]):0, b=m?Number(m[2]||m[1]):0;
+      if(!m || !Number.isSafeInteger(a) || !Number.isSafeInteger(b) ||
+          a<1 || b<a || b>total){
+        throw new Error('Intervalo de páginas inválido: "'+part+'". Use números de 1 a '+total+' (ex.: 1-5, 12).');
+      }
+      for(var i=a;i<=b;i++) set.add(i);
     });
-    return set.size?set:null;
+    return set;
   }
 
   /* Palavras cortadas no fim da linha: "cons-\ntrução" -> "construção".
@@ -5224,7 +5229,7 @@ var Tubo = (function () {
     el.appendChild(p); return el;
   }
 
-  function card(file,res,ocrInfo){
+  function card(file,res,ocrInfo,wanted){
     var text=build(res.pages);
     var limpas=bordasRemovidas;          // build() acabou de o calcular
     var chars=text.length,
@@ -5239,6 +5244,11 @@ var Tubo = (function () {
     var meta=document.createElement('span'); meta.className='meta';
     meta.textContent=res.pages.length+' de '+res.numPages+' página'+(res.numPages>1?'s':'')+' · '+fmtBytes(file.size);
     head.appendChild(h2); head.appendChild(meta); el.appendChild(head);
+    if(wanted && res.pages.length<wanted.size){
+      var faixa=document.createElement('p'); faixa.className='flag';
+      faixa.textContent=(wanted.size-res.pages.length)+' página(s) do intervalo não existem neste PDF; só as disponíveis foram convertidas.';
+      el.appendChild(faixa);
+    }
 
     if(ocrInfo && ocrInfo.feitas>0){
       var okOcr=document.createElement('p'); okOcr.className='flag';
@@ -5386,7 +5396,7 @@ var Tubo = (function () {
       var li=document.createElement('li'); li.className='fila-item';
       var n=document.createElement('span'); n.className='fila-num'; n.textContent=(i+1);
       var nome=document.createElement('span'); nome.className='fila-nome';
-      nome.textContent=f.name; nome.title=f.name;
+      nome.textContent=f.webkitRelativePath||f.origemZip||f.name; nome.title=nome.textContent;
       var tam=document.createElement('span'); tam.className='fila-tam'; tam.textContent=fmtBytes(f.size);
       var x=document.createElement('button');
       x.type='button'; x.className='fila-x'; x.textContent='×';
@@ -5424,12 +5434,11 @@ var Tubo = (function () {
       return /\.pdf$/i.test(f.name)||f.type==='application/pdf';
     });
 
-    var jaTem={}; fila.forEach(function(f){ jaTem[chaveDe(f)]=true; });
     var repetidos=0;
     novos.forEach(function(f){
-      var k=chaveDe(f);
-      if(jaTem[k]){ repetidos++; return; }
-      jaTem[k]=true; fila.push(f);
+      if(fila.some(function(o){return chaveDe(o)===chaveDe(f);})) repetidos++;
+      // Mesmo nome e tamanho NÃO provam que são o mesmo documento.
+      if(fila.indexOf(f)<0) fila.push(f);
     });
 
     desenharFila();
@@ -5440,7 +5449,7 @@ var Tubo = (function () {
     }
     if(repetidos && fila.length){
       filaAviso.hidden=false;
-      filaAviso.textContent=repetidos+' arquivo(s) já estavam na lista e não foram repetidos.';
+      filaAviso.textContent=repetidos+' arquivo(s) com nome e tamanho iguais foram mantidos. Confira antes de remover.';
     }
     if(!novos.length && !avisos.length){
       if(fila.length){
@@ -5517,6 +5526,9 @@ var Tubo = (function () {
   async function run(files){
     if(aRodar || !files.length) return;
 
+    var rangeText=document.getElementById('pages').value.trim(), wanted;
+    try { wanted=parseRange(rangeText,100000); }
+    catch(err) { results.insertBefore(errorCard('Confira as páginas',err.message),results.firstChild); return; }
     aRodar=true; cancelar=false;
     btnConverter.disabled=true;
     btnCancel.hidden=false; btnCancel.disabled=false; btnCancel.textContent='Cancelar';
@@ -5538,9 +5550,6 @@ var Tubo = (function () {
         for(var k=0;k<Math.min(1024,bytes.length);k++) head+=String.fromCharCode(bytes[k]);
         if(head.indexOf('%PDF')<0) throw new Error('Este arquivo não parece ser um PDF.');
 
-        var rangeText=document.getElementById('pages').value.trim();
-        var wanted=rangeText?parseRange(rangeText,100000):null;
-
         res=await PDFText.extract(bytes,{
           pages:wanted,
           onPage:function(done,total,n){
@@ -5548,12 +5557,13 @@ var Tubo = (function () {
             progBar.style.width=Math.round(done/total*100)+'%';
           }
         });
+        if(wanted && !res.pages.length) throw new Error('Nenhuma página pedida existe neste PDF ('+res.numPages+' páginas). Confira o intervalo.');
         var ocrInfo=null;
         if(document.getElementById('optOcr').checked){
           ocrInfo=await passarOcr(bytes,res,file);
         }
         bytes=null;
-        results.appendChild(card(file,res,ocrInfo));
+        results.appendChild(card(file,res,ocrInfo,wanted));
       }catch(err){
         var msg = err && err.code==='encrypted'
           ? 'Este PDF está protegido por criptografia. Abra-o com a senha e salve uma cópia sem proteção.'
@@ -5611,7 +5621,7 @@ var Tubo = (function () {
             'resolve na maioria dos casos.\n'});
           return;
         }
-        var partes=dividirEmBlocos(r.text, alvo, base, ext);
+        var partes=dividirEmBlocos(r.text, alvo, base, /\.md$/i.test(r.name)?'.md':'.txt');
         if(partes) paraZip=paraZip.concat(partes); else paraZip.push(r);
       });
       var blob=await MakeZip.makeZip(paraZip,function(feito,total){
