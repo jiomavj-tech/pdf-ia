@@ -175,6 +175,10 @@
     padding:5px 9px;background:transparent;color:var(--muted);border-color:var(--line)}
   .fila-topo button:hover{color:var(--ink);border-color:var(--ink)}
   .fila-topo .fila-acoes{display:flex;flex-wrap:wrap;gap:7px;min-width:0;max-width:100%}
+  .fila-paginas{display:flex;flex-wrap:wrap;align-items:center;gap:7px;padding:8px 13px;border-top:1px solid var(--line);min-width:0}
+  .fila-paginas[hidden]{display:none}
+  .fila-paginas button{min-height:44px;padding:7px 10px}
+  .fila-paginas span{font-size:12px;overflow-wrap:anywhere;color:var(--muted)}
   .fila-lista{list-style:none;margin:0;padding:0;max-height:44vh;overflow:auto}
   .fila-item{display:flex;align-items:center;gap:10px;padding:9px 13px;
     border-bottom:1px solid var(--line);font-size:14px}
@@ -597,6 +601,13 @@
       </span>
     </div>
     <ul class="fila-lista" id="filaLista"></ul>
+    <div class="fila-paginas" id="filaPaginas" hidden role="group" aria-label="Páginas da fila">
+      <button type="button" class="ghost" id="filaPrimeira" aria-label="Primeira página da fila">Primeira</button>
+      <button type="button" class="ghost" id="filaAnterior" aria-label="Página anterior da fila">Anterior</button>
+      <button type="button" class="ghost" id="filaProxima" aria-label="Próxima página da fila">Próxima</button>
+      <button type="button" class="ghost" id="filaUltima" aria-label="Última página da fila">Última</button>
+      <span id="filaPaginaInfo" role="status"></span>
+    </div>
     <div class="fila-rodape">
       <button type="button" class="btn-converter" id="btnConverter">Converter</button>
       <span class="fila-aviso" id="filaAviso" role="status" hidden></span>
@@ -976,7 +987,7 @@
       <p>PDFs protegidos só são convertidos se a abertura por usuário e a permissão geral de extração estiverem confirmadas; OCR não contorna restrições. Só a árvore de páginas da referência cruzada atual é lida. Alguns casos de ocultação explícita, camadas opcionais, CropBox, recorte de texto (Tr 7) e extensão declarada fora de BBox de formulário levam à omissão da página com nota. <b>Não é um verificador de anonimização ou da aparência visível.</b> Use uma cópia autorizada com apenas o conteúdo visível incorporado e conferido quando houver material sigiloso ou ocultado. Confira a conversão no original.</p>
     </details>
     <p class="direitos">© 2026 Jeovani · Todos os direitos reservados. Usar é livre; copiar, redistribuir, hospedar ou vender exige autorização.
-      <span class="versao">versão <b id="versaoApp">80</b><span id="versaoEstado"></span></span></p>
+      <span class="versao">versão <b id="versaoApp">81</b><span id="versaoEstado"></span></span></p>
   </footer>
 
   <div class="avisos" id="avisos" role="status" aria-live="polite" aria-atomic="false"></div>
@@ -8024,7 +8035,7 @@ var Tubo = (function () {
     return {arquivos:saida, avisos:avisos,resumo:resumo};
   }
 
-  var fila=[];
+  var fila=[],paginaFila=0,TAM_PAGINA_FILA=40;
   var filaEl=document.getElementById('fila'),
       filaLista=document.getElementById('filaLista'),
       filaResumo=document.getElementById('filaResumo'),
@@ -8032,17 +8043,46 @@ var Tubo = (function () {
       btnConverter=document.getElementById('btnConverter');
 
   function chaveDe(f){ return f.name+'|'+f.size; }
+  function juntarFilaPDF(fila,novos){
+    var chaves=new Set(fila.map(chaveDe)),referencias=new Set(fila),repetidos=0;
+    novos.forEach(function(f){
+      var chave=chaveDe(f);
+      if(chaves.has(chave))repetidos++;
+      // Igual nome/tamanho continua um aviso, nunca prova identidade.
+      if(!referencias.has(f)){referencias.add(f);chaves.add(chave);fila.push(f);}
+    });
+    return repetidos;
+  }
+
+  var navFila=document.getElementById('filaPaginas'),primeiraFila=document.getElementById('filaPrimeira'),
+      anteriorFila=document.getElementById('filaAnterior'),proximaFila=document.getElementById('filaProxima'),ultimaFila=document.getElementById('filaUltima');
+  function irPaginaFila(n){var ativo=document.activeElement;paginaFila=n;desenharFila();filaLista.scrollTop=0;
+    if((ativo===primeiraFila||ativo===anteriorFila)&&anteriorFila.disabled)proximaFila.focus();
+    else if((ativo===proximaFila||ativo===ultimaFila)&&proximaFila.disabled)anteriorFila.focus();
+  }
+  primeiraFila.addEventListener('click',function(){irPaginaFila(0);});
+  anteriorFila.addEventListener('click',function(){irPaginaFila(paginaFila-1);});
+  proximaFila.addEventListener('click',function(){irPaginaFila(paginaFila+1);});
+  ultimaFila.addEventListener('click',function(){irPaginaFila(Math.ceil(fila.length/TAM_PAGINA_FILA)-1);});
 
   function desenharFila(){
     atualizarProtecaoSessao();
     filaLista.innerHTML='';
-    if(!fila.length){ filaEl.hidden=true; return; }
+    if(!fila.length){filaEl.hidden=true;navFila.hidden=true;paginaFila=0;return;}
     filaEl.hidden=false;
 
     var peso=fila.reduce(function(s,f){return s+f.size;},0);
     filaResumo.textContent=fila.length+' arquivo'+(fila.length>1?'s':'')+' · '+fmtBytes(peso);
 
-    fila.forEach(function(f,i){
+    var paginas=Math.ceil(fila.length/TAM_PAGINA_FILA);
+    paginaFila=Math.min(Math.max(0,paginaFila),paginas-1);
+    var inicio=paginaFila*TAM_PAGINA_FILA,fim=Math.min(fila.length,inicio+TAM_PAGINA_FILA);
+    navFila.hidden=paginas<2;
+    primeiraFila.disabled=anteriorFila.disabled=paginaFila===0;
+    proximaFila.disabled=ultimaFila.disabled=paginaFila===paginas-1;
+    document.getElementById('filaPaginaInfo').textContent=(inicio+1)+'–'+fim+' de '+fila.length+' · página '+(paginaFila+1)+' de '+paginas;
+    fila.slice(inicio,fim).forEach(function(f,j){
+      var i=inicio+j;
       var li=document.createElement('li'); li.className='fila-item';
       var n=document.createElement('span'); n.className='fila-num'; n.textContent=(i+1);
       var nome=document.createElement('span'); nome.className='fila-nome';
@@ -8054,7 +8094,7 @@ var Tubo = (function () {
       x.disabled=aRodar||aImportar;
       x.addEventListener('click',function(){
         if(aRodar||aImportar)return;fila.splice(i,1);if(!fila.length){importacaoFila=ResumoImportacao.vazio();desenharImportacaoFila();}desenharFila();
-        var prox=filaLista.querySelectorAll('.fila-x')[Math.min(i,fila.length-1)];
+        var prox=filaLista.querySelectorAll('.fila-x')[Math.min(i,fila.length-1)-paginaFila*TAM_PAGINA_FILA];
         (prox||document.getElementById('file')).focus();
       });
       li.appendChild(n); li.appendChild(nome); li.appendChild(tam); li.appendChild(x);
@@ -8097,12 +8137,7 @@ var Tubo = (function () {
       return /\.pdf$/i.test(f.name)||f.type==='application/pdf';
     });
 
-    var repetidos=0;
-    novos.forEach(function(f){
-      if(fila.some(function(o){return chaveDe(o)===chaveDe(f);})) repetidos++;
-      // Mesmo nome e tamanho NÃO provam que são o mesmo documento.
-      if(fila.indexOf(f)<0) fila.push(f);
-    });
+    var repetidos=juntarFilaPDF(fila,novos);
 
     desenharFila();
 
@@ -8384,7 +8419,7 @@ var Tubo = (function () {
     fila.sort(function(a,b){
       return a.name.localeCompare(b.name,'pt',{numeric:true,sensitivity:'base'});
     });
-    desenharFila();
+    paginaFila=0;desenharFila();filaLista.scrollTop=0;
   });
 
   document.getElementById('filaLimpar').addEventListener('click',function(){

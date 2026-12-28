@@ -302,3 +302,15 @@ for(let i=0;i<extraList.length;i++){
  assert.equal(new TextDecoder().decode(await ReadZip.extrair(extraZip,extraList[i])),'Texto 😀 '+i+'\r\n');
 }
 console.log('Nomes ZIP longos/emoji/CJK, NFC sem reescrever nome, extensão/parcial/bloco/colisão, diretório pontuado, corpos UTF-8 byte a byte aprovados.');
+
+// Admission preserves the exact old duplicate/identity semantics, linearly.
+const filaCtx=vm.createContext({});
+vm.runInContext(html.slice(html.indexOf('  function chaveDe('),html.indexOf('  var navFila=')),filaCtx);
+const antigos=[{name:'igual.pdf',size:10}],a=antigos[0],b={name:'igual.pdf',size:10},c={name:'igual.pdf',size:11};
+const novo=[b,c,a,b],esperada=antigos.slice();let rep=0;
+for(const f of novo){if(esperada.some(o=>o.name+'|'+o.size===f.name+'|'+f.size))rep++;if(!esperada.includes(f))esperada.push(f);}
+const teste=antigos.slice();assert.equal(filaCtx.juntarFilaPDF(teste,novo),rep);assert.deepEqual(teste,esperada);assert.equal(teste.length,3);
+const lote=Array.from({length:6000},(_,i)=>({name:'p'+i+'.pdf',size:123})),velha=[],novaFila=[];
+let t=performance.now();for(const f of lote){velha.some(o=>o.name+'|'+o.size===f.name+'|'+f.size);if(!velha.includes(f))velha.push(f);}const antes=performance.now()-t;
+t=performance.now();assert.equal(filaCtx.juntarFilaPDF(novaFila,lote),0);const depois=performance.now()-t;
+assert.deepEqual(novaFila,velha);console.log('Fila PDF admissão 6000 sintéticos: referência '+antes.toFixed(1)+'ms vs Set '+depois.toFixed(1)+'ms; identidade e sequência iguais.');
