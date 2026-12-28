@@ -408,3 +408,7 @@ Pedidos pelo [perfil do autor](https://github.com/jiomavj-tech).
 Enquanto o repositório for público, os Termos do GitHub permitem que outros utilizadores
 o vejam e bifurquem dentro da plataforma — isso a licença não afasta. Fora do GitHub, as
 restrições acima aplicam-se integralmente.
+
+### Segurança da cache (v20)
+
+A atualização remove apenas caches antigas do PDF → IA, preservando caches de outros aplicativos na mesma origem. O modo offline serve somente a página principal e os recursos do app; não guarda respostas de serviços irmãos ou pedidos arbitrários. A instalação só conclui após obter a página principal.
