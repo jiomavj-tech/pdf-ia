@@ -69,6 +69,14 @@
 
   .dica-instalar{margin:12px 0 0;font-size:13px;color:var(--muted);line-height:1.5;max-width:52ch}
   .dica-instalar b{color:var(--ink);font-weight:600}
+  .demo-local{margin:16px 0;padding:0 14px;border:1px solid var(--line);background:var(--sheet);min-width:0}
+  .demo-local summary{cursor:pointer;font-weight:600;min-height:44px;padding:10px 0}
+  .demo-local p{font-size:13px;color:var(--muted);margin:0 0 10px}
+  .demo-local .busca-botoes{margin:8px 0}
+  .demo-local pre.preview{border:1px solid var(--line);max-height:260px}
+  .demo-local label{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:14px}
+  .demo-local select{min-height:44px;max-width:100%}
+  .demo-local [hidden]{display:none}
   .btn-share{display:inline-flex;align-items:center;gap:7px;
     background:transparent;color:var(--ink);border:1.5px solid var(--ink);
     font-size:13.5px;font-weight:600;padding:8px 14px}
@@ -499,6 +507,25 @@
     <p class="dica-instalar" id="dicaInstalar" hidden></p>
     <p class="dica-instalar" id="sessaoLocalAviso" hidden>Há arquivos, transcrições ou resultados nesta aba. Baixe ou copie o que quiser guardar antes de fechar ou atualizar.</p>
   </header>
+
+  <details id="demoLocal" class="demo-local">
+    <summary>Experimentar com exemplos fictícios (DEMO)</summary>
+    <p>Teste a conversão com exemplos criados para este app. Os resultados de demonstração ficam separados das suas filas, rascunhos e resultados. Nenhum arquivo pessoal é usado. A demonstração usa opções fixas: PDF sem limpeza e legenda geral.</p>
+    <label for="demoFormato">Formato da demonstração
+      <select id="demoFormato"><option value="txt">TXT</option><option value="md">Markdown</option></select>
+    </label>
+    <div class="busca-botoes">
+      <button type="button" id="demoPdf" class="ghost">Converter PDF DEMO</button>
+      <button type="button" id="demoVtt" class="ghost">Converter legenda DEMO</button>
+    </div>
+    <p id="demoEstado" role="status">Escolha um exemplo. Nenhuma conversão começou.</p>
+    <pre class="preview" id="demoPreview" tabindex="0" aria-label="Resultado de demonstração" hidden></pre>
+    <div class="busca-botoes" id="demoAcoes" hidden>
+      <button type="button" id="demoEntrada" class="ghost">Baixar entrada DEMO</button>
+      <button type="button" id="demoSaida">Baixar resultado DEMO</button>
+      <button type="button" id="demoLimpar" class="ghost">Limpar só DEMO</button>
+    </div>
+  </details>
 
   <div class="abas" role="tablist" aria-label="O que você quer converter">
     <button type="button" class="aba" id="aba-pdf" role="tab" aria-selected="true" aria-controls="painel-pdf">
@@ -949,7 +976,7 @@
       <p>PDFs protegidos só são convertidos se a abertura por usuário e a permissão geral de extração estiverem confirmadas; OCR não contorna restrições. Só a árvore de páginas da referência cruzada atual é lida. Alguns casos de ocultação explícita, camadas opcionais, CropBox, recorte de texto (Tr 7) e extensão declarada fora de BBox de formulário levam à omissão da página com nota. <b>Não é um verificador de anonimização ou da aparência visível.</b> Use uma cópia autorizada com apenas o conteúdo visível incorporado e conferido quando houver material sigiloso ou ocultado. Confira a conversão no original.</p>
     </details>
     <p class="direitos">© 2026 Jeovani · Todos os direitos reservados. Usar é livre; copiar, redistribuir, hospedar ou vender exige autorização.
-      <span class="versao">versão <b id="versaoApp">79</b><span id="versaoEstado"></span></span></p>
+      <span class="versao">versão <b id="versaoApp">80</b><span id="versaoEstado"></span></span></p>
   </footer>
 
   <div class="avisos" id="avisos" role="status" aria-live="polite" aria-atomic="false"></div>
@@ -7023,6 +7050,65 @@ var Tubo = (function () {
       status.textContent='Diagnóstico concluído localmente. Não testa qualidade de OCR nem certifica modo avião ou instalação em loja.';
       botao.disabled=false;
     });
+  })();
+
+  // Exemplo original, minúsculo e inteiramente local. Não usa filas,
+  // opções, histórico ou resultados pessoais; só mostra as etapas de leitura
+  // e conversão em um espaço separado, com preset explícito.
+  (function(){
+    var pdfBtn=document.getElementById('demoPdf'),vttBtn=document.getElementById('demoVtt'),fmt=document.getElementById('demoFormato');
+    var est=document.getElementById('demoEstado'),pre=document.getElementById('demoPreview'),acoes=document.getElementById('demoAcoes');
+    var entradaBtn=document.getElementById('demoEntrada'),saidaBtn=document.getElementById('demoSaida'),limpar=document.getElementById('demoLimpar');
+    var resultado=null,rodando=false;
+    function pdfDemo(){
+      // Todos os caracteres da estrutura são ASCII; escape octal WinAnsi na
+      // string do conteúdo, offsets xref correspondem aos bytes exatos.
+      var fluxo='BT /F1 18 Tf 1 0 0 1 40 250 Tm (DEMO - Caderno de estudo) Tj ET\n'+
+        'BT /F1 12 Tf 1 0 0 1 40 215 Tm (Uma nota fict\\355cia para testar a leitura.) Tj ET\n'+
+        'BT /F1 12 Tf 1 0 0 1 40 195 Tm (Organize ideias e confira o texto original.) Tj ET\n';
+      var objs=['<< /Type /Catalog /Pages 2 0 R >>',
+        '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+        '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 300] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>',
+        '<< /Length '+fluxo.length+' >>\nstream\n'+fluxo+'endstream',
+        '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>'];
+      var pdf='%PDF-1.4\n',offs=[];
+      objs.forEach(function(o,i){offs.push(pdf.length);pdf+=(i+1)+' 0 obj\n'+o+'\nendobj\n';});
+      var x=pdf.length;pdf+='xref\n0 '+(offs.length+1)+'\n0000000000 65535 f \n'+offs.map(function(o){return String(o).padStart(10,'0')+' 00000 n \n';}).join('')+
+        'trailer\n<< /Size '+(offs.length+1)+' /Root 1 0 R >>\nstartxref\n'+x+'\n%%EOF\n';
+      return new TextEncoder().encode(pdf);
+    }
+    var legenda='WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nDEMO: esta fala é fictícia.\n\n00:00:02.000 --> 00:00:05.000\nA ideia principal aparece como texto, sem acessar a internet.\n';
+    function liberar(){rodando=false;pdfBtn.disabled=vttBtn.disabled=false;fmt.disabled=false;}
+    function zerar(){resultado=null;pre.textContent='';pre.hidden=true;acoes.hidden=true;}
+    async function converter(tipo){
+      if(rodando)return;rodando=true;pdfBtn.disabled=vttBtn.disabled=fmt.disabled=true;zerar();
+      est.textContent='Convertendo exemplo local…';
+      var formato=fmt.value==='md'?'md':'txt',ext='.'+formato;
+      try{
+        var saida,arquivo,entrada,tipoEntrada;
+        if(tipo==='pdf'){
+          var bytes=pdfDemo();entrada=new Blob([bytes],{type:'application/pdf'});arquivo='demo-caderno.pdf';tipoEntrada='PDF';
+          var res=await PDFText.extract(bytes,{});
+          if(!res.pages.length||!res.pages.some(function(p){return p.lines.length;}))throw new Error('Não foi possível ler o PDF de exemplo.');
+          saida=formato==='md'?ToMarkdown.convert(res.pages,{pageMarks:true,hifens:'original'}):
+            res.pages.map(function(p){return '[página '+p.n+']\n'+p.lines.map(function(l){return l.text;}).join('\n');}).join('\n\n');
+        }else{
+          entrada=new Blob([legenda],{type:'text/vtt;charset=utf-8'});arquivo='demo-legenda.vtt';tipoEntrada='VTT';
+          var lido=Legendas.ler(legenda),limpo=LimparFala.processar(lido.falas,{fiel:true,muletas:0,cta:false,sobreposicao:'temporal'});
+          var meta={titulo:'DEMO - legenda fictícia',fonte:'legenda',duracao:'0:05',url:''},op={marcarTempo:true,auditoria:false,seccoes:false,frontMatter:false};
+          saida=(formato==='md'?Tubo.markdownDetalhado(meta,limpo,{},op,Pescaria):Tubo.textoDetalhado(meta,limpo,{},op,Pescaria)).texto;
+        }
+        resultado={entrada:entrada,nomeEntrada:arquivo,saida:saida,nomeSaida:'demo-'+tipo+ext,tipo:formato==='md'?'text/markdown;charset=utf-8':'text/plain;charset=utf-8'};
+        pre.textContent=saida;pre.hidden=false;acoes.hidden=false;
+        est.textContent='DEMO '+tipoEntrada+' → '+formato.toUpperCase()+' · exemplo convertido localmente. Não altera seus arquivos.';
+      }catch(e){est.textContent='Não foi possível concluir a demonstração neste navegador. Confira o diagnóstico de compatibilidade. Não houve alteração na sua fila.';}
+      finally{liberar();}
+    }
+    pdfBtn.addEventListener('click',function(){converter('pdf');});
+    vttBtn.addEventListener('click',function(){converter('vtt');});
+    entradaBtn.addEventListener('click',function(){if(resultado)baixarBlob(resultado.nomeEntrada,resultado.entrada);});
+    saidaBtn.addEventListener('click',function(){if(resultado)download(resultado.nomeSaida,resultado.saida,resultado.tipo);});
+    limpar.addEventListener('click',function(){zerar();est.textContent='Demonstração limpa. Seus outros dados continuam intactos.';pdfBtn.focus();});
   })();
 
   function fmtBytes(n){ return n<1024?n+' B':n<1048576?(n/1024).toFixed(0)+' KB':(n/1048576).toFixed(1)+' MB'; }
