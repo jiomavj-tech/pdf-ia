@@ -440,3 +440,7 @@ Cancelar durante PDF interrompe entre páginas e conserva resultado parcial, ide
 ### Nomes e importação de lote (v27)
 
 A exportação usa nomes compatíveis com sistemas de arquivos e sanitiza metadados YAML/Markdown. Legendas válidas de um lote JSON são preservadas mesmo que outras entradas estejam vazias ou inválidas. Um ID inválido não produz endereço ou caminho de arquivo: a legenda continua disponível sem link, com aviso. Arquivos de legenda acima de 64 MB devem ser divididos.
+
+### Layout de texto (v28)
+
+Para prosa em duas colunas marque a opção explícita. Apenas regiões com goteira clara, texto dos dois lados em três ou mais linhas alinhadas são reordenadas; áreas ambíguas, títulos, rodapés e tabelas ficam na ordem de origem. Confira a leitura, pois não é uma reconstrução visual perfeita. No Markdown, tabelas simples de duas células alinhadas com valores numéricos suficientes recebem estrutura de tabela.
