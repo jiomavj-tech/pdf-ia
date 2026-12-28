@@ -224,7 +224,7 @@ const root=path.resolve(__dirname,'..');
     await p.locator('#file').setInputFiles({name:'catalogo-invalido.zip',mimeType:'application/zip',buffer:catZip});
     await p.waitForFunction(()=>document.querySelector('#results').textContent.includes('catálogo ZIP truncado, tamanho ou contagem inválida'));
     assert.equal(await p.locator('#filaLista li').count(),0);
-    await p.locator('#filaLimpar').click();
+    assert(await p.locator('#filaLimpar').isHidden());
     const zip=Buffer.from(await p.evaluate(async()=>Array.from(new Uint8Array(await(await MakeZip.makeZip(Array.from({length:6},(_,i)=>({name:'p'+i+'.pdf',text:'%PDF sintético '+i})))).arrayBuffer()))));
     await p.evaluate(()=>{
       const el=document.querySelector('#progressText'),obs=new MutationObserver(()=>{
