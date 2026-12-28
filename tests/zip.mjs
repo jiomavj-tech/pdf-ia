@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import {File} from 'node:buffer';
 const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
-const src=html.slice(html.indexOf('var MakeZip ='),html.indexOf('/* ocr.js'));
+const src=html.slice(html.indexOf('var Nomes ='),html.indexOf('/* ocr.js'));
 const context=vm.createContext({TextEncoder,TextDecoder,Uint8Array,Uint32Array,DataView,Blob,File,CompressionStream,DecompressionStream,Response,Set,console,setTimeout});
 vm.runInContext(src,context);
 const {MakeZip,ReadZip}=context;
@@ -37,3 +37,7 @@ assert.throws(()=>ReadZip.listar(bytes.slice(0,-2)),/ZIP válido/);
 const dup=await MakeZip.makeZip([{name:'relatorio.pdf',text:'%PDF x'},{name:'RELATORIO.pdf',text:'%PDF y'}]);
 assert.equal(ReadZip.listar(new Uint8Array(await dup.arrayBuffer()))[1].nome,'RELATORIO (2).pdf');
 console.log('ZIP: compactado, armazenado, caminhos, sufixos, CRC, tamanho, truncamento e limites aprovados.');
+
+const paths=await MakeZip.makeZip([{name:'../../a.txt',text:'x'},{name:'C:\\temp\\CON.txt',text:'y'}]);
+const nomes=ReadZip.listar(new Uint8Array(await paths.arrayBuffer())).map(e=>e.nome);
+assert(nomes.every(n=>!n.split('/').some(p=>p==='..'||p==='.')&&!n.includes('\\')&&!n.includes(':')));
