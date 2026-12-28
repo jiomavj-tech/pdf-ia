@@ -938,7 +938,7 @@
       <p>PDFs protegidos só são convertidos se a abertura por usuário e a permissão geral de extração estiverem confirmadas; OCR não contorna restrições. Só a árvore de páginas da referência cruzada atual é lida. Alguns casos de ocultação explícita, camadas opcionais, CropBox, recorte de texto (Tr 7) e extensão declarada fora de BBox de formulário levam à omissão da página com nota. <b>Não é um verificador de anonimização ou da aparência visível.</b> Use uma cópia autorizada com apenas o conteúdo visível incorporado e conferido quando houver material sigiloso ou ocultado. Confira a conversão no original.</p>
     </details>
     <p class="direitos">© 2026 Jeovani · Todos os direitos reservados. Usar é livre; copiar, redistribuir, hospedar ou vender exige autorização.
-      <span class="versao">versão <b id="versaoApp">68</b><span id="versaoEstado"></span></span></p>
+      <span class="versao">versão <b id="versaoApp">69</b><span id="versaoEstado"></span></span></p>
   </footer>
 
   <div class="avisos" id="avisos" role="status" aria-live="polite" aria-atomic="false"></div>
@@ -4489,8 +4489,8 @@ var ReadZip = (function () {
     }
     return {unicode:unicode,desconhecido:desconhecido};
   }
-  function decodeName(bytes,view,start,len,nomeBytes,flag){
-    var meta=extraNome(bytes,view,start,len,nomeBytes),utf8=!!(flag&0x800);
+  function decodeName(nomeBytes,flag,meta){
+    var utf8=!!(flag&0x800);
     var base=validarNome(utf8?utf8Nome(nomeBytes):cp437(nomeBytes));
     if(utf8){
       if(meta.unicode!==null&&meta.unicode!==base)throw new Error("nome UTF-8 e Unicode Path ZIP divergentes");
@@ -4542,8 +4542,11 @@ var ReadZip = (function () {
       var flag=u16(view,p+8),metodo=u16(view,p+10),packed=u32(view,p+20),size=u32(view,p+24),
           nLen=u16(view,p+28),eLen=u16(view,p+30),cLen=u16(view,p+32),diskStart=u16(view,p+34),offset=u32(view,p+42);
       if(p+46+nLen+eLen+cLen>fimCatalogo)throw new Error("entrada de catálogo ZIP truncada");
-      var nomeBytes=bytes.subarray(p+46,p+46+nLen),nome="Membro ZIP nº "+(i+1),nomeInvalido=false,invalido='',zip64=false;
-      try{nome=decodeName(bytes,view,p+46+nLen,eLen,nomeBytes,flag);}
+      var nomeBytes=bytes.subarray(p+46,p+46+nLen),nome="Membro ZIP nº "+(i+1),nomeInvalido=false,invalido='',zip64=false,unicodeCentral=null;
+      try{
+        var meta=extraNome(bytes,view,p+46+nLen,eLen,nomeBytes);
+        nome=decodeName(nomeBytes,flag,meta);unicodeCentral=meta.unicode;
+      }
       catch(e){invalido=e.message;nomeInvalido=true;}
       try{
         var ex=readZip64Extra(view,p+46+nLen,eLen,{size:size===0xffffffff,packed:packed===0xffffffff,offset:offset===0xffffffff,disk:diskStart===0xffff});
@@ -4555,7 +4558,7 @@ var ReadZip = (function () {
         if(diskStart!==0)throw new Error("membro ZIP em outro disco");
         if(!Number.isSafeInteger(size)||size<0||!Number.isSafeInteger(packed)||packed<0||!Number.isSafeInteger(offset)||offset<0||offset>=cdOff)throw new Error("limites do membro ZIP inválidos");
       }catch(e){if(!invalido)invalido=e.message;}
-      itens.push({nome:nome,nomeInvalido:nomeInvalido,nomeBytes:nomeBytes,flag:flag,metodo:metodo,packed:packed,size:size,offset:offset,crc:u32(view,p+16),cifrado:!!(flag&(1|64|8192)),zip64:zip64,invalido:invalido,limite:cdOff});
+      itens.push({nome:nome,nomeInvalido:nomeInvalido,nomeBytes:nomeBytes,unicodeCentral:unicodeCentral,flag:flag,metodo:metodo,packed:packed,size:size,offset:offset,crc:u32(view,p+16),cifrado:!!(flag&(1|64|8192)),zip64:zip64,invalido:invalido,limite:cdOff});
       p+=46+nLen+eLen+cLen;
     }
     // Assinatura digital opcional: validar estrutura, sem afirmar autenticação.
@@ -4600,8 +4603,16 @@ var ReadZip = (function () {
     if(!item.nomeBytes||nLen!==item.nomeBytes.length)throw new Error("nome divergente no cabeçalho local");
     for(var i=0;i<nLen;i++)if(bytes[lh+30+i]!==item.nomeBytes[i])throw new Error("nome divergente no cabeçalho local");
     var metaLocal=extraNome(bytes,view,lh+30+nLen,eLen,item.nomeBytes);
-    if(metaLocal.unicode!==null&&metaLocal.unicode!==item.nome)throw new Error("Unicode Path local e central ZIP divergentes");
-    if(metaLocal.desconhecido&&!(flag&0x800)&&metaLocal.unicode===null&&item.nome===cp437(item.nomeBytes))throw new Error("codificação estendida do nome ZIP não suportada");
+    if(metaLocal.unicode!==null){
+      // O catálogo já determinou o nome; um campo local válido isolado não
+      // altera o rótulo nem equivale a um segundo Unicode Path central.
+      // Ainda validar estrutura/tipo e EFS do alias local, sem adotá-lo.
+      decodeName(item.nomeBytes,flag,metaLocal);
+      if(item.unicodeCentral!==null&&metaLocal.unicode!==item.unicodeCentral)
+        throw new Error("Unicode Path local e central ZIP divergentes");
+    }
+    if(metaLocal.desconhecido&&!(flag&0x800)&&item.unicodeCentral===null&&metaLocal.unicode!==item.nome)
+      throw new Error("codificação estendida do nome ZIP não suportada");
     var crcLocal=u32(view,lh+14),packedLocal=u32(view,lh+18),sizeLocal=u32(view,lh+22),descriptor=!!(flag&8);
     var ex=readZip64Extra(view,lh+30+nLen,eLen,{size:sizeLocal===0xffffffff,packed:packedLocal===0xffffffff,offset:false,disk:false});
     if(ex.size!==undefined)sizeLocal=ex.size;

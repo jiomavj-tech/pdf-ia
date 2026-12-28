@@ -200,6 +200,46 @@ for(const [bad,pattern] of [
 ]){
  const r=await ReadZip.pdfsDoZip(bad);assert.equal(r.arquivos.length,0);assert.match(r.problemas[0],pattern);
 }
+// A local-only valid Unicode Path is not evidence of a central conflict.
+// Keep the central label, never promote an alias when the catalog did not declare it.
+for(const c of [new Uint8Array(),upath(rawLegado,uni,{crc:0}),upath(rawLegado,uni,{version:2})]){
+ const r=await ReadZip.pdfsDoZip(nameFixture(rawLegado,{centralExtra:c,localExtra:validExtra}));
+ assert.equal(r.arquivos.length,1);assert.equal(r.arquivos[0].origemZip,'Pasta/aé.pdf');
+ assert.equal(await r.arquivos[0].text(),'%PDF-1.4 somente fixture');assert.equal(r.problemas.length,0);
+}
+for(const l of [new Uint8Array(),upath(rawLegado,'Pasta/Outro.pdf',{crc:0}),upath(rawLegado,'Pasta/Outro.pdf',{version:2})]){
+ const r=await ReadZip.pdfsDoZip(nameFixture(rawLegado,{centralExtra:validExtra,localExtra:l}));
+ assert.equal(r.arquivos.length,1);assert.equal(r.arquivos[0].origemZip,uni);assert.equal(r.problemas.length,0);
+}
+for(const [local,pattern] of [
+ [upath(rawLegado,'Pasta/Outro.txt'),/altera tipo ou estrutura/],
+ [upath(rawLegado,'Outro.pdf'),/altera tipo ou estrutura/],
+ [upath(rawLegado,new Uint8Array([0xff])),/UTF-8 inválido/],
+ [concat(validExtra,upath(rawLegado,'Pasta/Outro.pdf')),/Unicode Path ZIP divergentes/],
+ [concat(validExtra,extraField(8,new Uint8Array([1]))),/codificação estendida/]
+]){
+ const r=await ReadZip.pdfsDoZip(nameFixture(rawLegado,{localExtra:local}));assert.equal(r.arquivos.length,0);assert.match(r.problemas[0],pattern);
+}
+// An otherwise unknown extension cannot displace a confirmed UTF-8 alias;
+// preserve existing agreement with the central base, but reject ambiguity.
+const sameBase=upath(rawLegado,'Pasta/aé.pdf'),extUnknown=extraField(8,new Uint8Array([1]));
+for(const [centralExtra,localExtra] of [[sameBase,extUnknown],[new Uint8Array(),concat(sameBase,extUnknown)]]){
+ const r=await ReadZip.pdfsDoZip(nameFixture(rawLegado,{centralExtra,localExtra}));
+ assert.equal(r.arquivos.length,1);assert.equal(r.arquivos[0].origemZip,'Pasta/aé.pdf');
+}
+for(const localName of ['base.pdf','outro.pdf']){
+ const r=await ReadZip.pdfsDoZip(nameFixture(enc.encode('base.pdf'),{flag:0x800,localExtra:upath(enc.encode('base.pdf'),localName)}));
+ assert.equal(r.arquivos.length,localName==='base.pdf'?1:0);
+ if(localName!=='base.pdf')assert.match(r.problemas[0],/UTF-8 e Unicode Path/);
+}
+// Independent three-member fixture: valid local-only, true conflict, plain sibling.
+const {localUnicodeZip}=await import('./zip-unicode-local-fixture.cjs').then(r=>r.default);
+const mixedUnicode=await ReadZip.pdfsDoZip(Uint8Array.from(localUnicodeZip(Buffer.from('%PDF-1.4 ficticio A é'),Buffer.from('%PDF-1.4 ficticio B 😀'))));
+assert.equal(mixedUnicode.totalPDFs,3);assert.equal(mixedUnicode.recusadosPDF,1);assert.equal(mixedUnicode.nomesInvalidos,0);
+assert.deepEqual(Array.from(mixedUnicode.arquivos,x=>x.name),['aé.pdf','controle.pdf']);
+assert.deepEqual(Buffer.from(await mixedUnicode.arquivos[0].arrayBuffer()),Buffer.from('%PDF-1.4 ficticio A é'));assert.deepEqual(Buffer.from(await mixedUnicode.arquivos[1].arrayBuffer()),Buffer.from('%PDF-1.4 ficticio B 😀'));
+assert.match(mixedUnicode.problemas[0],/Unicode Path local e central/);
+console.log('Unicode Path local/central: local isolado não rebatiza nem cria conflito; campo ausente/CRC antigo/versão desconhecida, EFS e estrutura validados.');
 const cp437All=concat(new Uint8Array(Array.from({length:128},(_,i)=>i+128)),enc.encode('.pdf'));
 const cpName=ReadZip.listar(nameFixture(cp437All))[0].nome;
 assert.equal(cpName,'ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜ¢£¥₧ƒáíóúñÑªº¿⌐¬½¼¡«»░▒▓│┤╡╢╖╕╣║╗╝╜╛┐└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀αßΓπΣσµτΦΘΩδ∞φε∩≡±≥≤⌠⌡÷≈°∙·√ⁿ²■ .pdf');
