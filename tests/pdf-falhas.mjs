@@ -143,3 +143,30 @@ assert(bloqueadoMisto.ocrBloqueado);assert.match(bloqueadoMisto.avisos.join(' ')
 const pPequenoPadrao=await(await PDFText.openImages(Uint8Array.from(mixedCandidatePDF('small')))).page(1);
 assert.equal(pPequenoPadrao.images.length,1,'triagem extra não afeta OCR padrão de página escaneada');
 console.log('OCR misto opt-in: 25% de área visível, ≥40 mil pixels, recorte, rotação, repetição, bloqueio e padrão aprovados.');
+
+// Hífen duro pode ser composto verdadeiro; fonte/posição/número ambíguos não se juntam.
+const {hifensPDF,original}=await import('./hifens-fixture.cjs').then(r=>r.default);
+const hDoc=await PDFText.extract(Uint8Array.from(hifensPDF()));
+const H=ctx.Hifens;
+const rawH=hDoc.pages.map(p=>p.lines.map(l=>l.text).join('\n')).join('\n\n');
+assert.equal(rawH,original);
+const hText=modo=>hDoc.pages.map(p=>H.reconstruir(p.lines,modo,H.stats(modo))).join('\n\n');
+const conservador=hText('conservador'),heuristico=hText('heuristico');
+assert.match(conservador,/ar-condicionado\nvídeo-porteiro\ncons-trução\nconstrução\nguarda-chuva/);
+assert.match(heuristico,/arcondicionado\nvídeoporteiro\nconstrução\nconstrução\nguardachuva/);
+for(const t of [conservador,heuristico]){
+ assert.match(t,/220-\n240 V/);assert.match(t,/GZ-\n4/);
+ assert.match(t,/manual-\ncapítulo/);assert.match(t,/título-\ngrande/);
+ assert.match(t,/coluna-\noutra/);assert.match(t,/fim-\n\nseguinte/);
+}
+assert.equal(hText('original'),original);
+const manual=hDoc.pages[0].lines.find(l=>l.text==='manual-'),capitulo=hDoc.pages[0].lines.find(l=>l.text==='capítulo');
+assert.notEqual(manual.fonte,capitulo.fonte);assert.equal(manual.size,capitulo.size);
+const linhaA={fonte:1,size:12,y:100,cells:[{x:40}],parts:[{x:40}]},linhaB={...linhaA,y:85};
+assert.equal(H.unir('ar\u2011','condicionado',linhaA,linhaB,'heuristico',H.stats('heuristico')),'ar\u2011condicionado');
+assert.equal(H.unir('ar\u2010','condicionado',linhaA,linhaB,'conservador',H.stats('conservador')),'ar\u2010condicionado');
+assert.equal(H.unir('cons\u00AD','trução',linhaA,linhaB,'conservador',H.stats('conservador')),'construção');
+assert.equal(H.unir('ar-','condicionado',linhaA,{...linhaB,fonte:null},'conservador'),null);
+assert.equal(H.unir('ar-','condicionado',linhaA,linhaB,'original'),null);
+assert.equal(H.unir('10-','20',linhaA,linhaB,'heuristico'),null);
+console.log('Hífens: compostos, suave/não separável, opção original byte a byte, números, fonte/tamanho/coluna e página aprovados.');

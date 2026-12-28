@@ -42,3 +42,17 @@ assert.match(md,/\| Sensor \| 150 \|/);
 assert.match(md,/<!-- página 1 -->/);
 assert(!ToMarkdown.convert(prosa.pages).includes('|---|---|'));
 console.log('Layout PDF sintético: ordem de colunas, página/título/rodapé, palavras preservadas e tabela numérica aprovados.');
+
+const {hifensPDF}=await import('./hifens-fixture.cjs').then(r=>r.default);
+const hDoc=await PDFText.extract(Uint8Array.from(hifensPDF()));
+const hMd=ToMarkdown.convert(hDoc.pages,{hifens:'conservador'});
+assert.match(hMd,/ar-condicionado vídeo-porteiro cons-trução construção guarda-chuva/);
+assert.match(hMd,/220-\n240 V/);assert.match(hMd,/GZ-\n4/);
+assert.match(hMd,/manual-\ncapítulo/);assert.match(hMd,/coluna-\noutra/);
+assert.match(hMd,/fim-\n\nseguinte/);
+const hOriginal=ToMarkdown.convert(hDoc.pages,{hifens:'original'});
+assert.match(hOriginal,/ar-\ncondicionado/);assert.match(hOriginal,/cons\u00AD\ntrução/);
+const hHeuristico=ToMarkdown.convert(hDoc.pages,{hifens:'heuristico'});
+assert.match(hHeuristico,/arcondicionado vídeoporteiro construção/);
+assert.match(hHeuristico,/manual-\ncapítulo/);
+console.log('Markdown: hífen conservador, original e heurístico com fronteiras de fonte e números aprovados.');
