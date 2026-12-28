@@ -4,6 +4,7 @@
   "description": "Converte PDF em texto ou Markdown para enviar a uma IA. Conversão local, sem upload dos documentos.",
   "lang": "pt-BR",
   "dir": "ltr",
+  "id": "/pdf-ia/",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
