@@ -36,12 +36,12 @@ const root=path.resolve(__dirname,'..');
     await p.goto(url+'/pdf-ia/');await p.evaluate(()=>navigator.serviceWorker.ready);
     await p.waitForFunction(()=>navigator.serviceWorker.controller!==null);
     assert((await p.evaluate(()=>caches.keys())).includes('outro-app-v1'));
-    assert.equal(await p.locator('#versaoApp').textContent(),'31');
+    assert.equal(await p.locator('#versaoApp').textContent(),'32');
     assert(await p.evaluate(async()=>{const cache=await caches.open('pdf-ia-ocr-r1');return (await(await cache.match('/pdf-ia/ocr/worker.min.js')).text())==='motor anterior' && !(await cache.match('/pdf-ia/ocr/private-file.pdf'));}));
     assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
     await c.setOffline(true);await p.goto(url+'/pdf-ia/?offline=1');
     assert.equal(await p.evaluate(()=>fetch('ocr/worker.min.js').then(r=>r.text())),'motor anterior');
-    assert.equal(await p.locator('#versaoApp').textContent(),'31');
+    assert.equal(await p.locator('#versaoApp').textContent(),'32');
     await p.locator('#file').setInputFiles({name:'teste.pdf',mimeType:'application/pdf',buffer:pdf});
     await p.locator('#pages').fill('0');await p.locator('#btnConverter').click();
     assert.match(await p.locator('#results').textContent(),/Intervalo de páginas inválido/);
@@ -214,6 +214,38 @@ const root=path.resolve(__dirname,'..');
     assert.equal(unpacked.map(t=>t.slice(t.indexOf('\n\n')+2)).join(''),preview);
     assert(!unpacked.join('').includes('Segunda transcrição não selecionada'));
     await p.reload();assert.equal(await p.locator('#ytLista .yt-item').count(),0);
+    // UTF-16 com BOM, UTF-8 BOM e arquivos inválidos coexistem sem apagar os bons.
+    const phrase='Ação de ensaio: café e emoji 😀.';
+    const raw=Buffer.from('1\r\n00:00:01,500 --> 00:00:03,250\r\n'+phrase+'\r\n','utf16le');
+    const arquivo=(name,buffer)=>({name,mimeType:'text/plain',buffer});
+    await p.locator('#ytFile').setInputFiles([
+      arquivo('01-le.srt',Buffer.concat([Buffer.from([0xff,0xfe]),raw])),
+      arquivo('02-be.srt',Buffer.concat([Buffer.from([0xfe,0xff]),Buffer.from(raw).swap16()])),
+      arquivo('03-utf8.txt',Buffer.concat([Buffer.from([0xef,0xbb,0xbf]),Buffer.from(phrase)])),
+      arquivo('04-codificacao.txt',Buffer.from([0xe7,0xe3,0x6f])),
+      arquivo('05-sem-bom.srt',raw),
+      arquivo('05-ascii-sem-bom.txt',Buffer.from('Texto com NUL','utf16le')),
+      arquivo('06.lote.json',Buffer.from('{"tipo":"lote",')),
+      arquivo('07.lote.json',Buffer.from('{"tipo":"lote","videos":[]}')),
+      arquivo('08.json',Buffer.from('{"qualquer":1}')),
+      arquivo('09.lote.json',Buffer.from(JSON.stringify({tipo:'lote',videos:[{legenda:'a\uD800'}, {legenda:phrase,titulo:'Válida'}]}))),
+      arquivo('10.json3',Buffer.from(JSON.stringify({events:[{segs:[{utf8:'a\uD800'}]}]})))
+    ]);
+    await p.waitForFunction(()=>document.querySelector('#ytResults').textContent.includes('JSON inválido'));
+    const avisos=await p.locator('#ytResults').textContent();
+    assert.match(avisos,/codificação inválida ou incerta/);assert.match(avisos,/NUL/);
+    assert.match(avisos,/lote vazio/);assert.match(avisos,/JSON sem lista/);assert.match(avisos,/Unicode inválido/);
+    assert.equal(await p.locator('#ytLista .yt-item').count(),4);
+    await p.locator('#ytConverter').click();
+    await p.locator('#ytBatch').waitFor({state:'visible'});
+    assert.equal(await p.locator('#ytResults article pre').count(),4);
+    for(const txt of await p.locator('#ytResults article pre').allTextContents())assert(txt.includes(phrase)&&!txt.includes('�'));
+    await p.locator('#ytLimparLote').click();
+    const cap=JSON.stringify({tipo:'lote',videos:Array.from({length:501},(_,i)=>({legenda:'Frase fictícia '+i,titulo:'Teste '+i}))});
+    await p.locator('#ytFile').setInputFiles(arquivo('limite.lote.json',Buffer.from(cap)));
+    await p.waitForFunction(()=>document.querySelector('#ytResults').textContent.includes('limite de 500 itens'));
+    assert.equal(await p.locator('#ytLista .yt-item').count(),500);
+    await p.locator('#ytLimparLote').click();assert.equal(await p.locator('#ytLista .yt-item').count(),0);
     assert.deepEqual(errors,[]);
     console.log('Chromium 390px: app irmão preservado, reabertura offline, PDF e transcrição sintéticos aprovados.');
   }finally{if(b)await b.close();server.close()}

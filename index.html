@@ -876,7 +876,7 @@
     <p>O leitor de PDF e o de legendas estão embutidos neste arquivo: PDFs e transcrições coladas nunca saem do seu computador, e tudo funciona em modo avião. Há duas exceções, ambas opcionais e ambas desligadas de origem: o repetidor do separador profissional, e o leitor de páginas escaneadas, que da primeira vez baixa ~5&nbsp;MB deste mesmo site. Nem um nem outro envia o que você abriu — e enquanto não os ligar, não há requisição de rede nenhuma.</p>
     <p>A estimativa de tokens usa a média de ~4 caracteres por token, para comparar tamanhos. PDFs escaneados não têm texto embutido: para esses, ligue «Ler páginas escaneadas» nas opções.</p>
     <p class="direitos">© 2026 Jeovani · Todos os direitos reservados. Usar é livre; copiar, redistribuir, hospedar ou vender exige autorização.
-      <span class="versao">versão <b id="versaoApp">31</b><span id="versaoEstado"></span></span></p>
+      <span class="versao">versão <b id="versaoApp">32</b><span id="versaoEstado"></span></span></p>
   </footer>
 
   <div class="avisos" id="avisos" role="status" aria-live="polite" aria-atomic="false"></div>
@@ -3963,6 +3963,41 @@ var OCR = (function () {
 
    Legendas.ler(texto) -> { formato, falas:[{ini, fim, texto}] }
    ini/fim em segundos; fim pode ser null quando o formato não o diz. */
+/* LegendasEntrada — valida bytes e limites locais, sem adivinhar codificação. */
+var LegendasEntrada=(function(){
+  var MAX_ARQUIVO=64*1024*1024, MAX_CARACTERES=32000000, MAX_ITENS=500;
+  function validarUnicode(t){
+    if(/\u0000/.test(t))throw new Error('texto contém NUL; confira se é legenda e salve como UTF-8');
+    for(var i=0;i<t.length;i++){
+      var c=t.charCodeAt(i);
+      if(c>=0xD800&&c<=0xDBFF){
+        var d=t.charCodeAt(++i);
+        if(!(d>=0xDC00&&d<=0xDFFF))throw new Error('texto Unicode inválido; revise o arquivo original');
+      }else if(c>=0xDC00&&c<=0xDFFF)throw new Error('texto Unicode inválido; revise o arquivo original');
+    }
+  }
+  function validarTexto(t){
+    if(typeof t!=='string'||!t.trim())throw new Error('arquivo vazio ou entrada sem legenda de texto');
+    validarUnicode(t);return t;
+  }
+  function decodificar(bytes){
+    var enc='utf-8';
+    if(bytes.length>=4&&((bytes[0]===0xFF&&bytes[1]===0xFE&&bytes[2]===0&&bytes[3]===0)||(bytes[0]===0&&bytes[1]===0&&bytes[2]===0xFE&&bytes[3]===0xFF)))
+      throw new Error('UTF-32 não suportado; salve como UTF-8');
+    if(bytes[0]===0xFF&&bytes[1]===0xFE)enc='utf-16le';
+    else if(bytes[0]===0xFE&&bytes[1]===0xFF)enc='utf-16be';
+    var texto;
+    try{texto=new TextDecoder(enc,{fatal:true}).decode(bytes);}
+    catch(e){throw new Error('codificação inválida ou incerta; confira o original e salve como UTF-8 (ou UTF-16 com BOM)');}
+    return validarTexto(texto);
+  }
+  function checarLote(itens,caracteres,novo){
+    if(itens>=MAX_ITENS)throw new Error('limite de 500 itens por lote; exporte os atuais e abra outro lote');
+    if(caracteres+novo.length>MAX_CARACTERES)throw new Error('limite de 32 milhões de caracteres por lote; exporte os atuais e abra outro lote');
+  }
+  return {decodificar:decodificar,validarTexto:validarTexto,validarUnicode:validarUnicode,checarLote:checarLote,MAX_ARQUIVO:MAX_ARQUIVO,MAX_ITENS:MAX_ITENS,MAX_CARACTERES:MAX_CARACTERES};
+})();
+
 var Legendas = (function () {
   "use strict";
 
@@ -5568,10 +5603,10 @@ var Tubo = (function () {
       },function(){
         if(mais&&mais.getAttribute('aria-expanded')==='false') mais.click();
         var deu=selectPreview(pre);
-        cp.textContent = deu ? 'Selecionado — carregue Ctrl+C' : 'O navegador bloqueou a cópia';
+        cp.textContent = deu ? 'Selecionado — copie pelo menu ou Ctrl+C' : 'O navegador bloqueou a cópia';
         setTimeout(function(){cp.textContent='Copiar texto';},4000);
         aviso(deu?'Texto selecionado para copiar':'A cópia foi bloqueada',
-              deu?'Carregue Ctrl+C para copiar a seleção'
+              deu?'Use o menu de cópia do celular ou Ctrl+C'
                  :'Selecione o texto da pré-visualização e copie à mão', !deu);
       });
     });
@@ -6317,7 +6352,7 @@ var Tubo = (function () {
 
   /* ---------- lote de vídeos ---------- */
 
-  var ytLote = [], ytSeq = 0, ytResultados = [], ytARodar = false;
+  var ytLote = [], ytSeq = 0, ytResultados = [], ytARodar = false, ytImportando=false;
   var ytLoteEl = $('ytLote'), ytListaEl = $('ytLista'), ytResumoEl = $('ytResumo'),
       ytAvisoEl = $('ytAviso'), ytResultsEl = $('ytResults'),
       ytProg = $('ytProgress'), ytProgTxt = $('ytProgressText'), ytProgBar = $('ytProgressBar');
@@ -6408,7 +6443,7 @@ var Tubo = (function () {
       var selecionados = ytLote.filter(function(i){return i.legenda.trim()&&i.incluir!==false;}).length;
       ytResumoEl.textContent=ytLote.length+' vídeo(s) · '+prontos+' com transcrição · '+selecionados+' selecionada(s)';
       var btn=$('ytConverter');
-      btn.disabled=!selecionados||ytARodar;
+      btn.disabled=!selecionados||ytARodar||ytImportando;
       btn.textContent=selecionados?'Converter '+selecionados+' em '+(formatoYT()==='txt'?'.txt':'.md'):
         prontos?'Selecione as transcrições para converter':'Traga o arquivo do atalho (passo 3)';
     }
@@ -6752,6 +6787,7 @@ var Tubo = (function () {
     if (!input) return;
 
     async function receber(lista) {
+      if(ytImportando||ytARodar){aviso('Aguarde a operação atual terminar','Depois selecione os arquivos novamente.',true);return;}
       var arquivos = Array.prototype.slice.call(lista).filter(function (f) {
         return /\.(srt|vtt|json3|srv3|ttml|xml|txt|sbv|json)$/i.test(f.name);
       });
@@ -6763,59 +6799,75 @@ var Tubo = (function () {
       arquivos.sort(function (a, b) {
         return a.name.localeCompare(b.name, 'pt', { numeric: true, sensitivity: 'base' });
       });
-      var entraram = 0, falharam=[];
-      for (var i = 0; i < arquivos.length; i++) {
-        var f = arquivos[i];
-        var texto;
-        try{
-          if(f.size>64*1024*1024)throw new Error('arquivo de legenda maior que 64 MB; divida em partes menores');
-          texto=await f.text();
-          if(!texto.trim())throw new Error('arquivo vazio');
-        }catch(e){falharam.push(f.name+': '+e.message);continue;}
-
-        /* O atalho «Pegar do YouTube» junta uma playlist inteira num ficheiro
-           só: são muitos vídeos, e um download por vídeo o navegador bloqueia
-           ao terceiro. Aqui volta a abrir-se em itens separados. */
-        var lote = null;
-        if (/^\s*\{/.test(texto)) {
-          try {
-            var j = JSON.parse(texto);
-            if (j && j.tipo === 'lote' && Array.isArray(j.videos)) lote = j;
-          } catch (e) {}
-        }
-        if (lote) {
-          lote.videos.forEach(function (v) {
-            if(!v||typeof v.legenda!=='string'||!v.legenda.trim()){
-              falharam.push(f.name+': entrada sem legenda de texto');return;
-            }
-            if(v.videoId&&!Nomes.videoId(v.videoId)){
-              falharam.push(f.name+': identificador inválido; legenda mantida sem link');
-            }
-            novoItem({
-              legenda: v.legenda, origem: 'playlist',
-              videoId: Nomes.videoId(v.videoId), url:Tubo.urlDoVideo(v.videoId),
-              titulo: v.titulo || '', canal: v.canal || '',
-              duracao: v.duracao == null ? null : v.duracao,
-              playlist: typeof lote.playlist==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(lote.playlist)?lote.playlist:''
-            });
-            entraram++;
-          });
-          continue;
-        }
-
-        // muito extrator grava o id do vídeo no nome do ficheiro
-        var base = f.name.replace(/\.[^.]+$/, '');
-        var id = Tubo.idDoVideo(base) || (base.match(/\[([A-Za-z0-9_-]{11})\]/) || [])[1] || null;
-        novoItem({
-          legenda: texto, origem: 'ficheiro',
-          videoId: id, url: id ? Tubo.urlDoVideo(id) : '',
-          titulo: tituloDoNome(base)
-        });
-        entraram++;
+      var entraram=0, falharam=[], nFalhas=0;
+      function falha(msg){nFalhas++;if(falharam.length<30)falharam.push(msg);}
+      function admitir(legenda){
+        LegendasEntrada.validarTexto(legenda);
+        var caracteres=ytLote.reduce(function(n,i){return n+i.legenda.length;},0);
+        LegendasEntrada.checarLote(ytLote.length,caracteres,legenda);
       }
+      ytImportando=true; input.disabled=true;$('ytConverter').disabled=true;$('ytLimparLote').disabled=true;
+      try{
+        for(var i=0;i<arquivos.length;i++){
+          var f=arquivos[i],texto;
+          if(ytLote.length>=LegendasEntrada.MAX_ITENS){
+            falha((arquivos.length-i)+' arquivo(s) não lidos: limite de 500 itens por lote');break;
+          }
+          try{
+            if(f.size>LegendasEntrada.MAX_ARQUIVO)throw new Error('arquivo de legenda maior que 64 MB; divida em partes menores');
+            texto=LegendasEntrada.decodificar(new Uint8Array(await f.arrayBuffer()));
+          }catch(e){falha(f.name+': '+e.message);continue;}
+
+          var lote=null, json=null, declarado=/\.json3?$/i.test(f.name);
+          if(declarado||/^\s*\{/.test(texto)){
+            try{json=JSON.parse(texto);}
+            catch(e){if(declarado){falha(f.name+': JSON inválido; confira o arquivo original');continue;}}
+          }
+          if(json&&json.tipo==='lote'&&Array.isArray(json.videos))lote=json;
+          if(!lote&&(/\.lote\.json$/i.test(f.name)||(declarado&&!(json&&Array.isArray(json.events))))){
+            falha(f.name+': JSON sem lista de vídeos ou eventos de legenda reconhecíveis');continue;
+          }
+          if(lote){
+            if(!lote.videos.length){falha(f.name+': lote vazio');continue;}
+            for(var k=0;k<lote.videos.length;k++){
+              if(ytLote.length>=LegendasEntrada.MAX_ITENS){
+                falha(f.name+': '+(lote.videos.length-k)+' entrada(s) não lidas: limite de 500 itens');break;
+              }
+              var v=lote.videos[k];
+              try{
+                if(!v)throw new Error('entrada sem legenda de texto');
+                admitir(v.legenda);
+                if(v.videoId&&!Nomes.videoId(v.videoId))falha(f.name+': identificador inválido; legenda mantida sem link');
+                novoItem({
+                  legenda:v.legenda,origem:'playlist',videoId:Nomes.videoId(v.videoId),url:Tubo.urlDoVideo(v.videoId),
+                  titulo:v.titulo||'',canal:v.canal||'',duracao:v.duracao==null?null:v.duracao,
+                  playlist:typeof lote.playlist==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(lote.playlist)?lote.playlist:''
+                });entraram++;
+              }catch(e){falha(f.name+' (entrada '+(k+1)+'): '+e.message);}
+            }
+            continue;
+          }
+
+          try{
+            if(json&&Array.isArray(json.events))json.events.forEach(function(ev){
+              if(ev&&Array.isArray(ev.segs))ev.segs.forEach(function(seg){
+                if(seg&&typeof seg.utf8==='string')LegendasEntrada.validarUnicode(seg.utf8);
+              });
+            });
+            admitir(texto);
+            var base=f.name.replace(/\.[^.]+$/,'');
+            var id=Tubo.idDoVideo(base)||(base.match(/\[([A-Za-z0-9_-]{11})\]/)||[])[1]||null;
+            novoItem({legenda:texto,origem:'ficheiro',videoId:id,url:id?Tubo.urlDoVideo(id):'',titulo:tituloDoNome(base)});
+            entraram++;
+          }catch(e){falha(f.name+': '+e.message);}
+        }
+      }finally{
+        ytImportando=false;input.disabled=false;$('ytLimparLote').disabled=false;
+      }
+      if(nFalhas>falharam.length)falharam.push((nFalhas-falharam.length)+' aviso(s) adicionais; divida o lote e reveja os arquivos.');
       desenharLote();
       if(falharam.length)ytResultsEl.appendChild(errorCard('Avisos ao importar legendas',falharam.join(' · ')));
-      aviso(entraram + ' legenda(s) na lista', falharam.length?falharam.length+' aviso(s); confira os detalhes.':'Prontas para converter.',!!falharam.length);
+      aviso(entraram + ' legenda(s) na lista', nFalhas?nFalhas+' aviso(s); confira os detalhes.':'Prontas para converter.',!!nFalhas);
     }
 
     input.addEventListener('change', function () { receber(input.files); input.value = ''; });
@@ -6837,7 +6889,7 @@ var Tubo = (function () {
     var pendentes = ytLote.filter(function (i) {
       return !i.legenda.trim() && i.url && !(i.playlist && !i.videoId);
     });
-    if (!pendentes.length || ytARodar) return;
+    if (!pendentes.length || ytARodar || ytImportando) return;
 
     ytARodar = true; b.disabled = true;
     ytProg.hidden = false; ytProgBar.style.width = '0%';
@@ -6864,7 +6916,7 @@ var Tubo = (function () {
   });
 
   $('ytLimparLote').addEventListener('click', function () {
-    if (ytARodar) return;
+    if (ytARodar||ytImportando) return;
     ytLote = []; ytResultados = [];
     desenharLote();
     ytResultsEl.innerHTML = '';
@@ -7017,7 +7069,7 @@ var Tubo = (function () {
       }, function () {
         if(mais&&mais.getAttribute('aria-expanded')==='false') mais.click();
         var deu = selectPreview(pre);
-        cp.textContent = deu ? 'Selecionado — carregue Ctrl+C' : 'O navegador bloqueou a cópia';
+        cp.textContent = deu ? 'Selecionado — copie pelo menu ou Ctrl+C' : 'O navegador bloqueou a cópia';
         setTimeout(function () { cp.textContent = rotuloCopiar; }, 4000);
       });
     });
@@ -7037,7 +7089,7 @@ var Tubo = (function () {
 
   $('ytConverter').addEventListener('click', async function () {
     var prontos = ytLote.filter(function (i) { return i.legenda.trim() && i.incluir!==false; });
-    if (!prontos.length || ytARodar) return;
+    if (!prontos.length || ytARodar || ytImportando) return;
 
     var op={formato:formatoYT(),blocos:ytBlocosAtual(),perfil:ytPerfilAtual(),pro:ajustesPro()}; ytLoteOp=op;
     prontos=prontos.map(function(it){return Object.assign({},it);});

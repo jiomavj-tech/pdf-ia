@@ -454,3 +454,5 @@ PDFs que exigem senha não são abertos nem testados por tentativa de senhas; AE
 A auditoria axe identificou contraste deficiente e semântica de lista nos passos do YouTube, corrigidos. As abas aceitam setas, Home e End; prévias roláveis são focáveis e o texto inteiro pode ser recolhido sem perder resultado ou foco. Botões de remoção de legenda têm alvo de 44 px, nomes acessíveis, e rótulos de progresso. Testado com PDF sintético de 120 páginas, sem rede e sem conteúdo real.
 
 - V31: divisão em blocos conserva integralmente os caracteres do texto (incluindo Unicode e espaços); seleção de transcrições sem remoção da fila; cópia manual expande a prévia inteira se a área de transferência estiver bloqueada. Limites de tokens permanecem aproximados.
+
+- V32: importação de legendas valida UTF-8 (com ou sem BOM) e UTF-16 LE/BE com BOM; codificação incerta, JSON inválido e arquivos vazios são sinalizados sem conversão silenciosa. Importação limita o lote local a 500 itens/32 milhões de caracteres; exporte e inicie outro lote se necessário.
