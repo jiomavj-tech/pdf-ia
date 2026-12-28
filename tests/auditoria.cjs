@@ -105,6 +105,15 @@ const root=path.resolve(__dirname,'..');
    console.log('AXE_RASCUNHO',JSON.stringify(draftAudit));assert.deepEqual(draftAudit,[]);
    assert((await p.getByRole('button',{name:'Usar transcrição de abcdefghijk'}).boundingBox()).height>=44);
    assert(await p.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1));
+   // A near-match overlap formerly quadratic in a modest 32k-character caption.
+   const overlapPerf=await p.evaluate(()=>{
+     const n=8000,ant='a '.repeat(n-1)+'b',novas='a '.repeat(n).trim();
+     const falas=[{ini:0,fim:10,texto:ant,tempoConfirmado:true},{ini:5,fim:15,texto:novas,tempoConfirmado:true}];
+     const t=performance.now(),r=LimparFala.processar(falas,{ehProtegida:()=>false,muletas:0,cta:false,sobreposicao:'temporal',fiel:true});
+     return {ms:Math.round(performance.now()-t),inputChars:ant.length+novas.length,outChars:r.paragrafos.map(p=>p.texto).join(' ').length};
+   });
+   assert.equal(overlapPerf.inputChars,31998);assert.equal(overlapPerf.outChars,31999);
+   console.log('OVERLAP_PERF_BROWSER',JSON.stringify(overlapPerf));
 
 
  }finally{if(b)await b.close();server.close()}
