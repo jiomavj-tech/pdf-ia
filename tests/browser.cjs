@@ -38,7 +38,7 @@ const root=path.resolve(__dirname,'..');
     await p.goto(url+'/pdf-ia/');await p.evaluate(()=>navigator.serviceWorker.ready);
     await p.waitForFunction(()=>navigator.serviceWorker.controller!==null);
     assert((await p.evaluate(()=>caches.keys())).includes('outro-app-v1'));
-    assert.equal(await p.locator('#versaoApp').textContent(),'85');
+    assert.equal(await p.locator('#versaoApp').textContent(),'86');
     const guard=()=>p.evaluate(()=>{const e=new Event('beforeunload',{cancelable:true});window.dispatchEvent(e);return e.defaultPrevented;});
     assert.equal(await guard(),false);assert(await p.locator('#sessaoLocalAviso').isHidden());
     await p.locator('#aba-yt').click();if(!(await p.locator('#ytCola').isVisible()))await p.locator('.yt-outras>summary').click();
@@ -63,7 +63,7 @@ const root=path.resolve(__dirname,'..');
     assert(await p.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1));
     await c.setOffline(true);await p.goto(url+'/pdf-ia/?offline=1');
     assert.equal(await p.evaluate(()=>fetch('ocr/worker.min.js').then(r=>r.text())),'motor anterior');
-    assert.equal(await p.locator('#versaoApp').textContent(),'85');
+    assert.equal(await p.locator('#versaoApp').textContent(),'86');
     assert(await p.locator('#batch').isHidden());assert(await p.locator('#ytBatch').isHidden());
     // Offline after verified precache, isolated original demo PDF/VTT.
     await p.locator('#demoLocal summary').click();
@@ -942,6 +942,67 @@ const root=path.resolve(__dirname,'..');
       assert(!/Conversão cancelada/.test(await p.locator('#results').textContent()));
       console.log('LEITURA_COOPERATIVA',JSON.stringify({bytes:pdfL.length,fatiasCompleta:3,fatiasCancelada:1,hashPreservado:true,zipParcial:true}));
       await p.evaluate(()=>window.restaurarLeitura());
+      // ZIP stored, containing the same complete PDF; prior and following
+      // sources selected in one FileList. Never pass a partial ZIP to ReadZip.
+      await p.locator('#filaLimpar').click();
+      const membroZip=Buffer.from('dentro.zip.pdf'),crcL=require('node:zlib').crc32(pdfL);
+      const localZ=Buffer.alloc(30);localZ.writeUInt32LE(0x04034b50);localZ.writeUInt16LE(20,4);localZ.writeUInt32LE(crcL,14);localZ.writeUInt32LE(pdfL.length,18);localZ.writeUInt32LE(pdfL.length,22);localZ.writeUInt16LE(membroZip.length,26);
+      const centralZ=Buffer.alloc(46);centralZ.writeUInt32LE(0x02014b50);centralZ.writeUInt16LE(20,4);centralZ.writeUInt16LE(20,6);centralZ.writeUInt32LE(crcL,16);centralZ.writeUInt32LE(pdfL.length,20);centralZ.writeUInt32LE(pdfL.length,24);centralZ.writeUInt16LE(membroZip.length,28);
+      const fimZ=Buffer.alloc(22);fimZ.writeUInt32LE(0x06054b50);fimZ.writeUInt16LE(1,8);fimZ.writeUInt16LE(1,10);fimZ.writeUInt32LE(centralZ.length+membroZip.length,12);fimZ.writeUInt32LE(localZ.length+membroZip.length+pdfL.length,16);
+      const bytesZ=Buffer.concat([localZ,membroZip,pdfL,centralZ,membroZip,fimZ]),hashZ=require('node:crypto').createHash('sha256').update(bytesZ).digest('hex');
+      const pastaZ=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'pdf-ia-zip-cooperativo-'));
+      const caminhosZ=['antes-do-zip.pdf','grande.zip','depois-do-zip.pdf'].map(n=>path.join(pastaZ,n));
+      fs.writeFileSync(caminhosZ[0],pdf);fs.writeFileSync(caminhosZ[1],bytesZ);fs.writeFileSync(caminhosZ[2],segundoPdf);
+      try{
+        await p.evaluate(()=>{
+          const fatia=File.prototype.slice,original=ReadZip.pdfsDoZip;
+          const hash=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');
+          window.zipLeitura={fatias:[],parser:[],membros:[],parar:true};
+          File.prototype.slice=function(inicio,fim){if(this.name==='grande.zip')window.zipLeitura.fatias.push([inicio,fim]);return fatia.call(this,inicio,fim);};
+          ReadZip.pdfsDoZip=async function(bytes,...resto){
+            window.zipLeitura.parser.push(await hash(bytes));
+            const r=await original.call(this,bytes,...resto);
+            for(const f of r.arquivos)window.zipLeitura.membros.push(await hash(await f.arrayBuffer()));
+            return r;
+          };
+          const el=document.querySelector('#progressText'),obs=new MutationObserver(()=>{
+            if(window.zipLeitura.parar&&el.textContent.includes('Lendo ZIP (4.0 MB /')){
+              window.zipLeitura.canceladoEm=el.textContent;document.querySelector('#btnCancel').click();
+            }
+          });obs.observe(el,{childList:true,characterData:true,subtree:true});
+          window.restaurarZipLeitura=()=>{File.prototype.slice=fatia;ReadZip.pdfsDoZip=original;obs.disconnect();};
+        });
+        await p.locator('#file').setInputFiles(caminhosZ);
+        await p.waitForFunction(()=>document.querySelector('#progress').hidden&&document.querySelector('#results').textContent.includes('Importação interrompida'));
+        const cancelZ=await p.evaluate(()=>window.zipLeitura);
+        assert.match(cancelZ.canceladoEm,/Lendo ZIP \(4.0 MB/);
+        assert.deepEqual(cancelZ.fatias,[[0,4*1024*1024]]);assert.deepEqual(cancelZ.parser,[]);assert.deepEqual(cancelZ.membros,[]);
+        assert.deepEqual(await p.locator('#filaLista .fila-nome').allTextContents(),['antes-do-zip.pdf']);
+        const avisoZ=await p.locator('#importacaoAviso').textContent();
+        assert.match(avisoZ,/2 fonte\(s\) escolhida\(s\) não inspecionada\(s\) após interrupção/);
+        assert(!/ZIP\(s\) sem catálogo|PDF\(s\) identificado\(s\) recusado|PDF\(s\) identificado\(s\) não processado/.test(avisoZ));
+        await p.locator('#btnConverter').click();
+        await p.waitForFunction(()=>document.querySelector('#progress').hidden&&!document.querySelector('#batch').hidden);
+        const exportZ=await zipBytes('#btnZip');assert.deepEqual(exportZ.map(x=>x[0]),['LEIA-ME-importacao-incompleta.txt','antes-do-zip.txt']);
+        assert.match(exportZ[0][1],/2 fonte\(s\) escolhida\(s\) não inspecionada/);
+        assert.match(exportZ[0][1],/Não se conhece o total de PDFs/);
+        // A new, explicit import with clean provenance; no automatic reimport.
+        await p.locator('#filaLimpar').click();assert(await p.locator('#importacaoAviso').isHidden());
+        await p.evaluate(()=>{window.zipLeitura.parar=false;window.zipLeitura.fatias=[];});
+        await p.locator('#file').setInputFiles(caminhosZ);
+        await p.waitForFunction(()=>document.querySelector('#progress').hidden&&document.querySelectorAll('#filaLista li').length===3);
+        assert.deepEqual(await p.locator('#filaLista .fila-nome').allTextContents(),['antes-do-zip.pdf','dentro.zip.pdf','depois-do-zip.pdf']);
+        const completoZ=await p.evaluate(()=>window.zipLeitura);
+        assert.deepEqual(completoZ.fatias,[[0,4*1024*1024],[4*1024*1024,8*1024*1024],[8*1024*1024,bytesZ.length]]);
+        assert.deepEqual(completoZ.parser,[hashZ]);assert.deepEqual(completoZ.membros,[hashL]);
+        assert(await p.locator('#importacaoAviso').isHidden());
+        await p.locator('#btnConverter').click();
+        await p.waitForFunction(()=>document.querySelector('#progress').hidden&&document.querySelectorAll('#results pre').length===3);
+        const completoExportZ=await zipBytes('#btnZip');
+        assert.deepEqual(completoExportZ.map(x=>x[0]),['antes-do-zip.txt','dentro.zip.txt','depois-do-zip.txt']);
+        assert.match(completoExportZ[1][1],/LEITURA GRANDE FICTICIA/);
+        console.log('ZIP_LEITURA_COOPERATIVA',JSON.stringify({bytes:bytesZ.length,fatiasCancelada:1,parserCancelado:0,fontesPendentes:2,anterioresPreservadas:1,shaZip:true,shaPdf:true,exportados:3}));
+      }finally{await p.evaluate(()=>window.restaurarZipLeitura());fs.rmSync(pastaZ,{force:true,recursive:true});}
     }finally{fs.rmSync(caminhoL,{force:true});}
     await p.locator('#filaLimpar').click();await p.locator('#pdfPadrao').click();
     // Cancelar durante xref, antes de qualquer página, e durante reindex OCR.
@@ -1570,7 +1631,7 @@ const root=path.resolve(__dirname,'..');
     draft=p.locator('#ytLista textarea');await draft.fill(badDraft);await draft.press('Tab');
     assert.equal(await draft.inputValue(),badDraft);
     await p.evaluate(()=>{LegendasEntrada.admitir=window.__admitirOriginal;Legendas.ler=window.__lerOriginal;});
-    await p.reload();assert.equal(await p.locator('#versaoApp').textContent(),'85');
+    await p.reload();assert.equal(await p.locator('#versaoApp').textContent(),'86');
     assert.equal(await p.locator('#ytLista .yt-item').count(),0);assert.equal(await p.locator('#ytCola').inputValue(),'');
     assert(!JSON.stringify(await p.evaluate(()=>({...localStorage}))).includes('MARCADOR_INVALIDO'));
     console.log('Colagem local: limite/Unicode antes de parser, rascunho intacto em redraw, exclusão de conversão, correção, preflight preserva resultados e reload sem persistência.');
