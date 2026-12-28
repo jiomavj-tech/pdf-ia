@@ -38,7 +38,7 @@ const root=path.resolve(__dirname,'..');
     await p.goto(url+'/pdf-ia/');await p.evaluate(()=>navigator.serviceWorker.ready);
     await p.waitForFunction(()=>navigator.serviceWorker.controller!==null);
     assert((await p.evaluate(()=>caches.keys())).includes('outro-app-v1'));
-    assert.equal(await p.locator('#versaoApp').textContent(),'84');
+    assert.equal(await p.locator('#versaoApp').textContent(),'85');
     const guard=()=>p.evaluate(()=>{const e=new Event('beforeunload',{cancelable:true});window.dispatchEvent(e);return e.defaultPrevented;});
     assert.equal(await guard(),false);assert(await p.locator('#sessaoLocalAviso').isHidden());
     await p.locator('#aba-yt').click();if(!(await p.locator('#ytCola').isVisible()))await p.locator('.yt-outras>summary').click();
@@ -63,7 +63,7 @@ const root=path.resolve(__dirname,'..');
     assert(await p.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1));
     await c.setOffline(true);await p.goto(url+'/pdf-ia/?offline=1');
     assert.equal(await p.evaluate(()=>fetch('ocr/worker.min.js').then(r=>r.text())),'motor anterior');
-    assert.equal(await p.locator('#versaoApp').textContent(),'84');
+    assert.equal(await p.locator('#versaoApp').textContent(),'85');
     assert(await p.locator('#batch').isHidden());assert(await p.locator('#ytBatch').isHidden());
     // Offline after verified precache, isolated original demo PDF/VTT.
     await p.locator('#demoLocal summary').click();
@@ -873,6 +873,74 @@ const root=path.resolve(__dirname,'..');
     assert(permEntries.filter(i=>i.nome!=='LEIA-ME-lote-parcial.txt').every(i=>i.nome.startsWith('permitido-')&&i.texto.includes('CONTEUDO FICTICIO DE TESTE')));
     await p.evaluate(()=>window.restorePermissionOcr());
     await p.locator('#filaLimpar').click();await p.locator('#pdfPadrao').click();
+    // Cancel a large synthetic local PDF during its first slice; preserve the prior result,
+    // do not call the parser on a truncated file, and retry the complete original bytes.
+    const pad=Buffer.alloc(9*1024*1024,0x58);
+    for(let i=0;i<pad.length;i+=4093)pad[i]=i%251;
+    const textoLeitura='BT /F1 12 Tf 40 700 Td (LEITURA GRANDE FICTICIA) Tj ET';
+    const objetosLeitura=['<< /Type /Catalog /Pages 2 0 R >>',
+      '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>',
+      '<< /Length '+textoLeitura.length+' >>\nstream\n'+textoLeitura+'\nendstream',
+      '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
+      '<< /Length '+pad.length+' >>\nstream\n'+pad.toString('latin1')+'\nendstream'];
+    let fonteL='%PDF-1.4\n',offsL=[0];objetosLeitura.forEach((o,i)=>{offsL.push(fonteL.length);fonteL+=(i+1)+' 0 obj\n'+o+'\nendobj\n';});
+    const xL=fonteL.length;fonteL+='xref\n0 '+offsL.length+'\n0000000000 65535 f \n'+offsL.slice(1).map(o=>String(o).padStart(10,'0')+' 00000 n \n').join('')+'trailer\n<< /Size '+offsL.length+' /Root 1 0 R >>\nstartxref\n'+xL+'\n%%EOF\n';
+    const pdfL=Buffer.from(fonteL,'latin1'),hashL=require('node:crypto').createHash('sha256').update(pdfL).digest('hex');
+    // Use a local test-only path for the >9 MiB fixture; large in-memory setInputFiles
+    // otherwise needs base64 transport. The browser still reads a real local File.
+    const caminhoL=path.join(require('node:os').tmpdir(),'pdf-ia-leitura-'+process.pid+'.pdf');
+    fs.writeFileSync(caminhoL,pdfL);
+    try{
+      await p.locator('#file').setInputFiles({name:'antes-da-leitura.pdf',mimeType:'application/pdf',buffer:pdf});
+      await p.locator('#file').setInputFiles(caminhoL);
+      const nomeL=path.basename(caminhoL);
+      await p.evaluate(nome=>{
+        const fatia=File.prototype.slice,original=PDFText.extract;
+        window.leituraTeste={fatias:[],parser:[],parar:true};
+        File.prototype.slice=function(inicio,fim){
+          if(this.name===nome)window.leituraTeste.fatias.push([inicio,fim]);
+          return fatia.call(this,inicio,fim);
+        };
+        PDFText.extract=async function(bytes,...resto){
+          const digest=await crypto.subtle.digest('SHA-256',bytes);
+          window.leituraTeste.parser.push({tamanho:bytes.length,sha:Array.from(new Uint8Array(digest),x=>x.toString(16).padStart(2,'0')).join('')});
+          return original.call(this,bytes,...resto);
+        };
+        const el=document.querySelector('#progressText'),obs=new MutationObserver(()=>{
+          if(window.leituraTeste.parar&&el.textContent.includes('Lendo arquivo (4.0 MB /')){
+            window.leituraTeste.canceladoEm=el.textContent;document.querySelector('#btnCancel').click();
+          }
+        });obs.observe(el,{childList:true,characterData:true,subtree:true});
+        window.restaurarLeitura=()=>{File.prototype.slice=fatia;PDFText.extract=original;obs.disconnect();};
+      },nomeL);
+      await p.locator('#btnConverter').click();
+      await p.waitForFunction(()=>document.querySelector('#progress').hidden&&document.querySelector('#results').textContent.includes('Conversão cancelada'));
+      const leituraParcial=await p.evaluate(()=>window.leituraTeste);
+      assert.match(leituraParcial.canceladoEm,/Lendo arquivo \(4.0 MB/);
+      assert.deepEqual(leituraParcial.fatias,[[0,4*1024*1024]]);
+      assert.equal(leituraParcial.parser.length,1);
+      assert.equal(await p.locator('#results pre').count(),1);
+      assert.match(await p.locator('#results pre').textContent(),/Documento de teste/);
+      assert(!/Não foi possível ler/.test(await p.locator('#results').textContent()));
+      assert.equal(await p.locator('#filaLista li').count(),2);
+      const zipLWait=p.waitForEvent('download');await p.locator('#btnZip').click();const zipL=await zipLWait;
+      assert.match(zipL.suggestedFilename(),/pdf-convertidos-parcial-/);
+      const zipEntradasL=await p.evaluate(bytes=>ReadZip.listar(new Uint8Array(bytes)).map(x=>x.nome),Array.from(fs.readFileSync(await zipL.path())));
+      assert.deepEqual(zipEntradasL,['LEIA-ME-lote-parcial.txt','antes-da-leitura.txt']);
+      await p.evaluate(()=>{window.leituraTeste.parar=false;window.leituraTeste.fatias=[];window.leituraTeste.parser=[];});
+      await p.locator('#btnConverter').click();
+      await p.waitForFunction(()=>document.querySelector('#progress').hidden&&document.querySelectorAll('#results pre').length===2);
+      const leituraCompleta=await p.evaluate(()=>window.leituraTeste);
+      assert.deepEqual(leituraCompleta.fatias,[[0,4*1024*1024],[4*1024*1024,8*1024*1024],[8*1024*1024,pdfL.length]]);
+      assert.equal(leituraCompleta.parser.length,2);
+      assert.deepEqual(leituraCompleta.parser[1],{tamanho:pdfL.length,sha:hashL});
+      assert.match(await p.locator('#results pre').last().textContent(),/LEITURA GRANDE FICTICIA/);
+      assert(!/Conversão cancelada/.test(await p.locator('#results').textContent()));
+      console.log('LEITURA_COOPERATIVA',JSON.stringify({bytes:pdfL.length,fatiasCompleta:3,fatiasCancelada:1,hashPreservado:true,zipParcial:true}));
+      await p.evaluate(()=>window.restaurarLeitura());
+    }finally{fs.rmSync(caminhoL,{force:true});}
+    await p.locator('#filaLimpar').click();await p.locator('#pdfPadrao').click();
     // Cancelar durante xref, antes de qualquer página, e durante reindex OCR.
     const {manyObjectsPDF}=require('./xref-fixture.cjs');
     await p.setViewportSize({width:320,height:700});
@@ -1499,7 +1567,7 @@ const root=path.resolve(__dirname,'..');
     draft=p.locator('#ytLista textarea');await draft.fill(badDraft);await draft.press('Tab');
     assert.equal(await draft.inputValue(),badDraft);
     await p.evaluate(()=>{LegendasEntrada.admitir=window.__admitirOriginal;Legendas.ler=window.__lerOriginal;});
-    await p.reload();assert.equal(await p.locator('#versaoApp').textContent(),'84');
+    await p.reload();assert.equal(await p.locator('#versaoApp').textContent(),'85');
     assert.equal(await p.locator('#ytLista .yt-item').count(),0);assert.equal(await p.locator('#ytCola').inputValue(),'');
     assert(!JSON.stringify(await p.evaluate(()=>({...localStorage}))).includes('MARCADOR_INVALIDO'));
     console.log('Colagem local: limite/Unicode antes de parser, rascunho intacto em redraw, exclusão de conversão, correção, preflight preserva resultados e reload sem persistência.');
