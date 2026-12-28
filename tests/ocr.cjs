@@ -105,6 +105,84 @@ function scanPDF(jpeg,mixed,copies=1,config={}){
    assert(assetCount>=3,'motor OCR cacheado');
    assert(!requests.some(r=>r.method!=='GET'),'nenhum upload');
    assert.deepEqual(externos,[]);
+   // Independent fresh context: real queue/output and subtitle draft remain
+   // unchanged while the synthetic scanned-PDF DEMO uses the singleton.
+   const cd=await b.newContext({viewport:{width:320,height:780},isMobile:true,hasTouch:true});
+   await cd.route('**/*',route=>{const u=route.request().url();if(!u.startsWith(url)&&!u.startsWith('blob:')&&!u.startsWith('data:')){externos.push(u);return route.abort()}return route.continue()});
+   const pd=await cd.newPage();pd.on('dialog',d=>d.type()==='beforeunload'?d.accept():d.dismiss());
+   const inicioDemo=requests.length;
+   await pd.goto(url+'/pdf-ia/');await pd.evaluate(()=>navigator.serviceWorker.ready);await pd.waitForFunction(()=>navigator.serviceWorker.controller!==null);
+   await pd.locator('#file').setInputFiles({name:'controle-ficticio.pdf',mimeType:'application/pdf',buffer:mixed});
+   await pd.locator('#demoLocal summary').click();assert.match(await pd.locator('#demoOcrNota').textContent(),/5 MB/);
+   assert(await pd.locator('#demoOcrCancelar').isHidden());assert(!requests.slice(inicioDemo).some(r=>r.url.includes('/ocr/')));
+   // Delay a genuine real-PDF conversion before its parser; DEMO must not
+   // acquire the OCR singleton or mutate the ongoing conversion.
+   await pd.evaluate(()=>{
+     const native=PDFText.extract;
+     PDFText.extract=async function(...a){window.realExtracao=true;await new Promise(r=>window.realLiberar=r);return native.apply(this,a);};
+     window.restaurarReal=()=>PDFText.extract=native;
+   });
+   await pd.locator('#btnConverter').click();await pd.waitForFunction(()=>window.realExtracao);
+   await pd.locator('#demoOcr').click();
+   assert.match(await pd.locator('#demoEstado').textContent(),/Aguarde a conversão/);assert(await pd.locator('#demoOcrCancelar').isHidden());
+   await pd.evaluate(()=>window.realLiberar());await pd.waitForFunction(()=>document.querySelector('#progress').hidden&&document.querySelector('#results pre'));
+   await pd.evaluate(()=>window.restaurarReal());
+   const realPreview=await pd.locator('#results pre').textContent();assert.match(realPreview,/PROTOCOLO 123/);
+   await pd.locator('#aba-yt').click();if(!(await pd.locator('#ytCola').isVisible()))await pd.locator('.yt-outras>summary').click();
+   await pd.locator('#ytCola').fill('Rascunho fictício preservado durante o OCR DEMO.');await pd.locator('#aba-pdf').click();
+   const snapshot=async()=>({fila:await pd.locator('#filaLista .fila-nome').allTextContents(),resultado:await pd.locator('#results pre').textContent(),rascunho:await pd.locator('#ytCola').inputValue()});
+   const antesDemo=await snapshot();
+   // Deterministic cancellation before the actual recognizer: no download or
+   // partial result, and the real converter remains locked until release.
+   await pd.evaluate(()=>{
+     const native=OCR.reconhecer;
+     OCR.reconhecer=async function(...a){window.demoReconhecendo=true;await new Promise(r=>window.demoLiberar=r);return native.apply(this,a);};
+     window.restaurarDemo=()=>OCR.reconhecer=native;
+   });
+   await pd.locator('#demoOcr').click();await pd.waitForFunction(()=>window.demoReconhecendo);
+   assert(await pd.locator('#btnConverter').isDisabled());assert(await pd.locator('#demoOcrCancelar').isVisible());
+   await pd.locator('#demoOcrCancelar').click();assert.match(await pd.locator('#demoEstado').textContent(),/Cancelando OCR DEMO/);
+   assert(await pd.locator('#btnConverter').isDisabled());
+   await pd.evaluate(()=>window.demoLiberar());
+   await pd.waitForFunction(()=>document.querySelector('#demoEstado').textContent.includes('OCR DEMO cancelado')&&!document.querySelector('#demoOcr').disabled);
+   assert(await pd.locator('#demoPreview').isHidden());assert(await pd.locator('#demoAcoes').isHidden());assert(await pd.locator('#btnConverter').isEnabled());
+   await pd.evaluate(()=>window.restaurarDemo());assert.deepEqual(await snapshot(),antesDemo);
+   assert(!requests.slice(inicioDemo).some(r=>r.url.includes('/ocr/')));
+   // Local failure is explicit and leaves the real state untouched.
+   await pd.evaluate(()=>{const native=OCR.reconhecer;OCR.reconhecer=async()=>{throw Error('falha sintética de teste');};window.restaurarDemo=()=>OCR.reconhecer=native;});
+   await pd.locator('#demoOcr').click();await pd.waitForFunction(()=>document.querySelector('#demoEstado').textContent.includes('OCR DEMO não concluído')&&!document.querySelector('#demoOcr').disabled);
+   assert.match(await pd.locator('#demoEstado').textContent(),/falha sintética de teste/);assert(await pd.locator('#demoPreview').isHidden());
+   await pd.evaluate(()=>window.restaurarDemo());assert.deepEqual(await snapshot(),antesDemo);
+   // First real DEMO OCR starts only with an explicit click and downloads
+   // the known static assets; original image PDF has no embedded text.
+   await pd.locator('#demoOcr').click();
+   await pd.waitForFunction(()=>document.querySelector('#demoEstado').textContent.includes('DEMO OCR → TXT')&&!document.querySelector('#demoOcr').disabled,undefined,{timeout:120000});
+   const demoTexto=await pd.locator('#demoPreview').textContent();
+   assert.match(demoTexto,/DEMO OCR.*pode conter erros/);assert.match(demoTexto,/imagem fictícia de estudo/i);assert.match(demoTexto,/Reconhecimento local de texto/i);
+   assert(requests.slice(inicioDemo).some(r=>r.url.includes('/ocr/')));
+   const entradaDWait=pd.waitForEvent('download');await pd.locator('#demoEntrada').click();const entradaD=await entradaDWait;
+   assert.equal(entradaD.suggestedFilename(),'demo-digitalizado.pdf');
+   const bytesD=fs.readFileSync(await entradaD.path()),parsedD=await pd.evaluate(async a=>{
+     const bytes=new Uint8Array(a),r=await PDFText.extract(bytes,{}),doc=await PDFText.openImages(bytes),pg=await doc.page(1,{});
+     return {paginas:r.pages.length,linhas:r.pages[0].lines.length,imagens:pg.images.length};
+   },Array.from(bytesD));assert.deepEqual(parsedD,{paginas:1,linhas:0,imagens:1});
+   const saidaDWait=pd.waitForEvent('download');await pd.locator('#demoSaida').click();const saidaD=await saidaDWait;
+   assert.equal(saidaD.suggestedFilename(),'demo-ocr.txt');assert.equal(fs.readFileSync(await saidaD.path(),'utf8'),demoTexto);
+   assert.deepEqual(await snapshot(),antesDemo);assert(await pd.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1));
+   await pd.addScriptTag({path:require.resolve('axe-core/axe.min.js')});
+   assert.deepEqual(await pd.evaluate(async()=>{const a=await axe.run(document,{runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa']}});return a.violations.map(v=>v.id);}),[]);
+   fs.mkdirSync(path.join(root,'artifacts-publicacao'),{recursive:true});
+   await pd.locator('#demoLocal').screenshot({path:path.join(root,'artifacts-publicacao','mobile-demo-ocr.png'),animations:'disabled'});
+
+   await pd.locator('#demoLimpar').click();assert(await pd.locator('#demoPreview').isHidden());assert.deepEqual(await snapshot(),antesDemo);
+   const antesOfflineDemo=requests.length;await cd.setOffline(true);await pd.reload();
+   await pd.locator('#demoLocal summary').click();await pd.locator('#demoFormato').selectOption('md');await pd.locator('#demoOcr').click();
+   await pd.waitForFunction(()=>document.querySelector('#demoEstado').textContent.includes('DEMO OCR → MD')&&!document.querySelector('#demoOcr').disabled,undefined,{timeout:120000});
+   assert.match(await pd.locator('#demoPreview').textContent(),/Reconhecimento local de texto/i);
+   assert(!requests.slice(antesOfflineDemo).some(r=>r.url.includes('/ocr/')));
+   assert(await pd.locator('#fila').isHidden());
+   console.log('DEMO_OCR',JSON.stringify({imagemOriginal:true,paginas:parsedD.paginas,camadaTexto:parsedD.linhas,imagens:parsedD.imagens,online:true,offline:true,cancelou:true,falhaClara:true,semCompeticao:true,estadoRealPreservado:true}));
+   await cd.close();assert.deepEqual(externos,[]);assert(!requests.some(r=>r.method!=='GET'));
    const before=requests.length;servidorOffline=true;
    await c.setOffline(true);await p.reload();
    await p.locator('input[name=fmt][value=md]').check();
