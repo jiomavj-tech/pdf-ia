@@ -126,3 +126,15 @@ for(const u of [
 }
 assert.equal(T.acharEnderecos({toString(){throw Error('não chamar');}}).length,0);
 console.log('Origem YouTube estrita: host/caminho/ID completo, sem esquema→HTTPS, playlist, parâmetros duplicados/conflito, nested e ID truncado rejeitados.');
+
+// Local admission and conversion preflight share the import/repeater quota checks.
+assert.equal(E.admitir(E.MAX_ITENS-1,E.MAX_CARACTERES-2,'😀'),'😀');
+assert.throws(()=>E.admitir(E.MAX_ITENS,0,'a'),/500 itens/);
+assert.throws(()=>E.admitir(0,E.MAX_CARACTERES-1,'😀'),/milhões/);
+for(const bad of ['','\u0000','a\uD800','a\uDC00',42])assert.throws(()=>E.admitir(0,0,bad));
+assert.equal(E.validarLote(['Ação','😀','Texto']),11);
+assert.throws(()=>E.validarLote(Array.from({length:501},()=> 'x')),/500 itens/);
+assert.throws(()=>E.validarLote(['válido','x\u0000y']),/NUL/);
+assert.throws(()=>E.validarLote(['válido','x\uD800']),/Unicode inválido/);
+assert.throws(()=>E.validarLote('texto'),/Seleção inválida/);
+console.log('Admissão e preflight local: limites reais 500/32M, surrogate, NUL, tipo e seleção cumulativa.');
