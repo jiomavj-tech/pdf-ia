@@ -104,7 +104,7 @@ const root=path.resolve(__dirname,'..');
    const draftAudit=await p.evaluate(async()=>{const a=await axe.run(document,{runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa']}});return a.violations.map(v=>({id:v.id,nodes:v.nodes.map(n=>n.target)}));});
    console.log('AXE_RASCUNHO',JSON.stringify(draftAudit));assert.deepEqual(draftAudit,[]);
    assert((await p.getByRole('button',{name:'Usar transcrição de abcdefghijk'}).boundingBox()).height>=44);
-   assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+   assert(await p.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1));
 
 
  }finally{if(b)await b.close();server.close()}

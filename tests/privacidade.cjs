@@ -29,14 +29,14 @@ const permits=new Set(['/pdf-ia/','/pdf-ia/index.html','/pdf-ia/sw.js','/pdf-ia/
    const p=await c.newPage();await p.goto(url+'/pdf-ia/');
    await p.evaluate(()=>navigator.serviceWorker.ready);
    await p.waitForFunction(()=>navigator.serviceWorker.controller!==null);
-   assert.equal(await p.locator('#versaoApp').textContent(),'70');
+   assert.equal(await p.locator('#versaoApp').textContent(),'71');
    assert.match(await p.locator('footer>p').first().textContent(),/não faz upload.*antes de fechar ou atualizar/);
    const disclosure=p.locator('#limitesPrivacidade>summary');assert((await disclosure.boundingBox()).height>=44);
    await disclosure.focus();await p.keyboard.press('Enter');
    assert(await p.locator('#limitesPrivacidade').evaluate(e=>e.open));
    assert.match(await p.locator('#limitesPrivacidade').textContent(),/buscar o app e suas atualizações/);
    assert.match(await p.locator('#limitesPrivacidade').textContent(),/Não é um verificador de anonimização/);
-   assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+   assert(await p.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1));
    await p.addScriptTag({path:require.resolve('axe-core/axe.min.js')});
    const issues=await p.evaluate(async()=>{const a=await axe.run(document,{runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa']}});return a.violations.map(v=>v.id);});
    assert.deepEqual(issues,[]);

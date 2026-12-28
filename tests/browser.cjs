@@ -38,13 +38,13 @@ const root=path.resolve(__dirname,'..');
     await p.goto(url+'/pdf-ia/');await p.evaluate(()=>navigator.serviceWorker.ready);
     await p.waitForFunction(()=>navigator.serviceWorker.controller!==null);
     assert((await p.evaluate(()=>caches.keys())).includes('outro-app-v1'));
-    assert.equal(await p.locator('#versaoApp').textContent(),'70');
+    assert.equal(await p.locator('#versaoApp').textContent(),'71');
     assert(await p.locator('#batch').isHidden());assert(await p.locator('#ytBatch').isHidden());
     assert(await p.evaluate(async()=>{const cache=await caches.open('pdf-ia-ocr-r1');return (await(await cache.match('/pdf-ia/ocr/worker.min.js')).text())==='motor anterior' && !(await cache.match('/pdf-ia/ocr/private-file.pdf'));}));
-    assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+    assert(await p.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1));
     await c.setOffline(true);await p.goto(url+'/pdf-ia/?offline=1');
     assert.equal(await p.evaluate(()=>fetch('ocr/worker.min.js').then(r=>r.text())),'motor anterior');
-    assert.equal(await p.locator('#versaoApp').textContent(),'70');
+    assert.equal(await p.locator('#versaoApp').textContent(),'71');
     assert(await p.locator('#batch').isHidden());assert(await p.locator('#ytBatch').isHidden());
     await p.locator('#file').setInputFiles({name:'teste.pdf',mimeType:'application/pdf',buffer:pdf});
     await p.locator('#pages').fill('0');await p.locator('#btnConverter').click();
@@ -117,7 +117,7 @@ const root=path.resolve(__dirname,'..');
     await p.waitForFunction(()=>window.loteCopied.includes('segundo resultado distinto'));
     assert(!await p.evaluate(()=>window.loteCopied.includes('informacao privada')));
     await p.evaluate(()=>{if(window.loteClipboard)Object.defineProperty(navigator,'clipboard',window.loteClipboard);else delete navigator.clipboard;});
-    await p.setViewportSize({width:320,height:700});assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+    await p.setViewportSize({width:320,height:700});assert(await p.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1));
     await p.setViewportSize({width:390,height:844});
     assert.deepEqual(await p.locator('#results pre').allTextContents(),pdfPreviews);
     assert.deepEqual(await zipBytes('#btnZip'),pdfZipBefore);
@@ -162,7 +162,7 @@ const root=path.resolve(__dirname,'..');
     assert(!await p.locator('#btnZip').isDisabled());
 
     assert.deepEqual(await p.locator('#results pre').allTextContents(),pdfPreviews);
-    await p.setViewportSize({width:320,height:700});assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+    await p.setViewportSize({width:320,height:700});assert(await p.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1));
     await p.setViewportSize({width:390,height:844});
     await selPdf.getByRole('button',{name:'Marcar todos',exact:true}).click();
     assert.deepEqual(await zipBytes('#btnZip'),pdfZipBefore);
@@ -202,7 +202,7 @@ const root=path.resolve(__dirname,'..');
     assert.deepEqual(pathOutput.map(x=>x[0]),['relatorio.txt','relatorio (2).txt']);
     assert(!JSON.stringify(pathOutput).includes('pasta-'));
     assert(await p.evaluate(()=>!JSON.stringify(Object.entries(localStorage)).includes('pasta-é')&&!JSON.stringify(Object.entries(sessionStorage)).includes('pasta-ä')));
-    await p.setViewportSize({width:320,height:700});assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+    await p.setViewportSize({width:320,height:700});assert(await p.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1));
     await p.setViewportSize({width:390,height:844});
     await p.locator('#filaLimpar').click();
     // Unicode Path local-only preserves the catalog label and body, true conflict refused.
@@ -285,7 +285,7 @@ const root=path.resolve(__dirname,'..');
     await p.locator('#file').setInputFiles({name:'longo.pdf',mimeType:'application/pdf',buffer:multipage});
     assert((await p.locator('#filaLista .fila-x').first().boundingBox()).width>=44);
     await p.setViewportSize({width:320,height:700});
-    assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+    assert(await p.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1));
     await p.evaluate(()=>{
       const el=document.querySelector('#progressText'),obs=new MutationObserver(()=>{
         if(el.textContent.includes('página 1 (')){obs.disconnect();document.querySelector('#btnCancel').click();}
@@ -621,7 +621,7 @@ const root=path.resolve(__dirname,'..');
     await p.locator('input[name=fmt][value=md]').check();await p.locator('#btnConverter').click();await p.locator('#batch').waitFor({state:'visible'});
     const spacingMD=await p.locator('#results pre').allTextContents();
     assert.deepEqual(spacingMD.map(t=>t.trimEnd()),spacingBodies);
-    await p.setViewportSize({width:320,height:700});assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+    await p.setViewportSize({width:320,height:700});assert(await p.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1));
     await p.setViewportSize({width:390,height:844});
     await p.locator('#filaLimpar').click();await p.locator('#pdfPadrao').click();
     // CropBox reduzido: verificar métricas antes de texto e não usar OCR como atalho.
@@ -654,7 +654,7 @@ const root=path.resolve(__dirname,'..');
     const cropZip=await zipBytes('#btnZip');assert.equal(cropZip.length,7);
     assert(!JSON.stringify(cropZip).includes(cropMarker));
     assert(/Lote parcial/.test(await p.locator('#batchCount').textContent()));
-    await p.setViewportSize({width:320,height:700});assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+    await p.setViewportSize({width:320,height:700});assert(await p.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1));
     await p.setViewportSize({width:390,height:844});
     await p.locator('#filaLimpar').click();await p.locator('#pdfPadrao').click();
     // Unicode long names: individual and ZIP preserve partial markers and original bodies.
@@ -674,7 +674,7 @@ const root=path.resolve(__dirname,'..');
     const zipLong=await zipBytes('#btnZip');assert.equal(zipLong.length,3);
     assert.match(zipLong[1][0],/-parcial\.txt$/);assert.match(zipLong[2][0],/-parcial \(2\)\.txt$/);
     assert(zipLong.slice(1).every(e=>Buffer.byteLength(e[0],'utf8')<=240&&e[1]===bothCrop));
-    await p.setViewportSize({width:320,height:700});assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+    await p.setViewportSize({width:320,height:700});assert(await p.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1));
     await p.setViewportSize({width:390,height:844});await p.locator('#filaLimpar').click();await p.locator('#pdfPadrao').click();
     // Form BBox: declared disjoint extent omits page; OCR not used to bypass.
     const {formBBoxPDF,marker:bboxFormMarker,visible:bboxFormVisible}=require('./form-bbox-fixture.cjs');
@@ -725,7 +725,7 @@ const root=path.resolve(__dirname,'..');
     const tr7Zip=await zipBytes('#btnZip');assert.equal(tr7Zip.length,8);assert(!JSON.stringify(tr7Zip).includes(tr7Marker));
     assert(tr7Zip.some(e=>e[0]==='tr7-hidden-parcial.txt'));assert(tr7Zip.some(e=>e[0]==='tr7-type3.txt'&&e[1]==='A'));
     assert(/Lote parcial/.test(await p.locator('#batchCount').textContent()));
-    await p.setViewportSize({width:320,height:700});assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));await p.setViewportSize({width:390,height:844});
+    await p.setViewportSize({width:320,height:700});assert(await p.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1));await p.setViewportSize({width:390,height:844});
     await p.locator('#filaLimpar').click();await p.locator('#pdfPadrao').click();
     // Revisão atual somente; página anterior fictícia e raiz ambígua nunca saem.
     const {incremental,xrefStreamPDF,ambiguousPDF,current,old}=require('./xref-fixture.cjs');
@@ -798,7 +798,7 @@ const root=path.resolve(__dirname,'..');
     assert.equal(await p.locator('#results pre').count(),0);assert(await p.locator('#batch').isHidden());
     assert.equal(await p.locator('#filaLista li').count(),1);
     assert(!/Não foi possível ler/.test(await p.locator('#results').textContent()));
-    assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+    assert(await p.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1));
     // Nova tentativa, mesma fila: conversão normal.
     await p.locator('#btnConverter').click();
     await p.waitForFunction(()=>document.querySelector('#progress').hidden&&document.querySelector('#results pre'));
@@ -882,8 +882,8 @@ const root=path.resolve(__dirname,'..');
       document.execCommand=window.mapExecOriginal;delete window.trechoCopiadoTeste;
     });
     assert.equal(await searchCard.locator('pre').textContent(),curta);
-    assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
-    await p.setViewportSize({width:390,height:844});assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+    assert(await p.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1));
+    await p.setViewportSize({width:390,height:844});assert(await p.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1));
     assert(await p.evaluate(()=>!JSON.stringify(Object.entries(localStorage)).includes('cafe exclusivo')&&!JSON.stringify(Object.entries(sessionStorage)).includes('Café exclusivo')));
     const searchDl=p.waitForEvent('download');await searchCard.getByRole('button',{name:/Baixar/}).click();
     const searchOut=await searchDl;assert.equal(fs.readFileSync(await searchOut.path(),'utf8'),searchBefore);
@@ -1002,7 +1002,7 @@ const root=path.resolve(__dirname,'..');
 
     assert(await p.evaluate(()=>!JSON.stringify(Object.entries(localStorage)).includes('referência')&&!JSON.stringify(Object.entries(sessionStorage)).includes('referência')));
 
-    await p.setViewportSize({width:320,height:700});assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+    await p.setViewportSize({width:320,height:700});assert(await p.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1));
     await p.setViewportSize({width:390,height:844});
     const timedDl=p.waitForEvent('download');await timedCard.getByRole('button',{name:/Baixar/}).click();
     const timedOut=await timedDl;assert.equal(fs.readFileSync(await timedOut.path(),'utf8'),timedBefore);
@@ -1292,7 +1292,7 @@ const root=path.resolve(__dirname,'..');
     draft=p.locator('#ytLista textarea');await draft.fill(badDraft);await draft.press('Tab');
     assert.equal(await draft.inputValue(),badDraft);
     await p.evaluate(()=>{LegendasEntrada.admitir=window.__admitirOriginal;Legendas.ler=window.__lerOriginal;});
-    await p.reload();assert.equal(await p.locator('#versaoApp').textContent(),'70');
+    await p.reload();assert.equal(await p.locator('#versaoApp').textContent(),'71');
     assert.equal(await p.locator('#ytLista .yt-item').count(),0);assert.equal(await p.locator('#ytCola').inputValue(),'');
     assert(!JSON.stringify(await p.evaluate(()=>({...localStorage}))).includes('MARCADOR_INVALIDO'));
     console.log('Colagem local: limite/Unicode antes de parser, rascunho intacto em redraw, exclusão de conversão, correção, preflight preserva resultados e reload sem persistência.');
