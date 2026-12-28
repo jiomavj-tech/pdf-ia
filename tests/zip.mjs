@@ -41,3 +41,20 @@ console.log('ZIP: compactado, armazenado, caminhos, sufixos, CRC, tamanho, trunc
 const paths=await MakeZip.makeZip([{name:'../../a.txt',text:'x'},{name:'C:\\temp\\CON.txt',text:'y'}]);
 const nomes=ReadZip.listar(new Uint8Array(await paths.arrayBuffer())).map(e=>e.nome);
 assert(nomes.every(n=>!n.split('/').some(p=>p==='..'||p==='.')&&!n.includes('\\')&&!n.includes(':')));
+
+const dividir=new Function(html.slice(html.indexOf('  function dividirEmBlocos('),html.indexOf('  var batchResults='))+';return dividirEmBlocos')();
+for(const alvo of [8000,32000,100000]) for(const ext of ['.md','.txt']){
+  const original='x'.repeat(alvo*4-1)+'😀'+'x'.repeat(500)+'\n\n\n    espaços preservados áéç\r\n\t  ';
+  const blocks=dividir(original,alvo,'teste--bloco',ext);
+  assert(blocks.length>=2);
+  const zipped=new Uint8Array(await (await MakeZip.makeZip(blocks)).arrayBuffer());
+  const list=ReadZip.listar(zipped);
+  const bodies=await Promise.all(list.map(async i=>{
+    const content=new TextDecoder('utf-8',{fatal:true}).decode(await ReadZip.extrair(zipped,i));
+    assert(!content.includes('�'));return content.slice(content.indexOf('\n\n')+2);
+  }));
+  assert.equal(bodies.join(''),original);
+  assert(bodies.every(b=>b.length>0&&b.length<=alvo*4));
+}
+assert.equal(dividir('pequeno',8000,'teste','.md'),null);
+console.log('Blocos ZIP UTF-8: reconstrução integral, CRLF/espaços e emoji preservados.');
