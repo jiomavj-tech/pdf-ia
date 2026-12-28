@@ -372,3 +372,32 @@ for(const opciones of [{base:'OFF'},{base:'ON'},{catalog:false},{catalog:false,i
  assert(!note.nota.includes(literal));assert(!note.nota.includes('Páginas sem texto extraído: 1'));
 }
 console.log('OCG/OCMD: estados ON/OFF não inferidos, BDC/escape, Form/Image/annot, nested e inline incerto omitidos; páginas normais, /OC literal, OCR invisível e imagem comum preservados.');
+
+// Page /Rotate (clockwise, inherited): visual order, not stream order.
+const {rotationPDF}=await import('./rotate-fixture.cjs').then(r=>r.default);
+for(const [rot,opts,expected] of [
+ [0,{},0],[90,{},90],[180,{},180],[270,{},270],[-90,{},270],[450,{},90],
+ [90,{inherited:false},90],[270,{parentRotate:90,childRotate:270},270],
+ [0,{parentRotate:90,childRotate:0},0],[90,{crop:true},90],
+ [180,{form:true},180],[270,{form:true,crop:true},270]
+]){
+ const r=await PDFText.extract(Uint8Array.from(rotationPDF(rot,opts))),p=r.pages[0];
+ assert.deepEqual(Array.from(p.lines,l=>l.text),['ALFA BETA','SEGUNDA LINHA'],JSON.stringify([rot,opts]));
+ assert.equal(p.rotacaoAplicada,expected);assert(!p.orientacaoAmbigua);assert.equal(p.falhas.length,0);
+ if(expected){assert.equal(p.lines[0].y,350);assert.equal(p.lines[0].parts[0].x,40);}
+ assert.equal(provenance(r,null,null,[]).nota,'');
+}
+for(const [rot,opts,expected] of [
+ [90,{ambiguous:true},['SEGUNDA LINHA','BETA','ALFA']],
+ [180,{mixed:true},['SEGUNDA LINHA','BETA','ALFA']],
+ [270,{invalidBox:true},['SEGUNDA LINHA','BETA','ALFA']],
+ [90,{parentRotate:45},['SEGUNDA LINHA','BETA','ALFA']],
+ [90,{vertical:true},['B','A']]
+]){
+ const r=await PDFText.extract(Uint8Array.from(rotationPDF(rot,opts))),p=r.pages[0];
+ assert(p.orientacaoAmbigua,JSON.stringify([rot,opts,p.falhas]));
+ assert.equal(p.rotacaoAplicada,0);assert.deepEqual(Array.from(p.lines,l=>l.text),expected);
+ assert.match(p.falhas.join(' '),/ordem do fluxo/);
+ const note=provenance(r,null,null,[]);assert(note.parcial);assert.match(note.nota,/rotação\/orientação visual não confirmada/);
+}
+console.log('Rotate página: 0/90/180/270, herança/override, negativos/450, CropBox, Form e ordem visual; matriz vertical/mista/inválida mantém sequência literal e avisa.');
