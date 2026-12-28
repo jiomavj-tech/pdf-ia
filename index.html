@@ -5330,6 +5330,11 @@ var Tubo = (function () {
         'O reconhecimento erra, sobretudo em letra decorativa e texto sobre fotografia: '+
         'confira antes de confiar no resultado.';
       el.appendChild(okOcr);
+      if(res.pages.some(function(p){return p.ocrMista;})){
+        var mista=document.createElement('p');mista.className='flag';
+        mista.textContent='Página mista: texto embutido preservado e OCR acrescentado. Confira a ordem de leitura.';
+        el.appendChild(mista);
+      }
     }
     if(ocrInfo && ocrInfo.erro){
       var erroOcr=document.createElement('p'); erroOcr.className='flag err';

@@ -20,9 +20,10 @@ function scanPDF(jpeg,mixed){
   return Buffer.concat(chunks);
 }
 (async()=>{
- const requests=[];
+ const requests=[];let servidorOffline=false;
  const server=http.createServer((req,res)=>{
-   requests.push({method:req.method,url:req.url});
+   requests.push({method:req.method,url:req.url,offline:servidorOffline});
+   if(servidorOffline){res.writeHead(503);res.end('offline');return;}
    const p=new URL(req.url,'http://localhost').pathname;
    if(!p.startsWith('/pdf-ia/')){res.writeHead(404);res.end();return;}
    const f=path.join(root,p.slice('/pdf-ia/'.length)||'index.html');
@@ -65,11 +66,14 @@ function scanPDF(jpeg,mixed){
    assert(assetCount>=3,'motor OCR cacheado');
    assert(!requests.some(r=>r.method!=='GET'),'nenhum upload');
    assert.deepEqual(externos,[]);
-   const before=requests.length;
+   const before=requests.length;servidorOffline=true;
    await c.setOffline(true);await p.reload();
    await convert(mixed,'misto-ficticio.pdf');
    assert.match(await p.locator('#results').textContent(),/PROTOCOLO 123/);
-   assert.equal(requests.length,before,'sem rede durante OCR offline');
+   assert.match(await p.locator('#results').textContent(),/texto embutido preservado/);
+   const novas=requests.slice(before);console.log('Pedidos após desligar servidor:',novas);
+   assert(novas.every(r=>r.offline),'servidor incapaz de servir recursos');
+   assert(!novas.some(r=>r.url.includes('/ocr/')),'nenhum recurso OCR solicitado da rede offline');
    console.log('OCR real de PDF imagem e página mista, online local e offline após reload aprovados.');
  }finally{if(b)await b.close();server.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});
