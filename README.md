@@ -428,3 +428,7 @@ PDF guarda no aparelho formato, limpeza, marcas e blocos; intervalos, OCR, nomes
 ### Páginas mistas (v24)
 
 Quando uma página contém pouco texto embutido e imagens escaneadas, o OCR acrescenta o que reconhece sem substituir o texto embutido. A ordem mista é aproximada e o cartão sinaliza a necessidade de conferir.
+
+### Transcrições de estudo e Fish Tank (v25)
+
+Escolha Geral (padrão conservador para palestras, aulas, homilias etc.) ou Pesca — Fish Tank (mesmas etiquetas e limpeza anterior). Geral mantém frases, palavras, pontuação e repetições não claramente sobrepostas, sem etiquetas de pesca; só elimina sobreposição de pelo menos duas palavras quando os tempos efetivamente se cruzam. A escolha fica no aparelho. SRT/VTT, SBV, JSON3 e XML/TTML são processados localmente; valores em milissegundos são convertidos corretamente.

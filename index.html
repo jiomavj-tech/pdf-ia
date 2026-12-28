@@ -738,6 +738,11 @@
     </section>
 
     <div class="range">
+      <label for="ytPerfil">Perfil da transcrição:</label>
+      <select id="ytPerfil"><option value="geral">Geral — preservar conteúdo</option><option value="pesca">Pesca — Fish Tank</option></select>
+      <span id="ytPerfilNota" style="color:var(--muted);font-size:12.5px">Sem retirar frases, muletas ou etiquetas de pesca.</span>
+    </div>
+    <div class="range">
       <label for="ytBlocos">Blocos das transcrições:</label>
       <select id="ytBlocos"><option value="0">não dividir</option><option value="8000">~8 mil tokens</option><option value="32000">~32 mil tokens</option><option value="100000">~100 mil tokens</option></select>
       <span style="color:var(--muted);font-size:12.5px">aplicado na próxima conversão</span>
@@ -763,10 +768,9 @@
     <div class="pro-cab">
       <p class="eyebrow">Saída pronta para cadastro</p>
       <h2>Nível profissional</h2>
-      <p>Estes ajustes valem para o separador do YouTube. Em vez de despejar a transcrição
-         crua, o arquivo sai com o cabeçalho YAML, as secções por tipo de peixe, local e
-         técnica, e sem o «se inscreve no canal». Tudo por dicionário e regra fixa: corre
-         offline e devolve sempre o mesmo resultado para a mesma entrada.</p>
+      <p>Estes ajustes de limpeza e etiquetas valem para o perfil Pesca — Fish Tank, escolhido
+         no separador YouTube. O perfil Geral preserva as frases, muletas e repetições intencionais.
+         Título, marcas de tempo e auditoria continuam configuráveis nos dois perfis. Tudo corre offline.</p>
     </div>
 
     <div class="pro-grupo">
@@ -866,7 +870,7 @@
     <p>O leitor de PDF e o de legendas estão embutidos neste arquivo: PDFs e transcrições coladas nunca saem do seu computador, e tudo funciona em modo avião. Há duas exceções, ambas opcionais e ambas desligadas de origem: o repetidor do separador profissional, e o leitor de páginas escaneadas, que da primeira vez baixa ~5&nbsp;MB deste mesmo site. Nem um nem outro envia o que você abriu — e enquanto não os ligar, não há requisição de rede nenhuma.</p>
     <p>A estimativa de tokens usa a média de ~4 caracteres por token, para comparar tamanhos. PDFs escaneados não têm texto embutido: para esses, ligue «Ler páginas escaneadas» nas opções.</p>
     <p class="direitos">© 2026 Jeovani · Todos os direitos reservados. Usar é livre; copiar, redistribuir, hospedar ou vender exige autorização.
-      <span class="versao">versão <b id="versaoApp">24</b><span id="versaoEstado"></span></span></p>
+      <span class="versao">versão <b id="versaoApp">25</b><span id="versaoEstado"></span></span></p>
   </footer>
 
   <div class="avisos" id="avisos" role="status" aria-live="polite" aria-atomic="false"></div>
@@ -3867,8 +3871,9 @@ var Legendas = (function () {
     if (m) {
       return (+(m[1] || 0)) * 3600 + (+m[2]) * 60 + (+m[3]) + (m[4] ? +('0.' + m[4]) : 0);
     }
-    m = s.match(/^(\d+(?:\.\d+)?)m?s?$/);
-    return m ? +m[1] : null;
+    m = s.match(/^(\d+(?:\.\d+)?)(ms|s|m|h)?$/);
+    if(!m)return null;
+    return +m[1]*(m[2]==='ms'?0.001:m[2]==='m'?60:m[2]==='h'?3600:1);
   }
 
   function hms(s) {
@@ -3899,18 +3904,20 @@ var Legendas = (function () {
 
   var SETA = /(\d{1,2}:\d{1,2}:\d{1,2}[.,]\d{1,3}|\d{1,2}:\d{1,2}[.,]\d{1,3})\s*-->\s*(\d{1,2}:\d{1,2}:\d{1,2}[.,]\d{1,3}|\d{1,2}:\d{1,2}[.,]\d{1,3})/;
 
-  function lerCues(texto) {
+  var SBV = /^\s*(\d+:\d{1,2}:\d{1,2}[.,]\d{1,3})\s*,\s*(\d+:\d{1,2}:\d{1,2}[.,]\d{1,3})\s*$/m;
+  function lerCues(texto, marcador) {
+    marcador=marcador||SETA;
     var linhas = String(texto).replace(/\r/g, '').split('\n');
     var falas = [], i = 0;
     while (i < linhas.length) {
-      var m = linhas[i].match(SETA);
+      var m = linhas[i].match(marcador);
       if (!m) { i++; continue; }
       var ini = seg(m[1]), fim = seg(m[2]);
       i++;
       var corpo = [];
-      while (i < linhas.length && linhas[i].trim() !== '' && !SETA.test(linhas[i])) {
+      while (i < linhas.length && linhas[i].trim() !== '' && !marcador.test(linhas[i])) {
         // o contador do .srt aparece sozinho antes do próximo tempo
-        if (/^\d+$/.test(linhas[i].trim()) && i + 1 < linhas.length && SETA.test(linhas[i + 1])) break;
+        if (/^\d+$/.test(linhas[i].trim()) && i + 1 < linhas.length && marcador.test(linhas[i + 1])) break;
         corpo.push(linhas[i]); i++;
       }
       var t = limparTags(corpo.join(' '));
@@ -3928,13 +3935,14 @@ var Legendas = (function () {
     if (!Array.isArray(ev)) return null;
     var falas = [];
     ev.forEach(function (e) {
-      if (!e.segs) return;
-      var t = limparTags(e.segs.map(function (s) { return s.utf8 || ''; }).join(''));
+      if (!e||!Array.isArray(e.segs)) return;
+      var t = limparTags(e.segs.map(function (s) { return s&&typeof s.utf8==='string'?s.utf8:''; }).join(''));
       if (!t) return;
-      var ini = (e.tStartMs || 0) / 1000;
-      falas.push({ ini: ini, fim: e.dDurationMs ? ini + e.dDurationMs / 1000 : null, texto: t });
+      var ini = typeof e.tStartMs==='number' && Number.isFinite(e.tStartMs) && e.tStartMs>=0 ? e.tStartMs/1000 : null;
+      var dur = typeof e.dDurationMs==='number' && Number.isFinite(e.dDurationMs) && e.dDurationMs>=0 ? e.dDurationMs/1000 : null;
+      falas.push({ ini: ini, fim: ini!=null&&dur!=null?ini+dur:null, texto: t });
     });
-    return falas.length ? falas : null;
+    return falas;
   }
 
   /* ---------- TTML / XML ---------- */
@@ -4011,6 +4019,7 @@ var Legendas = (function () {
       if (cues.length) return { formato: /^﻿?WEBVTT/.test(bruto.trim()) ? 'vtt' : 'srt', falas: cues };
     }
 
+    if (SBV.test(bruto)) return {formato:'sbv',falas:lerCues(bruto,SBV)};
     var c = lerColagem(bruto);
     return { formato: c.achouTempo ? 'colagem' : 'texto', falas: c.falas };
   }
@@ -4044,14 +4053,18 @@ var LimparFala = (function () {
   function palavras(t) { return String(t || '').trim().split(/\s+/).filter(Boolean); }
   function chave(p) { return p.toLowerCase().replace(/[^0-9a-zà-ÿ]/gi, ''); }
 
-  function juntarSemRepetir(falas) {
+  function juntarSemRepetir(falas,temporal) {
     var saida = [];
     falas.forEach(function (f) {
       var novas = palavras(f.texto);
       if (!novas.length) return;
       if (!saida.length) { saida.push({ ini: f.ini, fim: f.fim, palavras: novas }); return; }
 
-      var ant = saida[saida.length - 1].palavras;
+      var anterior=saida[saida.length-1];
+      if(temporal && !(anterior.fim!=null&&f.ini!=null&&f.ini<anterior.fim)){
+        saida.push({ini:f.ini,fim:f.fim,palavras:novas});return;
+      }
+      var ant = anterior.palavras;
       var max = Math.min(ant.length, novas.length);
       var corte = 0;
       for (var k = max; k >= 1; k--) {
@@ -4061,6 +4074,7 @@ var LimparFala = (function () {
         }
         if (bate) { corte = k; break; }
       }
+      if(temporal && corte<2 && !(corte===novas.length&&corte===ant.length&&f.ini===anterior.ini))corte=0;
       var resto = novas.slice(corte);
       if (!resto.length) {                       // bloco inteiro repetido
         saida[saida.length - 1].fim = f.fim;
@@ -4313,7 +4327,7 @@ var LimparFala = (function () {
 
     var blocos = opts.sobreposicao === false ? falas.map(function (f) {
       return { ini: f.ini, fim: f.fim, palavras: palavras(f.texto) };
-    }) : juntarSemRepetir(falas);
+    }) : juntarSemRepetir(falas,opts.sobreposicao==='temporal');
 
     var palavrasBrutas = falas.reduce(function (n, f) { return n + contarPalavras(f.texto); }, 0);
     var palavrasSemRepetir = blocos.reduce(function (n, b) { return n + b.palavras.length; }, 0);
@@ -4331,9 +4345,9 @@ var LimparFala = (function () {
         var m = tirarMuletas(t, nivelMuleta);
         t = m.texto; tirouMuletas += m.tirou;
       }
-      t = fecharParagrafo(t);
+      t = opts.fiel?t.trim():fecharParagrafo(t);
       return { ini: p.ini, texto: t };
-    }).filter(function (p) { return p.texto && contarPalavras(p.texto) >= 2; });
+    }).filter(function (p) { return p.texto && contarPalavras(p.texto) >= (opts.fiel?1:2); });
 
     return {
       paragrafos: limpos,
@@ -6039,8 +6053,10 @@ var Tubo = (function () {
     var guardado = null;
     try { guardado = JSON.parse(localStorage.getItem(CHAVE_PRO) || 'null'); } catch (e) {}
     if (guardado) {
-      var r = document.querySelector('input[name=proMuleta][value="' + guardado.muletas + '"]');
-      if (r) r.checked = true;
+      if([0,1,2,3].indexOf(guardado.muletas)>=0){
+        var r = document.querySelector('input[name=proMuleta][value="' + guardado.muletas + '"]');
+        if (r) r.checked = true;
+      }
       CAIXAS_PRO.forEach(function (id) {
         var el = $(id);
         if (el && typeof guardado[id] === 'boolean') el.checked = guardado[id];
@@ -6679,6 +6695,15 @@ var Tubo = (function () {
   /* ---------- conversão ---------- */
 
   var ytLoteOp=null;
+  function ytPerfilAtual(){return $('ytPerfil').value==='pesca'?'pesca':'geral';}
+  (function(){
+    var s=$('ytPerfil'), v;
+    try{v=localStorage.getItem('pdfia.ytperfil');}catch(e){}
+    if(v==='pesca'||v==='geral')s.value=v;
+    // Preferências de limpeza antigas não mudam; a escolha explícita restaura o fluxo Fish Tank.
+    function pintar(){$('ytPerfilNota').textContent=ytPerfilAtual()==='pesca'?'Usa etiquetas e limpeza configuradas no Nível profissional.':'Sem retirar frases, muletas ou etiquetas de pesca.';}
+    pintar();s.addEventListener('change',function(){pintar();try{localStorage.setItem('pdfia.ytperfil',ytPerfilAtual());}catch(e){}});
+  })();
   function ytBlocosAtual(){return Number($('ytBlocos').value)||0;}
   (function(){
     var s=$('ytBlocos'), valor;
@@ -6693,8 +6718,10 @@ var Tubo = (function () {
 
     var limpo = LimparFala.processar(lido.falas, {
       ehProtegida: Pescaria.temTermoDePesca,
-      muletas: pro.muletas,
-      cta: pro.proCTA
+      muletas: op.perfil==='pesca'?pro.muletas:0,
+      cta: op.perfil==='pesca'&&pro.proCTA,
+      sobreposicao: op.perfil==='pesca'?true:'temporal',
+      fiel: op.perfil!=='pesca'
     });
     if (!limpo.paragrafos.length) throw new Error('Depois da limpeza não sobrou texto nenhum. Baixe o nível de limpeza no separador profissional.');
 
@@ -6714,13 +6741,13 @@ var Tubo = (function () {
       playlist: it.playlist || '', duracao: dur != null ? Tubo.hms(dur) : ''
     };
 
-    var op = {
+    var saidaOp = {
       marcarTempo: pro.proTempo, auditoria: pro.proAuditoria,
-      seccoes: pro.proSeccoes, frontMatter: pro.proFront
+      seccoes: op.perfil==='pesca'&&pro.proSeccoes, frontMatter: op.perfil==='pesca'&&pro.proFront
     };
     var ehTxt = op.formato === 'txt';
-    var md = ehTxt ? Tubo.texto(meta, limpo, tags, op, Pescaria)
-                   : Tubo.markdown(meta, limpo, tags, op, Pescaria);
+    var md = ehTxt ? Tubo.texto(meta, limpo, tags, saidaOp, Pescaria)
+                   : Tubo.markdown(meta, limpo, tags, saidaOp, Pescaria);
 
     return { md: md, meta: meta, tags: tags, relatorio: limpo.relatorio,
              ext: ehTxt ? '.txt' : '.md',
@@ -6751,7 +6778,7 @@ var Tubo = (function () {
     var achou = ['peixes', 'locais', 'tecnicas', 'iscas'].reduce(function (n, g) {
       return n + r.tags[g].length;
     }, 0);
-    if (!achou) {
+    if (op.perfil==='pesca'&&!achou) {
       var f = document.createElement('p'); f.className = 'flag';
       f.textContent = 'Nenhum termo de pesca reconhecido nesta transcrição. O arquivo sai com as '
         + 'secções vazias — confira se o vídeo é mesmo sobre pesca, ou junte o termo em falta ao '
@@ -6826,7 +6853,7 @@ var Tubo = (function () {
     var prontos = ytLote.filter(function (i) { return i.legenda.trim(); });
     if (!prontos.length || ytARodar) return;
 
-    var op={formato:formatoYT(),blocos:ytBlocosAtual(),pro:ajustesPro()}; ytLoteOp=op;
+    var op={formato:formatoYT(),blocos:ytBlocosAtual(),perfil:ytPerfilAtual(),pro:ajustesPro()}; ytLoteOp=op;
     prontos=prontos.map(function(it){return Object.assign({},it);});
     ytARodar = true;
     this.disabled = true;
