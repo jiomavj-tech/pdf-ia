@@ -160,6 +160,11 @@ function scanPDF(jpeg,mixed,copies=1,config={}){
    const demoTexto=await pd.locator('#demoPreview').textContent();
    assert.match(demoTexto,/DEMO OCR.*pode conter erros/);assert.match(demoTexto,/imagem fictícia de estudo/i);assert.match(demoTexto,/Reconhecimento local de texto/i);
    assert(requests.slice(inicioDemo).some(r=>r.url.includes('/ocr/')));
+   // Capture before download notifications, so the demo controls are
+   // visible rather than obscured by a transient toast.
+   await pd.waitForFunction(()=>document.querySelector('#avisos').children.length===0,undefined,{timeout:12000});
+   fs.mkdirSync(path.join(root,'artifacts-publicacao'),{recursive:true});
+   await pd.locator('#demoLocal').screenshot({path:path.join(root,'artifacts-publicacao','mobile-demo-ocr.png'),animations:'disabled'});
    const entradaDWait=pd.waitForEvent('download');await pd.locator('#demoEntrada').click();const entradaD=await entradaDWait;
    assert.equal(entradaD.suggestedFilename(),'demo-digitalizado.pdf');
    const bytesD=fs.readFileSync(await entradaD.path()),parsedD=await pd.evaluate(async a=>{
@@ -171,8 +176,7 @@ function scanPDF(jpeg,mixed,copies=1,config={}){
    assert.deepEqual(await snapshot(),antesDemo);assert(await pd.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1));
    await pd.addScriptTag({path:require.resolve('axe-core/axe.min.js')});
    assert.deepEqual(await pd.evaluate(async()=>{const a=await axe.run(document,{runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa']}});return a.violations.map(v=>v.id);}),[]);
-   fs.mkdirSync(path.join(root,'artifacts-publicacao'),{recursive:true});
-   await pd.locator('#demoLocal').screenshot({path:path.join(root,'artifacts-publicacao','mobile-demo-ocr.png'),animations:'disabled'});
+
 
    await pd.locator('#demoLimpar').click();assert(await pd.locator('#demoPreview').isHidden());assert.deepEqual(await snapshot(),antesDemo);
    const antesOfflineDemo=requests.length;await cd.setOffline(true);await pd.reload();
