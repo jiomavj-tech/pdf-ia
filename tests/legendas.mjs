@@ -198,3 +198,11 @@ for(const texto of ['A'.repeat(11999)+'😀'+ 'B'.repeat(11999)+'\r\nFINAL','A'.
 }
 assert.equal(corte('a'.repeat(2999)+'😀b',0,3000),2999);
 console.log('Prévia: limites exatos 3k/12k, pares surrogate e CRLF preservados, reconstrução integral.');
+
+// Exact byte lengths follow UTF-8, including CRLF, emoji, combining accents and replacement.
+const metricCtx=vm.createContext({});
+vm.runInContext(html.slice(html.indexOf('  function medirTexto('),html.indexOf('  function adicionarEstatistica(')),metricCtx);
+for(const texto of ['', 'Ação 😀\r\n', 'e\u0301', '漢字', 'a\uD800z', 'A\r\nB']){const m=metricCtx.medirTexto(texto);assert.equal(m.bytes,Buffer.byteLength(texto,'utf8'));assert.equal(m.chars,[...texto].length);}
+const cmp=(a,b)=>JSON.parse(JSON.stringify(metricCtx.compararQuantidade(a,b,'menor','maior','igual','incerto')));
+assert.deepEqual(cmp(100,60),{valor:'40%',rotulo:'menor'});assert.deepEqual(cmp(100,160),{valor:'60%',rotulo:'maior'});assert.deepEqual(cmp(100,100),{valor:'0%',rotulo:'igual'});assert.deepEqual(cmp(0,20),{valor:'—',rotulo:'incerto'});assert.deepEqual(cmp(1000,1001),{valor:'<1%',rotulo:'maior'});
+console.log('Métricas: UTF-8 exato em acentos/emoji/CRLF/Unicode inválido substituído, maior/menor/igual/indisponível e variação abaixo de 1%.');

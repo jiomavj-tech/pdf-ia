@@ -991,11 +991,11 @@
       <p id="diagLocalStatus" role="status">Verificação opcional, sem abrir documentos, sem enviar informações e sem fazer requisições de rede.</p>
       <ul id="diagLocalLista" hidden></ul>
       <p>O repetidor opcional só envia ao serviço escolhido o endereço YouTube confirmado e o idioma quando você pede Busca ou abre uma playlist pelo repetidor. Não envia seus PDFs, transcrições importadas ou resultados. Abrir links leva a outros sites. Preferências do app ficam no navegador; não coloque senhas ou chaves secretas no endereço do repetidor.</p>
-      <p>No .md, endereços e marcação do texto extraído ficam literais; somente links da fonte YouTube reconhecida são clicáveis. O .txt mantém o texto extraído. Compartilhar arquivo, quando disponível, abre o seletor do sistema apenas por clique; você escolhe o destino. O app não confirma entrega. Renderizadores externos podem interpretar Markdown de outras formas. A estimativa usa cerca de 4 caracteres por token; proteção de marcação literal pode deixar um bloco acima do alvo.</p>
+      <p>No .md, endereços e marcação do texto extraído ficam literais; somente links da fonte YouTube reconhecida são clicáveis. O .txt mantém o texto extraído. Compartilhar arquivo, quando disponível, abre o seletor do sistema apenas por clique; você escolhe o destino. O app não confirma entrega. Renderizadores externos podem interpretar Markdown de outras formas. O tamanho da saída é medido em bytes UTF-8. A estimativa de tokens usa cerca de 4 caracteres Unicode da saída por token, não a contagem de um modelo específico; proteção de marcação literal pode deixar um bloco acima do alvo.</p>
       <p>PDFs protegidos só são convertidos se a abertura por usuário e a permissão geral de extração estiverem confirmadas; OCR não contorna restrições. Só a árvore de páginas da referência cruzada atual é lida. Alguns casos de ocultação explícita, camadas opcionais, CropBox, recorte de texto (Tr 7) e extensão declarada fora de BBox de formulário levam à omissão da página com nota. <b>Não é um verificador de anonimização ou da aparência visível.</b> Use uma cópia autorizada com apenas o conteúdo visível incorporado e conferido quando houver material sigiloso ou ocultado. Confira a conversão no original.</p>
     </details>
     <p class="direitos">© 2026 Jeovani · Todos os direitos reservados. Usar é livre; copiar, redistribuir, hospedar ou vender exige autorização.
-      <span class="versao">versão <b id="versaoApp">82</b><span id="versaoEstado"></span></span></p>
+      <span class="versao">versão <b id="versaoApp">83</b><span id="versaoEstado"></span></span></p>
   </footer>
 
   <div class="avisos" id="avisos" role="status" aria-live="polite" aria-atomic="false"></div>
@@ -7130,6 +7130,24 @@ var Tubo = (function () {
     limpar.addEventListener('click',function(){zerar();est.textContent='Demonstração limpa. Seus outros dados continuam intactos.';pdfBtn.focus();});
   })();
 
+  // Conta pontos de código e bytes UTF-8 sem criar cópia do documento.
+  // Um surrogate isolado tem três bytes, como a substituição de TextEncoder/Blob.
+  function medirTexto(texto){
+    var bytes=0,chars=0;
+    for(var c of texto){var u=c.codePointAt(0);chars++;bytes+=u<=0x7f?1:u<=0x7ff?2:u<=0xffff?3:4;}
+    return {bytes:bytes,chars:chars};
+  }
+  function compararQuantidade(antes,depois,menor,maior,igual,indefinido){
+    if(!(antes>0))return {valor:'—',rotulo:indefinido};
+    if(antes===depois)return {valor:'0%',rotulo:igual};
+    var pct=Math.abs(depois-antes)/antes*100;
+    return {valor:(pct<1?'<1':String(Math.round(pct)))+'%',rotulo:depois<antes?menor:maior};
+  }
+  function adicionarEstatistica(pai,valor,rotulo,destaque){
+    var el=document.createElement('div');el.className='stat'+(destaque?' savings':'');
+    var b=document.createElement('b'),em=document.createElement('em');b.textContent=valor;em.textContent=rotulo;el.append(b,em);pai.appendChild(el);
+  }
+
   function fmtBytes(n){ return n<1024?n+' B':n<1048576?(n/1024).toFixed(0)+' KB':(n/1048576).toFixed(1)+' MB'; }
   function fmtNum(n){ return n.toLocaleString('pt-BR'); }
   function fmtTokens(t){ return t>=1000?(t/1000).toFixed(1).replace('.',',')+' mil':String(t); }
@@ -7481,9 +7499,9 @@ var Tubo = (function () {
     anexarBuscaLote(document.getElementById('buscaLotePDF'),batchResults,pdfLoteParcial,incompleta);
     selecaoPDF=montarSelecaoExportacao(document.getElementById('selecaoPDF'),batchResults,pdfLoteParcial,pdfLoteTotal,document.getElementById('btnZip'),document.getElementById('btnJoin'),pdfImportacaoLote);
     if(batchResults.length<2&&!(incompleta&&batchResults.length===1)){ bar.hidden=true; return; }
-    var chars=batchResults.reduce(function(n,r){return n+r.text.length;},0);
-    document.getElementById('batchCount').textContent=
-      (incompleta?'Importação incompleta · ':'')+(pdfLoteParcial?'Lote parcial · ':'')+batchResults.length+' ficheiros convertidos · '+fmtBytesShort(chars)+' de texto';
+    var bytes=batchResults.reduce(function(n,r){return n+r.bytes;},0),contagem=document.getElementById('batchCount');
+    contagem.textContent=(incompleta?'Importação incompleta · ':'')+(pdfLoteParcial?'Lote parcial · ':'')+batchResults.length+' arquivos convertidos · '+fmtBytesShort(bytes)+' de saída UTF-8';
+    contagem.title=bytes+' bytes UTF-8 nos resultados individuais (sem cabeçalhos do ZIP/conjunto).';
     bar.hidden=false;
   }
 
@@ -7867,7 +7885,7 @@ var Tubo = (function () {
     var gerado=build(res.pages,op),text=gerado.texto,mapaOrigem=gerado.intervalos;
     var semTexto=!text.trim()||!res.pages.some(function(p){return p.lines.some(function(l){return l.text.trim();});});
     var avisosLeitura=res.pages.filter(function(p){return p.falhas&&p.falhas.length;}).map(function(p){return "Página "+p.n+": "+Array.from(new Set(p.falhas)).join(" ");});
-    var caracteresExtraidos=semTexto?0:text.length,palavrasExtraidas=semTexto?0:text.trim().split(/\s+/).length;
+    var caracteresExtraidos=semTexto?0:medirTexto(text).chars,palavrasExtraidas=semTexto?0:text.trim().split(/\s+/).length;
     if(semTexto&&res.pages.some(function(p){return p.redacaoBloqueada;}))text='Nenhum texto disponível para exportação. Páginas com anotação de ocultação explícita foram omitidas; confira as notas.';
     else if(semTexto&&res.pages.some(function(p){return p.camadasBloqueada;}))text='Nenhum texto disponível para exportação. Páginas com camada opcional de visibilidade não confirmada foram omitidas; confira as notas.';
     else if(semTexto&&res.pages.some(function(p){return p.formRecorteBloqueado;}))text='Nenhum texto disponível para exportação. Páginas com extensão declarada de texto fora de BBox de formulário foram omitidas; confira as notas.';
@@ -7880,8 +7898,8 @@ var Tubo = (function () {
     var limpas=bordasRemovidas;          // build() acabou de o calcular
     var chars=caracteresExtraidos,
         words=palavrasExtraidas,
-        txtBytes=new Blob([text]).size,
-        saved=file.size>0?Math.max(0,Math.round((1-txtBytes/file.size)*100)):0,
+        medidaSaida=medirTexto(text),txtBytes=medidaSaida.bytes,
+        relTam=compararQuantidade(file.size,txtBytes,'menor que o PDF (bytes)','maior que o PDF (bytes)','mesmo tamanho (bytes)','comparação em bytes indisponível'),
         name=Nomes.arquivo(file.name.replace(/\.pdf$/i,'')+(origem.parcial?'-parcial':'')+(op.formato==='md'?'.md':'.txt'));
 
     var el=document.createElement('article'); el.className='card';
@@ -7889,7 +7907,8 @@ var Tubo = (function () {
     var h2=document.createElement('h2'); h2.className='fname'; h2.textContent=name;
     var meta=document.createElement('span'); meta.className='meta';
     var omitidas=res.pages.filter(function(p){return p.redacaoBloqueada||p.camadasBloqueada||p.recorteBloqueado||p.textoRecorteBloqueado;}).length;
-    meta.textContent=(res.pages.length-omitidas)+' de '+res.numPages+' página'+(res.numPages>1?'s':'')+(omitidas?' · '+omitidas+' omitida(s)':'')+' · '+fmtBytes(file.size);
+    meta.textContent=(res.pages.length-omitidas)+' de '+res.numPages+' página'+(res.numPages>1?'s':'')+(omitidas?' · '+omitidas+' omitida(s)':'')+' · entrada '+fmtBytes(file.size)+' · saída '+fmtBytesShort(txtBytes);
+    meta.title='Entrada: '+file.size+' bytes; saída UTF-8: '+txtBytes+' bytes.';
     head.appendChild(h2); head.appendChild(meta); el.appendChild(head);
     if(res.cancelado){
       var interrompido=document.createElement('p');interrompido.className='flag';
@@ -7951,10 +7970,10 @@ var Tubo = (function () {
     }
 
     var stats=document.createElement('div'); stats.className='stats';
-    stats.innerHTML='<div class="stat"><b>'+fmtNum(words)+'</b><em>palavras extraídas</em></div>'+
-      '<div class="stat"><b>'+fmtNum(chars)+'</b><em>caracteres</em></div>'+
-      '<div class="stat"><b>≈ '+fmtTokens(Math.round(chars/4))+'</b><em>tokens estimados</em></div>'+
-      '<div class="stat savings"><b>'+saved+'%</b><em>menor que o PDF</em></div>';
+    adicionarEstatistica(stats,fmtNum(words),'palavras extraídas',false);
+    adicionarEstatistica(stats,fmtNum(chars),'caracteres extraídos',false);
+    adicionarEstatistica(stats,'≈ '+fmtTokens(Math.round(medidaSaida.chars/4)),'tokens estimados da saída',false);
+    adicionarEstatistica(stats,relTam.valor,relTam.rotulo,true);
     el.appendChild(stats);
 
     var previa=previaResultado(el,name,text,'(vazio)','Ver o texto inteiro');
@@ -7996,7 +8015,7 @@ var Tubo = (function () {
     actions.appendChild(dl);actions.appendChild(cp);
     var partilha=!blocos&&botaoPartilhaArquivo(name,text,ext==='.md'?'text/markdown;charset=utf-8':'text/plain;charset=utf-8');
     if(partilha)actions.appendChild(partilha);el.appendChild(actions);
-    batchResults.push({name:name,text:text,parcial:origem.parcial,mapaOrigem:mapaOrigem,origemNome:file.origemZip||file.webkitRelativePath||file.name});
+    batchResults.push({name:name,text:text,bytes:txtBytes,parcial:origem.parcial,mapaOrigem:mapaOrigem,origemNome:file.origemZip||file.webkitRelativePath||file.name});
     return el;
   }
 
@@ -8328,12 +8347,12 @@ var Tubo = (function () {
       bytes=null; res=null;
 
       while(contados<batchResults.length){
-        somaTexto+=batchResults[contados].text.length; contados++;
+        somaTexto+=batchResults[contados].bytes; contados++;
       }
       if(!avisouMemoria && somaTexto>25000000){
         avisouMemoria=true;
         results.appendChild(errorCard('Aviso de memória',
-          'Já são mais de 25 milhões de caracteres guardados nesta aba. '+
+          'Já são mais de 25 milhões de bytes de saída UTF-8 nesta aba (o uso de memória pode ser maior). '+
           'Convém cancelar, baixar o .zip do que já saiu e depois continuar com o resto da pasta.'));
       }
       await new Promise(function(r){setTimeout(r,0);});
@@ -9526,7 +9545,7 @@ var Tubo = (function () {
     var gerado=ehTxt?Tubo.textoDetalhado(meta,limpo,tags,saidaOp,Pescaria)
                     :Tubo.markdownDetalhado(meta,limpo,tags,saidaOp,Pescaria);
 
-    return {md:gerado.texto,mapaTempo:gerado.intervalos,meta:meta,tags:tags,relatorio:limpo.relatorio,
+    return {md:gerado.texto,bytes:medirTexto(gerado.texto).bytes,mapaTempo:gerado.intervalos,meta:meta,tags:tags,relatorio:limpo.relatorio,
              ext: ehTxt ? '.txt' : '.md',
              nome: Tubo.nomeArquivo(meta, ehTxt ? '.txt' : '.md'), formato: lido.formato };
   }
@@ -9537,19 +9556,17 @@ var Tubo = (function () {
     var head = document.createElement('div'); head.className = 'card-head';
     var h2 = document.createElement('h2'); h2.className = 'fname'; h2.textContent = r.nome;
     var meta = document.createElement('span'); meta.className = 'meta';
-    meta.textContent = r.formato + (r.meta.duracao ? ' · ' + r.meta.duracao : '');
+    meta.textContent = r.formato + (r.meta.duracao ? ' · ' + r.meta.duracao : '')+' · saída '+fmtBytesShort(r.bytes);
+    meta.title='Saída UTF-8: '+r.bytes+' bytes.';
     head.appendChild(h2); head.appendChild(meta); el.appendChild(head);
 
     var rel = r.relatorio;
-    var chars = r.md.length;
     var stats = document.createElement('div'); stats.className = 'stats';
-    var cortado = rel.palavrasBrutas
-      ? Math.round((1 - rel.palavrasFinais / rel.palavrasBrutas) * 100) : 0;
-    stats.innerHTML =
-      '<div class="stat"><b>' + fmtNum(rel.palavrasFinais) + '</b><em>palavras limpas</em></div>' +
-      '<div class="stat"><b>' + fmtNum(rel.repetidas) + '</b><em>repetições da legenda</em></div>' +
-      '<div class="stat"><b>' + fmtNum(rel.ctaRemovidas.length + rel.muletas) + '</b><em>ruído retirado</em></div>' +
-      '<div class="stat savings"><b>' + cortado + '%</b><em>menor que a legenda</em></div>';
+    var relPalavras=compararQuantidade(rel.palavrasBrutas,rel.palavrasFinais,'menos palavras','mais palavras','mesma quantidade de palavras','comparação de palavras indisponível');
+    adicionarEstatistica(stats,fmtNum(rel.palavrasFinais),'palavras finais',false);
+    adicionarEstatistica(stats,fmtNum(rel.repetidas),'repetições da legenda',false);
+    adicionarEstatistica(stats,fmtNum(rel.ctaRemovidas.length+rel.muletas),'ruído retirado',false);
+    adicionarEstatistica(stats,relPalavras.valor,relPalavras.rotulo,true);
     el.appendChild(stats);
 
     var achou = ['peixes', 'locais', 'tecnicas', 'iscas'].reduce(function (n, g) {
@@ -9617,9 +9634,9 @@ var Tubo = (function () {
     anexarBuscaLote($('buscaLoteYT'),ytResultados,ytParcial);
     selecaoYT=montarSelecaoExportacao($('selecaoYT'),ytResultados,ytParcial,ytLoteTotal,$('ytZip'),$('ytJoin'));
     if (ytResultados.length < 2) { bar.hidden = true; return; }
-    var chars = ytResultados.reduce(function (n, r) { return n + r.text.length; }, 0);
-    $('ytBatchCount').textContent =
-      (ytParcial?'Lote parcial · ':'')+ytResultados.length + ' ficheiros convertidos · ' + fmtBytesShort(chars) + ' de texto';
+    var bytes=ytResultados.reduce(function(n,r){return n+r.bytes;},0),contagem=$('ytBatchCount');
+    contagem.textContent=(ytParcial?'Lote parcial · ':'')+ytResultados.length+' arquivos convertidos · '+fmtBytesShort(bytes)+' de saída UTF-8';
+    contagem.title=bytes+' bytes UTF-8 nos resultados individuais (sem cabeçalhos do ZIP/conjunto).';
     bar.hidden = false;
   }
 
@@ -9646,7 +9663,7 @@ var Tubo = (function () {
       try {
         var r = converterItem(it,op);
         ytResultsEl.appendChild(cartaoVideo(r,op));
-        ytResultados.push({ name: r.nome, text: r.md, mapaOrigem:r.mapaTempo,tipoOrigem:'tempo',origemNome:it.titulo||'' });
+        ytResultados.push({ name: r.nome, text: r.md, bytes:r.bytes, mapaOrigem:r.mapaTempo,tipoOrigem:'tempo',origemNome:it.titulo||'' });
       } catch (e) {
         ytResultsEl.appendChild(errorCard(it.titulo || it.url || 'Vídeo ' + (i + 1),
           (e && e.message) || 'erro desconhecido'));
