@@ -29,7 +29,7 @@ const permits=new Set(['/pdf-ia/','/pdf-ia/index.html','/pdf-ia/sw.js','/pdf-ia/
    const p=await c.newPage();let downloads=0;p.on('download',()=>downloads++);p.on('dialog',d=>d.type()==='beforeunload'?d.accept():d.dismiss());await p.goto(url+'/pdf-ia/');
    await p.evaluate(()=>navigator.serviceWorker.ready);
    await p.waitForFunction(()=>navigator.serviceWorker.controller!==null);
-   assert.equal(await p.locator('#versaoApp').textContent(),'79');
+   assert.equal(await p.locator('#versaoApp').textContent(),'80');
    assert.match(await p.locator('footer>p').first().textContent(),/não faz upload.*antes de fechar ou atualizar/);
    const disclosure=p.locator('#limitesPrivacidade>summary');assert((await disclosure.boundingBox()).height>=44);
    await disclosure.focus();await p.keyboard.press('Enter');
@@ -44,7 +44,7 @@ const permits=new Set(['/pdf-ia/','/pdf-ia/index.html','/pdf-ia/sw.js','/pdf-ia/
    d=await checkDiag();assert.match(d,/API de descompressão não disponível/);assert.match(d,/ZIP válido sem compactar/);assert.match(d,/APIs básicas do OCR indisponíveis/);assert.match(d,/Cache local: Não confirmado/);
    await p.evaluate(()=>{for(const [n,desc] of window.__caps){if(desc)Object.defineProperty(window,n,desc);else delete window[n];}window.__diagConsultas=[];caches.match=async (url,opts)=>{window.__diagConsultas.push([new URL(url).pathname,opts.cacheName]);return url.endsWith('index.html')?new Response('<html>versão errada</html>',{headers:{'content-type':'text/html'}}):url.endsWith('worker.min.js')?new Response('fixture'):undefined};});
    d=await checkDiag();assert.match(d,/não foram confirmados juntos/);assert.match(d,/1 de 6 recursos conhecidos/);
-   const calls=await p.evaluate(()=>window.__diagConsultas);assert.equal(calls.length,7);assert.deepEqual(calls[0],['/pdf-ia/index.html','pdf-ia-v79']);assert(calls.slice(1).every(([url,cache])=>url.startsWith('/pdf-ia/ocr/')&&cache==='pdf-ia-ocr-r1'));
+   const calls=await p.evaluate(()=>window.__diagConsultas);assert.equal(calls.length,7);assert.deepEqual(calls[0],['/pdf-ia/index.html','pdf-ia-v80']);assert(calls.slice(1).every(([url,cache])=>url.startsWith('/pdf-ia/ocr/')&&cache==='pdf-ia-ocr-r1'));
    await p.evaluate(()=>{caches.match=async()=>undefined;Object.defineProperty(navigator,'clipboard',{configurable:true,value:undefined});});
    d=await checkDiag();assert.match(d,/não foram confirmados juntos/);assert.match(d,/0 de 6 recursos/);assert.match(d,/API moderna de cópia não disponível/);
    await p.evaluate(()=>{caches.match=window.__cacheMatch;delete window.__diagConsultas;delete navigator.clipboard;window.__cachesDesc=Object.getOwnPropertyDescriptor(window,'caches');Object.defineProperty(window,'caches',{configurable:true,value:undefined});});
@@ -105,6 +105,18 @@ const permits=new Set(['/pdf-ia/','/pdf-ia/index.html','/pdf-ia/sw.js','/pdf-ia/
    assert.equal(await p.evaluate(()=>window.__shares[3].body),await p.locator('#ytResults pre').textContent());
    assert.equal(await p.evaluate(()=>window.__shares[3].tipo),'text/markdown;charset=utf-8');assert.match(await p.evaluate(()=>window.__shares[3].nome),/\.md$/);assert.equal(downloads,1);
    await p.evaluate(()=>{delete navigator.share;delete navigator.canShare;delete window.__shares;});
+   await p.locator('#ytCola').fill('Rascunho fictício a preservar.');
+   const antesDemo=await p.evaluate(()=>({pdf:document.querySelector('#results pre').textContent,yt:document.querySelector('#ytResults pre').textContent,fila:document.querySelector('#filaLista').textContent,lista:document.querySelector('#ytLista').textContent,cola:document.querySelector('#ytCola').value,local:{...localStorage}}));
+   await p.locator('#demoLocal summary').click();await p.locator('#demoFormato').selectOption('md');await p.locator('#demoPdf').click();
+   await p.waitForFunction(()=>document.querySelector('#demoEstado').textContent.includes('DEMO PDF'));
+   assert.match(await p.locator('#demoPreview').textContent(),/Caderno de estudo/);
+   assert(await p.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1));
+   const demoAxe=await p.evaluate(async()=>{const a=await axe.run(document,{runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa']}});return a.violations.map(v=>v.id);});assert.deepEqual(demoAxe,[]);
+   await p.locator('#demoLimpar').click();assert(await p.locator('#demoPreview').isHidden());
+   const depoisDemo=await p.evaluate(()=>({pdf:document.querySelector('#results pre').textContent,yt:document.querySelector('#ytResults pre').textContent,fila:document.querySelector('#filaLista').textContent,lista:document.querySelector('#ytLista').textContent,cola:document.querySelector('#ytCola').value,local:{...localStorage}}));
+   assert.deepEqual(depoisDemo,antesDemo);
+   await p.locator('#demoLocal summary').click();
+
 
    const snapshots=await p.evaluate(async()=>{
      const cacheNames=await caches.keys(),cached=[];
