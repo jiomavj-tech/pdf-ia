@@ -41,7 +41,7 @@ const root=path.resolve(__dirname,'..');
     await p.goto(url+'/pdf-ia/');await p.evaluate(()=>navigator.serviceWorker.ready);
     await p.waitForFunction(()=>navigator.serviceWorker.controller!==null);
     assert((await p.evaluate(()=>caches.keys())).includes('outro-app-v1'));
-    assert.equal(await p.locator('#versaoApp').textContent(),'90');
+    assert.equal(await p.locator('#versaoApp').textContent(),'91');
     const guard=()=>p.evaluate(()=>{const e=new Event('beforeunload',{cancelable:true});window.dispatchEvent(e);return e.defaultPrevented;});
     assert.equal(await guard(),false);assert(await p.locator('#sessaoLocalAviso').isHidden());
     await p.locator('#aba-yt').click();if(!(await p.locator('#ytCola').isVisible()))await p.locator('.yt-outras>summary').click();
@@ -70,7 +70,7 @@ const root=path.resolve(__dirname,'..');
     assert(await p.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1));
     await c.setOffline(true);await p.goto(url+'/pdf-ia/?offline=1');
     assert.equal(await p.evaluate(async()=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await (await fetch('ocr/worker.min.js')).arrayBuffer())),x=>x.toString(16).padStart(2,'0')).join('')),shaWorker);
-    assert.equal(await p.locator('#versaoApp').textContent(),'90');
+    assert.equal(await p.locator('#versaoApp').textContent(),'91');
     assert(await p.locator('#batch').isHidden());assert(await p.locator('#ytBatch').isHidden());
     // Offline after verified precache, isolated original demo PDF/VTT.
     await p.locator('#demoLocal summary').click();
@@ -1550,6 +1550,69 @@ const root=path.resolve(__dirname,'..');
     console.log('YT_ORIGEM_LOCAL',JSON.stringify({recusadasFonte:7,recusadaEntrada:1,extensaoIgnorada:1,limiteEntrada:1,limiteFonte:1,cancelFonte:1,snapshot:true,selecao:true,tresNotas:true,origemLimpaUmSemPacote:true,origemIncompletaUmComPacote:true,bytesPreservados:true}));
     await p.locator('#ytLimparLote').click();
 
+    // Large local JSON source: only a small original synthetic transcript
+    // is admitted; the large padding is not exported. Validate exact source
+    // bytes at the decoder and cancel before it sees a truncated source.
+    const jsonGrandeYT=Buffer.from(JSON.stringify({tipo:'lote',padding:'X'.repeat(9*1024*1024),videos:[
+      {titulo:'Grande sintético A',legenda:'Primeira legenda local do JSON fictício.'},
+      {titulo:'Grande sintético B',legenda:'Segunda legenda local do JSON fictício.'}
+    ]}));
+    const hashGrandeYT=require('node:crypto').createHash('sha256').update(jsonGrandeYT).digest('hex');
+    const pastaGrandeYT=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'pdf-ia-legenda-cooperativa-'));
+    const caminhosGrandeYT=['01-anterior.txt','02-grande.lote.json','03-posterior.txt'].map(n=>path.join(pastaGrandeYT,n));
+    fs.writeFileSync(caminhosGrandeYT[0],'Fonte anterior fictícia mantida.');
+    fs.writeFileSync(caminhosGrandeYT[1],jsonGrandeYT);fs.writeFileSync(caminhosGrandeYT[2],'Fonte posterior fictícia.');
+    try{
+      await p.evaluate(()=>{
+        const fatia=File.prototype.slice,original=LegendasEntrada.decodificar;
+        window.leituraLegenda={fatias:[],decodificadas:[],sha:null,parar:true};
+        File.prototype.slice=function(inicio,fim){if(this.name==='02-grande.lote.json')window.leituraLegenda.fatias.push([inicio,fim]);return fatia.call(this,inicio,fim);};
+        LegendasEntrada.decodificar=function(bytes){
+          window.leituraLegenda.decodificadas.push(bytes.length);
+          if(bytes.length>4*1024*1024)crypto.subtle.digest('SHA-256',bytes).then(d=>{
+            window.leituraLegenda.sha=Array.from(new Uint8Array(d),x=>x.toString(16).padStart(2,'0')).join('');
+          });
+          return original.call(this,bytes);
+        };
+        const el=document.querySelector('#ytProgressText'),obs=new MutationObserver(()=>{
+          if(window.leituraLegenda.parar&&el.textContent.includes('Lendo legenda 02-grande.lote.json · 4.0 MB /')){
+            window.leituraLegenda.canceladoEm=el.textContent;document.querySelector('#ytCancelar').click();
+          }
+        });obs.observe(el,{childList:true,characterData:true,subtree:true});
+        window.restaurarLeituraLegenda=()=>{File.prototype.slice=fatia;LegendasEntrada.decodificar=original;obs.disconnect();};
+      });
+      await p.locator('#ytFile').setInputFiles(caminhosGrandeYT);
+      await p.waitForFunction(()=>document.querySelector('#ytProgress').hidden&&document.querySelector('#ytResults').textContent.includes('Importação interrompida'));
+      const interrupcao=await p.evaluate(()=>window.leituraLegenda);
+      assert.match(interrupcao.canceladoEm,/Lendo legenda 02-grande.lote.json · 4.0 MB/);
+      assert.deepEqual(interrupcao.fatias,[[0,4*1024*1024]]);
+      assert.deepEqual(interrupcao.decodificadas,[Buffer.byteLength('Fonte anterior fictícia mantida.')]);assert.equal(interrupcao.sha,null);
+      assert.equal(await p.locator('#ytLista .yt-item').count(),1);assert.match(await p.locator('#ytLista .yt-item-tit').textContent(),/01 anterior/);
+      const origemGrande=await p.locator('#ytImportacaoAviso').textContent();
+      assert.match(origemGrande,/2 fonte\(s\) escolhida\(s\) não inspecionada/);
+      assert(!/entrada\(s\) de lote identificado|recusada/.test(origemGrande));
+      assert(!/Avisos ao importar legendas/.test(await p.locator('#ytResults').textContent()));
+      await p.locator('#ytConverter').click();await p.waitForFunction(()=>document.querySelector('#ytProgress').hidden&&!document.querySelector('#ytBatch').hidden);
+      const exportAnterior=await zipBytes('#ytZip');assert.equal(exportAnterior.length,2);assert.equal(exportAnterior[0][0],'LEIA-ME-importacao-incompleta.txt');
+      assert.match(exportAnterior[0][1],/2 fonte\(s\) escolhida\(s\) não inspecionada/);assert.match(exportAnterior[0][1],/não permite inferir quantas transcrições faltam/);
+      assert.match(exportAnterior[1][1],/Fonte anterior fictícia mantida/);
+      await p.locator('#ytLimparLote').click();assert(await p.locator('#ytImportacaoAviso').isHidden());
+      await p.evaluate(()=>{window.leituraLegenda.parar=false;window.leituraLegenda.fatias=[];window.leituraLegenda.decodificadas=[];});
+      await p.locator('#ytFile').setInputFiles(caminhosGrandeYT);
+      await p.waitForFunction(()=>document.querySelector('#ytProgress').hidden&&document.querySelectorAll('#ytLista .yt-item').length===4&&window.leituraLegenda.sha);
+      const inteira=await p.evaluate(()=>window.leituraLegenda);
+      assert.deepEqual(inteira.fatias,[[0,4*1024*1024],[4*1024*1024,8*1024*1024],[8*1024*1024,jsonGrandeYT.length]]);
+      assert.deepEqual(inteira.decodificadas,[Buffer.byteLength('Fonte anterior fictícia mantida.'),jsonGrandeYT.length,Buffer.byteLength('Fonte posterior fictícia.')]);
+      assert.equal(inteira.sha,hashGrandeYT);assert(await p.locator('#ytImportacaoAviso').isHidden());
+      const titulosGrande=await p.locator('#ytLista .yt-item-tit').allTextContents();assert.match(titulosGrande[0],/01 anterior/);assert.deepEqual(titulosGrande.slice(1,3),['Grande sintético A','Grande sintético B']);assert.match(titulosGrande[3],/03 posterior/);
+      await p.locator('#ytConverter').click();await p.waitForFunction(()=>document.querySelector('#ytProgress').hidden&&document.querySelectorAll('#ytResults pre').length===4);
+      const exportGrande=await zipBytes('#ytZip');assert.equal(exportGrande.length,4);
+      assert.deepEqual(exportGrande.map(x=>x[1]),await p.locator('#ytResults pre').allTextContents());assert(!JSON.stringify(exportGrande).includes('X'.repeat(20)));
+      assert.match(exportGrande[1][1],/Primeira legenda local do JSON fictício/);assert.match(exportGrande[2][1],/Segunda legenda local do JSON fictício/);
+      console.log('YT_LEITURA_COOPERATIVA',JSON.stringify({bytes:jsonGrandeYT.length,fatiasCompleta:3,fatiasCancelada:1,decoderCancelado:0,fontesPendentes:2,anteriorPreservada:1,shaPreservado:true,exportados:4}));
+    }finally{await p.evaluate(()=>window.restaurarLeituraLegenda());fs.rmSync(pastaGrandeYT,{recursive:true,force:true});}
+    await p.locator('#ytLimparLote').click();
+
     // Conversão: interromper antes do primeiro, após um e após dois resultados e conferir fila/ZIP.
     const diversos=JSON.stringify({tipo:'lote',videos:Array.from({length:20},(_,i)=>({legenda:'Transcrição local número '+i+'. Café e ação.',titulo:'Ensaio '+i}))});
     await p.locator('#ytFile').setInputFiles(arquivo('cancelar.lote.json',Buffer.from(diversos)));
@@ -1760,7 +1823,7 @@ const root=path.resolve(__dirname,'..');
     draft=p.locator('#ytLista textarea');await draft.fill(badDraft);await draft.press('Tab');
     assert.equal(await draft.inputValue(),badDraft);
     await p.evaluate(()=>{LegendasEntrada.admitir=window.__admitirOriginal;Legendas.ler=window.__lerOriginal;});
-    await p.reload();assert.equal(await p.locator('#versaoApp').textContent(),'90');
+    await p.reload();assert.equal(await p.locator('#versaoApp').textContent(),'91');
     assert.equal(await p.locator('#ytLista .yt-item').count(),0);assert.equal(await p.locator('#ytCola').inputValue(),'');
     assert(!JSON.stringify(await p.evaluate(()=>({...localStorage}))).includes('MARCADOR_INVALIDO'));
     console.log('Colagem local: limite/Unicode antes de parser, rascunho intacto em redraw, exclusão de conversão, correção, preflight preserva resultados e reload sem persistência.');
