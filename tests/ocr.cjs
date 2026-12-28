@@ -84,6 +84,47 @@ function scanPDF(jpeg,mixed,copies=1){
    await convert(mixed,'misto-ficticio.pdf');
    assert.match(await p.locator('#results').textContent(),/PROTOCOLO 123/);
    assert.match(await p.locator('#results').textContent(),/texto embutido preservado/);
+   // Imagens declaradas mas nunca pintadas e imagens cobertas não podem
+   // entrar no OCR. A última pintura visível prevalece mesmo com reuso.
+   const {paintedScanPDF}=require('./images-fixture.cjs');
+   const hiddenB64=await p.evaluate(()=>{
+     const canvas=document.createElement('canvas');canvas.width=1200;canvas.height=600;
+     const ctx=canvas.getContext('2d');ctx.fillStyle='white';ctx.fillRect(0,0,1200,600);
+     ctx.fillStyle='black';ctx.font='56px Arial';ctx.fillText('PALAVRA FICTICIA OCULTA',60,180);
+     ctx.fillText('NAO DEVE SER EXTRAIDA',60,290);
+     return canvas.toDataURL('image/jpeg',0.98).split(',')[1];
+   });
+   const escondida=Buffer.from(hiddenB64,'base64');
+   await p.waitForFunction(()=>document.querySelector('#progress').hidden);
+   await p.locator('#filaLimpar').click();await p.locator('input[name=fmt][value=txt]').check();
+   await convert(paintedScanPDF(jpeg,escondida,'ordered'),'ordem-visivel.pdf');
+   let visivel=await p.locator('#results article pre').textContent();
+   assert(!/FICTICIA OCULTA|NAO DEVE SER EXTRAIDA/i.test(visivel));
+   for(const modo of ['clip','formclip']){
+     await p.waitForFunction(()=>document.querySelector('#progress').hidden);
+     await p.locator('#filaLimpar').click();
+     await convert(paintedScanPDF(jpeg,escondida,modo),modo+'-visivel.pdf');
+     visivel=await p.locator('#results article pre').textContent();
+     assert(!/Material fictício sem dados pessoais/i.test(visivel),'linha fora do recorte não deve chegar ao OCR');
+   }
+   await p.waitForFunction(()=>document.querySelector('#progress').hidden);
+   await p.locator('#filaLimpar').click();
+   await p.locator('#file').setInputFiles({name:'imagem-coberta.pdf',mimeType:'application/pdf',buffer:paintedScanPDF(jpeg,escondida,'covered')});
+   await p.locator('#optOcr').check();await p.locator('#btnConverter').click();
+   await p.waitForFunction(()=>document.querySelector('#progress').hidden&&document.querySelector('#results pre'),null,{timeout:120000});
+   const cobertura=await p.locator('#results pre').textContent();
+   assert(!/FICTICIA OCULTA|NAO DEVE SER EXTRAIDA/i.test(cobertura));
+   assert.match(cobertura,/OCR sem resultado de texto/);
+   await p.locator('#filaLimpar').click();
+   await p.evaluate(()=>{window.ocrChamadasTeste=0;window.ocrOriginalTeste=OCR.reconhecer;OCR.reconhecer=(...args)=>{window.ocrChamadasTeste++;return window.ocrOriginalTeste(...args);};});
+   await p.locator('#file').setInputFiles({name:'vetor-incerto.pdf',mimeType:'application/pdf',buffer:paintedScanPDF(jpeg,escondida,'vector')});
+   await p.locator('#optOcr').check();await p.locator('#btnConverter').click();
+   await p.waitForFunction(()=>document.querySelector('#progress').hidden&&document.querySelector('#results pre'),null,{timeout:120000});
+   const incerto=await p.locator('#results pre').textContent();
+   assert.match(incerto,/pintura vetorial posterior pode ocultar/);
+   assert(!/FICTICIA OCULTA|NAO DEVE SER EXTRAIDA/i.test(incerto));
+   assert.equal(await p.evaluate(()=>window.ocrChamadasTeste),0,'OCR não pode ser chamado na composição incerta');
+   await p.evaluate(()=>{OCR.reconhecer=window.ocrOriginalTeste;delete window.ocrOriginalTeste;delete window.ocrChamadasTeste;});
    // Cancelamento após a primeira de duas páginas escaneadas: OCR incompleto
    // fica explícito no arquivo exportado, não apenas no aviso visual.
    await p.waitForFunction(()=>document.querySelector('#progress').hidden);

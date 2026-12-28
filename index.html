@@ -878,7 +878,7 @@
     <p>O leitor de PDF e o de legendas estão embutidos neste arquivo: PDFs e transcrições coladas nunca saem do seu computador, e tudo funciona em modo avião. Há duas exceções, ambas opcionais e ambas desligadas de origem: o repetidor do separador profissional, e o leitor de páginas escaneadas, que da primeira vez baixa ~5&nbsp;MB deste mesmo site. Nem um nem outro envia o que você abriu — e enquanto não os ligar, não há requisição de rede nenhuma.</p>
     <p>A estimativa de tokens usa a média de ~4 caracteres por token, para comparar tamanhos. PDFs escaneados não têm texto embutido: para esses, ligue «Ler páginas escaneadas» nas opções.</p>
     <p class="direitos">© 2026 Jeovani · Todos os direitos reservados. Usar é livre; copiar, redistribuir, hospedar ou vender exige autorização.
-      <span class="versao">versão <b id="versaoApp">36</b><span id="versaoEstado"></span></span></p>
+      <span class="versao">versão <b id="versaoApp">37</b><span id="versaoEstado"></span></span></p>
   </footer>
 
   <div class="avisos" id="avisos" role="status" aria-live="polite" aria-atomic="false"></div>
@@ -1565,91 +1565,121 @@ var PDFText = (function () {
   /* Percorre /Resources /XObject à procura das imagens desenhadas na página.
      Entra também em XObjects de formulário, porque há geradores que embrulham
      o digitalizado num formulário em vez de o desenhar direto. */
-  Doc.prototype.pageImages = async function (pg, limite) {
-    var self = this, achadas = [];
-
-    /* Uma imagem desenhada duas vezes conta duas vezes, porque ocupa dois
-       sítios da folha; mas o mesmo XObject visto pelo mesmo caminho não se
-       repete. A chave junta objeto e matriz. */
-    var vistos = {};
-
-    async function varrer(resDict, conteudo, baseCtm, profundidade) {
-      if (!resDict || profundidade > 6 || achadas.length >= limite) return;
-      var xo = self.get(resDict, "XObject");
-      if (!isDict(xo)) return;
-      var onde = conteudo ? scanPlacements(conteudo) : {};
-
-      for (var nome in xo.__d) {
-        if (achadas.length >= limite) return;
-        var ref = xo.__d[nome];
-        var chave = isRef(ref) ? String(ref.__r) : null;
-        var alvo = self.resolve(ref);
-        if (!isDict(alvo)) continue;
-        var sub = self.get(alvo.__d, "Subtype");
-
-        // Matrizes com que este XObject foi desenhado, já no espaço da página.
-        var matrizes = (onde[nome] || []).map(function (m) { return mul(m, baseCtm); });
-
-        if (isName(sub, "Image")) {
-          var rec = chave ? self.objs[chave] : null;
-          if (!rec) continue;
-          var largura = num(self.get(alvo.__d, "Width"), 0);
-          var altura = num(self.get(alvo.__d, "Height"), 0);
-          if (largura < 2 || altura < 2) continue;      // ícone ou espaçador
-          /* Sem `Do` no fluxo — recurso declarado e não usado, ou fluxo que não
-             conseguimos ler — fica sem matriz, e a composição trata disso. */
-          var lista = matrizes.length ? matrizes : [null];
-          for (var q = 0; q < lista.length && achadas.length < limite; q++) {
-            var k = chave + "|" + (lista[q] ? lista[q].join(",") : "-");
-            if (vistos[k]) continue;
-            vistos[k] = 1;
-            achadas.push({ rec: rec, dict: alvo.__d, width: largura, height: altura, ctm: lista[q] });
-          }
-        } else if (isName(sub, "Form")) {
-          var fres = self.resolve(self.get(alvo.__d, "Resources"));
-          if (!isDict(fres)) continue;
-          var fconteudo = null;
-          if (chave && self.objs[chave]) {
-            var bytes = await self.stream(self.objs[chave]);
-            if (bytes) fconteudo = toLatin1(bytes);
-          }
-          /* O formulário tem a sua própria /Matrix, aplicada antes da matriz
-             com que foi invocado. */
-          var fm = self.resolve(self.get(alvo.__d, "Matrix"));
-          var mForm = (Array.isArray(fm) && fm.length === 6)
-            ? fm.map(function (v) { return num(self.resolve(v), 0); })
-            : [1, 0, 0, 1, 0, 0];
-          var invocacoes = matrizes.length ? matrizes : [baseCtm];
-          for (var i = 0; i < invocacoes.length && achadas.length < limite; i++) {
-            await varrer(fres.__d, fconteudo, mul(mForm, invocacoes[i]), profundidade + 1);
-          }
+  Doc.prototype.pageImages=async function(pg,limite,medida){
+    var self=this,achadas=[],falhas=new Set(),ativos=new Set(),forms=0,bytes=0,events=0,bloqueado=false;
+    var bounds=[medida.x0,medida.y0,medida.x0+medida.width,medida.y0+medida.height];
+    function falha(t){falhas.add(t);bloqueado=true;}
+    function numaPagina(poly,clips){
+      if(!poly.every(function(p){return p.every(isFinite);})){falha('OCR não aplicado: geometria de imagem inválida.');return false;}
+      var bb=caixaPoligono(poly);
+      return caixasCruzam(bb,bounds)&&clips.every(function(c){return caixasCruzam(bb,caixaPoligono(c));});
+    }
+    async function varrer(resDict,conteudo,estado,depth){
+      if(bloqueado)return;
+      var scan=scanPlacements(conteudo,self,resDict,estado);
+      if(scan.erro){falha(scan.erro);return;}
+      events+=scan.eventos.length;if(events>32768){falha('OCR não aplicado: limite total de eventos gráficos por página.');return;}
+      var xo=resDict?self.get(resDict,"XObject"):null;
+      for(var i=0;i<scan.eventos.length&&!bloqueado;i++){
+        var e=scan.eventos[i];
+        if(e.tipo==="pintura"){
+          // Não renderizamos vetores. Uma pintura posterior pode ocultar a
+          // imagem: não reconhecer o bitmap por baixo como se fosse visível.
+          if(achadas.length&&(!e.caixa||achadas.some(function(im){return caixasCruzam(im.caixa,e.caixa);})))
+            falha("OCR não aplicado: pintura vetorial posterior pode ocultar uma imagem.");
+          continue;
         }
+        if(e.inseguro){falha("OCR não aplicado: visibilidade/recorte/transparência não pôde ser confirmada.");break;}
+        var ref=isDict(xo)?xo.__d[e.nome]:null,alvo=self.resolve(ref);
+        if(!isDict(alvo)){falha("OCR não aplicado: XObject invocado não localizado.");break;}
+        var sub=self.get(alvo.__d,"Subtype"),rec=isRef(ref)?self.objs[String(ref.__r)]:null;
+        if(!rec){falha("OCR não aplicado: fluxo de XObject invocado ausente.");break;}
+        if(alvo.__d.OC!==undefined){falha("OCR não aplicado: camada opcional de XObject sem visibilidade confirmada.");break;}
+        if(isName(sub,"Image")){
+          if(e.invisivel)continue;
+          var w=num(self.get(alvo.__d,"Width"),0),h=num(self.get(alvo.__d,"Height"),0);
+          if(!Number.isSafeInteger(w)||!Number.isSafeInteger(h)||w<1||h<1){falha("OCR não aplicado: dimensões de imagem inválidas.");break;}
+          var poly=retanguloTransformado([0,0,1,1],e.ctm);
+          if(!numaPagina(poly,e.clips)||Math.abs(e.ctm[0]*e.ctm[3]-e.ctm[1]*e.ctm[2])<1e-10)continue;
+          if(self.get(alvo.__d,"ImageMask")===true||alvo.__d.Mask!==undefined||
+              (alvo.__d.SMask!==undefined&&!isName(self.get(alvo.__d,"SMask"),"None"))||
+              num(self.get(alvo.__d,"SMaskInData"),0)>0){
+            falha("OCR não aplicado: máscara/transparência de imagem não renderizada com segurança.");break;
+          }
+          if(achadas.length>=limite){falha("OCR não aplicado: limite de "+limite+" imagens invocadas por página atingido.");break;}
+          achadas.push({rec:rec,dict:alvo.__d,width:w,height:h,ctm:e.ctm,clips:e.clips,caixa:caixaPoligono(poly)});
+        }else if(isName(sub,"Form")){
+          if(depth>=12){falha("OCR não aplicado: limite de profundidade de 12 formulários atingido.");break;}
+          if(ativos.has(rec)){falha("OCR não aplicado: ciclo de formulário invocado.");break;}
+          if(++forms>2048){falha("OCR não aplicado: limite de 2048 formulários invocados por página atingido.");break;}
+          var fm=self.get(alvo.__d,"Matrix"),mForm=[1,0,0,1,0,0];
+          if(fm!==undefined){
+            if(!Array.isArray(fm)||fm.length!==6){falha("OCR não aplicado: matriz de formulário inválida.");break;}
+            mForm=fm.map(function(v){return self.resolve(v);});
+            if(!matrizValida(mForm)){falha("OCR não aplicado: matriz de formulário inválida.");break;}
+          }
+          var ctm=mul(mForm,e.ctm);
+          if(!matrizValida(ctm)){falha("OCR não aplicado: transformação de formulário inválida.");break;}
+          var bb=self.get(alvo.__d,"BBox");
+          bb=Array.isArray(bb)?bb.map(function(x){return self.resolve(x);}):null;
+          if(!retanguloValido(bb)){falha("OCR não aplicado: limite visível (BBox) de formulário inválido.");break;}
+          var clipForm=retanguloTransformado(bb,ctm);
+          if(!numaPagina(clipForm,e.clips))continue;
+          var group=self.get(alvo.__d,"Group");
+          if(isDict(group)&&isName(self.get(group.__d,"S"),"Transparency")){
+            falha("OCR não aplicado: grupo de transparência de formulário não renderizado.");break;
+          }
+          var fres=alvo.__d.Resources===undefined?null:self.get(alvo.__d,"Resources");
+          if(alvo.__d.Resources!==undefined&&!isDict(fres)){falha("OCR não aplicado: recursos de formulário inválidos.");break;}
+          var dados=await self.stream(rec);
+          if(!dados){falha("OCR não aplicado: fluxo de formulário invocado ilegível.");break;}
+          if(bytes+dados.length>32*1024*1024){rec.__data=null;falha("OCR não aplicado: limite de 32 MB de fluxos de formulário por página atingido.");break;}
+          bytes+=dados.length;
+          ativos.add(rec);
+          try{await varrer(isDict(fres)?fres.__d:resDict,toLatin1(dados),{
+            ctm:ctm,clips:e.clips.concat([clipForm]),ca:e.ca,CA:e.CA,inseguro:false
+          },depth+1);}finally{ativos.delete(rec);}
+        }else{falha("OCR não aplicado: XObject invocado de subtipo não suportado.");break;}
       }
     }
-
-    var res = this.resolve(pg.dict.Resources !== undefined ? pg.dict.Resources : pg.inh.Resources);
-    if (isDict(res)) await varrer(res.__d, await this.pageContent(pg), [1, 0, 0, 1, 0, 0], 0);
-    return achadas;
+    var res=this.resolve(pg.dict.Resources!==undefined?pg.dict.Resources:pg.inh.Resources);
+    var fonte=await this.pageContent(pg);
+    if(fonte.erro)falha(fonte.erro);
+    else await varrer(isDict(res)?res.__d:null,fonte.texto,{ctm:[1,0,0,1,0,0],clips:[],ca:1,CA:1,inseguro:false},0);
+    var ann=self.get(pg.dict,"Annots");
+    if(achadas.length&&Array.isArray(ann))for(var ai=0;ai<ann.length;ai++){
+      var ad=self.resolve(ann[ai]);
+      if(!isDict(ad))continue;
+      var at=self.get(ad.__d,"Subtype");
+      if(isName(at,"Redact")||ad.__d.AP!==undefined){
+        falha("OCR não aplicado: anotação/tarja de aparência não renderizada pode ocultar imagem.");break;
+      }
+    }
+    return {achadas:bloqueado?[]:achadas,falhas:Array.from(falhas),bloqueado:bloqueado};
   };
 
-  // O fluxo de conteúdo da página, já junto e descomprimido.
-  Doc.prototype.pageContent = async function (pg) {
-    var contents = this.get(pg.dict, "Contents"), recs = [];
-    if (Array.isArray(contents)) {
-      for (var i = 0; i < contents.length; i++) {
-        var r = isRef(contents[i]) ? this.objs[String(contents[i].__r)] : null;
-        if (r) recs.push(r);
+  // Só fluxo integralmente legível prova a ordem e presença dos Do.
+  Doc.prototype.pageContent=async function(pg){
+    var contents=this.get(pg.dict,"Contents"),recs=[];
+    if(Array.isArray(contents)){
+      for(var i=0;i<contents.length;i++){
+        var r=isRef(contents[i])?this.objs[String(contents[i].__r)]:null;
+        if(!r)return {erro:"OCR não aplicado: referência de conteúdo da página ausente."};
+        recs.push(r);
       }
-    } else if (pg.dict.Contents !== undefined && isRef(pg.dict.Contents)) {
-      var rr = this.objs[String(pg.dict.Contents.__r)];
-      if (rr) recs.push(rr);
+    }else if(pg.dict.Contents!==undefined){
+      var rr=isRef(pg.dict.Contents)?this.objs[String(pg.dict.Contents.__r)]:null;
+      if(!rr)return {erro:"OCR não aplicado: fluxo de conteúdo da página ausente."};
+      recs.push(rr);
     }
-    var buf = "";
-    for (var q = 0; q < recs.length; q++) {
-      var data = await this.stream(recs[q]);
-      if (data) buf += toLatin1(data) + "\n";
+    var buf="";
+    for(var q=0;q<recs.length;q++){
+      var data=await this.stream(recs[q]);
+      if(!data)return {erro:"OCR não aplicado: fluxo de conteúdo da página ilegível."};
+      if(buf.length+data.length>32*1024*1024)return {erro:"OCR não aplicado: limite de conteúdo da página de 32 MB atingido."};
+      buf+=toLatin1(data)+"\n";
     }
-    return buf;
+    return {texto:buf};
   };
 
   // Expande objetos guardados dentro de /ObjStm (PDF 1.5+)
@@ -1695,7 +1725,9 @@ var PDFText = (function () {
       if (!d) return;
       var inh = {
         Resources: d.Resources !== undefined ? d.Resources : inherited.Resources,
-        MediaBox: d.MediaBox !== undefined ? d.MediaBox : inherited.MediaBox
+        MediaBox: d.MediaBox !== undefined ? d.MediaBox : inherited.MediaBox,
+        CropBox:d.CropBox!==undefined?d.CropBox:inherited.CropBox,
+        Rotate:d.Rotate!==undefined?d.Rotate:inherited.Rotate
       };
       var type = self.get(d, "Type");
       var kids = self.get(d, "Kids");
@@ -2123,42 +2155,98 @@ var PDFText = (function () {
      Um `Do` desenha a imagem no quadrado unitário transformado pela matriz.
      Devolve, por nome de XObject, a lista de matrizes com que foi invocado —
      lista porque a mesma imagem pode ser desenhada mais do que uma vez. */
-  function scanPlacements(content) {
-    var lex = new Lexer(content, 0);
-    var ctm = [1, 0, 0, 1, 0, 0], pilha = [], stack = [];
-    var onde = {}, guarda = 0;
+  function matrizValida(m){return Array.isArray(m)&&m.length===6&&m.every(function(v){return typeof v==="number"&&isFinite(v);});}
+  function retanguloValido(r){return Array.isArray(r)&&r.length===4&&r.every(function(v){return typeof v==="number"&&isFinite(v);});}
+  function retanguloTransformado(r,m){
+    return [[r[0],r[1]],[r[2],r[1]],[r[2],r[3]],[r[0],r[3]]].map(function(p){
+      return [p[0]*m[0]+p[1]*m[2]+m[4],p[0]*m[1]+p[1]*m[3]+m[5]];
+    });
+  }
+  function caixaPoligono(p){
+    var xs=p.map(function(v){return v[0];}),ys=p.map(function(v){return v[1];});
+    return [Math.min.apply(null,xs),Math.min.apply(null,ys),Math.max.apply(null,xs),Math.max.apply(null,ys)];
+  }
+  function caixasCruzam(a,b){return a[0]<b[2]&&a[2]>b[0]&&a[1]<b[3]&&a[3]>b[1];}
 
-    while (lex.p < content.length && guarda++ < 400000) {
-      lex.skip();
-      if (lex.p >= content.length) break;
-      var c = content[lex.p];
-      if (c === "/" || c === "(" || c === "[" || c === "<") {
-        try { stack.push(lex.object()); } catch (e) { break; }
-        if (stack.length > 32) stack.shift();
-        continue;
+  // Retorna eventos na ordem real do conteúdo, nunca recursos só declarados.
+  // Recortes retangulares são reproduzidos. Visibilidade incerta não é OCR.
+  function scanPlacements(content,doc,resDict,initial){
+    var lex=new Lexer(content,0),pilha=[],stack=[],eventos=[],guard=0;
+    var state={ctm:initial.ctm.slice(),clips:initial.clips.slice(),ca:initial.ca,CA:initial.CA,inseguro:initial.inseguro};
+    var path=[],pathInseguro=false,clipPendente=false,marcados=[];
+    function estado(){return {ctm:state.ctm.slice(),clips:state.clips.slice(),ca:state.ca,CA:state.CA,inseguro:state.inseguro};}
+    function erro(t){return {eventos:[],erro:"OCR não aplicado: "+t};}
+    function camada(){return marcados.some(function(v){return v;});}
+    function fimPath(){
+      if(clipPendente){
+        if(path.length===1&&!pathInseguro&&state.clips.length<128)state.clips.push(path[0]);
+        else state.inseguro=true;
       }
-      var t = lex.token();
-      if (t === null) break;
-      if (/^[+-]?[\d.]+(?:[eE][+-]?\d+)?$/.test(t)) {
-        stack.push(parseFloat(t));
-        if (stack.length > 32) stack.shift();
-        continue;
-      }
-      if (t === "<<") { lex.p -= 2; try { stack.push(lex.object()); } catch (e) { break; } continue; }
-
-      if (t === "q") pilha.push(ctm.slice());
-      else if (t === "Q") { if (pilha.length) ctm = pilha.pop(); }
-      else if (t === "cm") { if (stack.length >= 6) ctm = mul(stack.slice(-6), ctm); }
-      else if (t === "Do") {
-        var nome = stack[stack.length - 1];
-        if (isName(nome)) {
-          if (!onde[nome.__n]) onde[nome.__n] = [];
-          onde[nome.__n].push(ctm.slice());
-        }
-      }
-      stack.length = 0;
+      path=[];pathInseguro=false;clipPendente=false;
     }
-    return onde;
+    while(lex.p<content.length){
+      if(guard++>=4000000)return erro("limite de instruções gráficas atingido.");
+      lex.skip();if(lex.p>=content.length)break;
+      var c=content[lex.p],t;
+      if(c==="/"||c==="("||c==="["||c==="<"){
+        try{stack.push(lex.object());}catch(e){return erro("conteúdo gráfico ilegível.");}
+        if(stack.length>64)stack.shift();continue;
+      }
+      t=lex.token();if(t===null)break;
+      if(/^[+-]?[\d.]+(?:[eE][+-]?\d+)?$/.test(t)){stack.push(parseFloat(t));if(stack.length>64)stack.shift();continue;}
+      if(t==="<<"){lex.p-=2;try{stack.push(lex.object());}catch(e){return erro("conteúdo gráfico ilegível.");}continue;}
+      if(t==="BI")return erro("imagem inline não renderizada com segurança.");
+      if(t==="q"){
+        if(pilha.length>=1024)return erro("limite de estados gráficos atingido.");
+        pilha.push(estado());
+      }else if(t==="Q"){
+        if(!pilha.length)return erro("estado gráfico Q sem q correspondente.");
+        state=pilha.pop();
+      }else if(t==="cm"){
+        var m=stack.slice(-6);if(!matrizValida(m))return erro("matriz de imagem inválida.");
+        state.ctm=mul(m,state.ctm);if(!matrizValida(state.ctm))return erro("transformação inválida.");
+      }else if(t==="gs"){
+        var states=resDict?doc.get(resDict,"ExtGState"):null,n=stack[stack.length-1],g=isName(n)&&isDict(states)?doc.resolve(states.__d[n.__n]):null;
+        if(!isDict(g))state.inseguro=true;
+        else{
+          var ca=doc.get(g.__d,"ca"),CA=doc.get(g.__d,"CA"),bm=doc.get(g.__d,"BM"),sm=doc.get(g.__d,"SMask");
+          if(ca!==undefined){if(typeof ca==="number"&&ca>=0&&ca<=1)state.ca=ca;else state.inseguro=true;}
+          if(CA!==undefined){if(typeof CA==="number"&&CA>=0&&CA<=1)state.CA=CA;else state.inseguro=true;}
+          if(bm!==undefined&&!isName(bm,"Normal")&&!isName(bm,"Compatible"))state.inseguro=true;
+          if(sm!==undefined&&!isName(sm,"None"))state.inseguro=true;
+        }
+      }else if(t==="Tr"&&num(stack[stack.length-1],0)>=4){state.inseguro=true;}
+      else if(t==="BMC"||t==="BDC"){
+        var tag=stack[stack.length-(t==="BDC"?2:1)];
+        marcados.push(isName(tag,"OC"));
+      }else if(t==="EMC"){if(marcados.length)marcados.pop();else state.inseguro=true;}
+      else if(t==="re"){
+        var r=stack.slice(-4);
+        if(!retanguloValido(r))pathInseguro=true;
+        else if(path.length<128)path.push(retanguloTransformado([r[0],r[1],r[0]+r[2],r[1]+r[3]],state.ctm));else pathInseguro=true;
+      }else if(/^(m|l|c|v|y|h)$/.test(t))pathInseguro=true;
+      else if(t==="W"||t==="W*")clipPendente=true;
+      else if(/^(S|s|f|F|f\*|B|B\*|b|b\*|sh|n)$/.test(t)){
+        if(t!=="n"){
+          var fillOnly=/^(f|F|f\*)$/.test(t),strokeOnly=/^(S|s)$/.test(t);
+          if(!(fillOnly&&state.ca===0)&&!(strokeOnly&&state.CA===0)&&!(state.ca===0&&state.CA===0)){
+            var caixa=fillOnly&&path.length===1&&!pathInseguro&&!state.inseguro&&!camada()?caixaPoligono(path[0]):null;
+            eventos.push({tipo:"pintura",caixa:caixa});
+          }
+        }
+        fimPath();
+      }else if(t==="Do"){
+        var nome=stack[stack.length-1];
+        if(!isName(nome))return erro("invocação XObject inválida.");
+        eventos.push({tipo:"do",nome:nome.__n,ctm:state.ctm.slice(),clips:state.clips.slice(),ca:state.ca,CA:state.CA,
+          invisivel:state.ca===0&&!state.inseguro&&!camada(),
+          inseguro:state.inseguro||camada()||(state.ca!==0&&state.ca!==1)});
+      }
+      if(eventos.length>8192)return erro("limite de eventos gráficos atingido.");
+      stack.length=0;
+    }
+    if(clipPendente||marcados.length||pilha.length)return erro("fluxo gráfico incompleto.");
+    return {eventos:eventos};
   }
 
   async function fontesDeRecursos(doc,dict,cache){
@@ -2593,18 +2681,20 @@ var PDFText = (function () {
     await doc.expandObjStreams();
     var pages = doc.pageList();
 
-    function medida(pg) {
-      var mb = doc.resolve(pg.dict.MediaBox !== undefined ? pg.dict.MediaBox : pg.inh.MediaBox);
-      var caixa = [0, 0, 612, 792];
-      if (Array.isArray(mb) && mb.length === 4) {
-        var v = mb.map(function (x) { return num(doc.resolve(x), 0); });
-        caixa = [Math.min(v[0], v[2]), Math.min(v[1], v[3]),
-                 Math.max(v[0], v[2]), Math.max(v[1], v[3])];
+    function medida(pg){
+      var mb=doc.resolve(pg.dict.MediaBox!==undefined?pg.dict.MediaBox:pg.inh.MediaBox),caixa=[0,0,612,792];
+      function normalizar(r){
+        r=Array.isArray(r)?r.map(function(x){return doc.resolve(x);}):null;
+        return retanguloValido(r)?[Math.min(r[0],r[2]),Math.min(r[1],r[3]),Math.max(r[0],r[2]),Math.max(r[1],r[3])]:null;
       }
-      var giro = num(doc.get(pg.dict, "Rotate"), 0);
-      if (!isFinite(giro)) giro = 0;
-      giro = ((Math.round(giro / 90) * 90) % 360 + 360) % 360;
-      return { width: caixa[2] - caixa[0], height: caixa[3] - caixa[1], rotate: giro };
+      var media=normalizar(mb);if(!media)return {erro:'MediaBox não confirmado.'};caixa=media;
+      var rawCrop=doc.resolve(pg.dict.CropBox!==undefined?pg.dict.CropBox:pg.inh.CropBox),crop=normalizar(rawCrop);
+      if(rawCrop!==undefined&&!crop)return {erro:'CropBox inválido.'};
+      if(crop)caixa=[Math.max(caixa[0],crop[0]),Math.max(caixa[1],crop[1]),Math.min(caixa[2],crop[2]),Math.min(caixa[3],crop[3])];
+      var rawGiro=doc.resolve(pg.dict.Rotate!==undefined?pg.dict.Rotate:pg.inh.Rotate),giro=rawGiro===undefined?0:rawGiro;
+      if(typeof giro!=='number'||!isFinite(giro)||giro%90!==0)return {erro:'Rotação da página inválida.'};
+      giro=((giro%360)+360)%360;
+      return {x0:caixa[0],y0:caixa[1],width:caixa[2]-caixa[0],height:caixa[3]-caixa[1],rotate:giro};
     }
 
     return {
@@ -2614,16 +2704,22 @@ var PDFText = (function () {
         var pg = pages[n - 1];
         if (!pg) return null;
         var m = medida(pg);
-        var achadas = await doc.pageImages(pg, 64);
-        var imagens = [];
+        if(m.erro||!(m.width>0&&m.height>0))return {n:n,images:[],ocrBloqueado:true,avisos:["OCR não aplicado: "+(m.erro||"área visível da página inválida.")]};
+        var achado=await doc.pageImages(pg,64,m),achadas=achado.achadas;
+        var imagens=[],totalBytes=0,totalPixels=0;
+        if(achado.bloqueado)return {n:n,images:[],ocrBloqueado:true,avisos:achado.falhas};
         for (var i = 0; i < achadas.length; i++) {
           var a = achadas[i];
-          var s = await doc.imageStream(a.rec);
-          if (!s) continue;
+          totalPixels+=a.width*a.height;
+          if(totalPixels>64*1024*1024)return {n:n,images:[],ocrBloqueado:true,avisos:["OCR não aplicado: limite de 64 Mi pixels de imagens invocadas por página."]};
+          var s=await doc.imageStream(a.rec);
+          if(!s)return {n:n,images:[],ocrBloqueado:true,avisos:["OCR não aplicado: imagem invocada ilegível; pode ocultar outras imagens."]};
+          totalBytes+=s.data.length;
+          if(totalBytes>128*1024*1024)return {n:n,images:[],ocrBloqueado:true,avisos:["OCR não aplicado: limite de 128 MB de dados de imagens por página."]};
           imagens.push({
             data: s.data, kind: s.kind, parms: s.parms || null,
             width: a.width, height: a.height,
-            ctm: a.ctm,                           // onde e com que tamanho vai na folha
+            ctm:a.ctm,clips:a.clips,
             bpc: num(doc.get(a.dict, "BitsPerComponent"), 8),
             mask: doc.get(a.dict, "ImageMask") === true,
             space: nomeDoEspaco(doc, doc.get(a.dict, "ColorSpace")),
@@ -2633,7 +2729,7 @@ var PDFText = (function () {
         }
         /* Sem ordenar: a ordem é a de desenho, e quem compõe a folha pinta por
            cima pela mesma ordem que o PDF manda. */
-        return { n: n, width: m.width, height: m.height, rotate: m.rotate, images: imagens };
+        return {n:n,x0:m.x0,y0:m.y0,width:m.width,height:m.height,rotate:m.rotate,images:imagens,avisos:achado.falhas};
       }
     };
   }
@@ -3448,6 +3544,7 @@ var OCR = (function () {
 
     if (bpc === 1) {
       var porLinha = Math.ceil(L / 8);
+      if(d.length<porLinha*A)throw new Error('Imagem de 1 bit truncada.');
       for (var y = 0; y < A; y++) for (var x = 0; x < L; x++) {
         var b = d[y * porLinha + (x >> 3)];
         var bit = b === undefined ? 0 : (b >> (7 - (x & 7))) & 1;
@@ -3458,6 +3555,7 @@ var OCR = (function () {
         out[o] = out[o + 1] = out[o + 2] = v; out[o + 3] = 255;
       }
     } else if (bpc === 8) {
+      if(d.length<L*A*canais)throw new Error('Imagem de 8 bits truncada.');
       var pal = esp && esp.indexed ? esp.lookup : null;
       for (var p = 0, i = 0; p < L * A; p++) {
         var o2 = p * 4, r, g, bl;
@@ -3524,20 +3622,24 @@ var OCR = (function () {
     else if (giro === 180) base = [-1, 0, 0, 1, pagina.width, 0];
     else if (giro === 270) base = [0, -1, -1, 0, pagina.height, pagina.width];
     else                   base = [1, 0, 0, -1, 0, pagina.height];
-    base = mulM(base, [escala, 0, 0, escala, 0, 0]);
+    base = mulM(mulM([1,0,0,1,-(pagina.x0||0),-(pagina.y0||0)],base),[escala,0,0,escala,0,0]);
 
     for (var i = 0; i < pecas.length; i++) {
       var pc = pecas[i];
-      var ctm = pc.ctm;
-      if (!ctm) {
-        /* Imagem sem `Do` legível: assume-se a folha inteira, que é o que uma
-           página digitalizada é. Melhor isso do que não a ler de todo. */
-        ctm = [pagina.width, 0, 0, pagina.height, 0, 0];
-      }
-      // O quadrado unitário do PDF tem origem em baixo; o bitmap, em cima.
-      var m = mulM(mulM([1 / pc.bitmap.width, 0, 0, -1 / pc.bitmap.height, 0, 1], ctm), base);
-      ctx.setTransform(m[0], m[1], m[2], m[3], m[4], m[5]);
-      try { ctx.drawImage(pc.bitmap, 0, 0); } catch (e) { /* peça impossível: segue */ }
+      var ctm=pc.ctm;
+      if(!ctm)throw new Error("OCR não aplicado: posição de imagem não confirmada.");
+      ctx.save();
+      try{
+        ctx.setTransform(base[0],base[1],base[2],base[3],base[4],base[5]);
+        (pc.clips||[]).forEach(function(poly){
+          ctx.beginPath();ctx.moveTo(poly[0][0],poly[0][1]);
+          for(var j=1;j<poly.length;j++)ctx.lineTo(poly[j][0],poly[j][1]);
+          ctx.closePath();ctx.clip();
+        });
+        var m=mulM(mulM([1/pc.bitmap.width,0,0,-1/pc.bitmap.height,0,1],ctm),base);
+        ctx.setTransform(m[0],m[1],m[2],m[3],m[4],m[5]);
+        ctx.drawImage(pc.bitmap,0,0);
+      }finally{ctx.restore();}
     }
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     return { canvas: cv, larguraPt: larguraPt, alturaPt: alturaPt };
@@ -3652,22 +3754,23 @@ var OCR = (function () {
        deita a página fora: compõe-se o que houver e guarda-se o motivo, para o
        app poder dizer o que faltou em vez de devolver uma página vazia sem
        explicação. */
-    var pecas = [], falhas = [];
+    var pecas=[],falhas=[],pixels=0;
     for (var k = 0; k < pagina.images.length; k++) {
       if (opcoes.cancelado && opcoes.cancelado()) {
         pecas.forEach(function(p){if(p.bitmap.close)p.bitmap.close();});
         return [];
       }
       try {
-        var bm = await paraBitmap(pagina.images[k]);
-        pecas.push({ bitmap: bm, ctm: pagina.images[k].ctm });
+        var bm=await paraBitmap(pagina.images[k]);pixels+=bm.width*bm.height;
+        if(pixels>64*1024*1024){if(bm.close)bm.close();throw new Error('limite de pixels decodificados atingido');}
+        pecas.push({bitmap:bm,ctm:pagina.images[k].ctm,clips:pagina.images[k].clips});
       } catch (e) {
-        falhas.push((e && e.message) || "imagem ilegível");
+        falhas.push((e&&e.message)||"imagem ilegível");break;
       }
     }
-    if (!pecas.length) {
-      var motivo = falhas.length ? falhas[0] : "Não foi possível abrir a imagem desta página.";
-      throw new Error(motivo);
+    if(falhas.length||!pecas.length){
+      pecas.forEach(function(p){if(p.bitmap.close)p.bitmap.close();});
+      throw new Error('OCR não aplicado: não foi possível compor todas as imagens visíveis. '+(falhas[0]||''));
     }
 
     /* A escala sai da peça mais detalhada em relação ao espaço que ocupa: é
@@ -3679,8 +3782,9 @@ var OCR = (function () {
       if (larguraPt > 1) escala = Math.max(escala, escalaPara(pc.bitmap.width, larguraPt));
     }
 
-    var folha = comporFolha(pecas, pagina, escala);
-    for (var f2 = 0; f2 < pecas.length; f2++) if (pecas[f2].bitmap.close) pecas[f2].bitmap.close();
+    var folha;
+    try{folha=comporFolha(pecas,pagina,escala);}
+    finally{for(var f2=0;f2<pecas.length;f2++)if(pecas[f2].bitmap.close)pecas[f2].bitmap.close();}
     var cv = folha.canvas;
 
     if (opcoes.cancelado && opcoes.cancelado()) { cv.width = cv.height = 0; return []; }
@@ -5951,6 +6055,12 @@ var Tubo = (function () {
       try{
         var pg=await doc.page(n);
         if(cancelar)break;
+        if(pg&&pg.ocrBloqueado){
+          res.pages[idx].ocrEstado='erro';
+          (pg.avisos||[]).forEach(function(a){res.pages[idx].falhas.push(a);});
+          if(!erro)erro=new Error((pg.avisos||[]).join(' ')||'Visibilidade das imagens não confirmada.');
+          continue;
+        }
         if(!pg||!pg.images.length){res.pages[idx].ocrEstado='sem-imagem';continue;} // página sem imagem detectável
         var itens=await OCR.reconhecer(pg,{
           cancelado:cancelado,
