@@ -19,7 +19,7 @@
 
 // Ao incrementar, atualizar também o número mostrado no rodapé do index.html
 // (elemento #versaoApp): é por ele que se vê qual a versão a correr.
-const VERSAO = 'pdf-ia-v74';
+const VERSAO = 'pdf-ia-v75';
 const PREFIXO = 'pdf-ia-v';
 // Incrementar somente se algum recurso OCR mudar; o código da app pode atualizar sem perder o modelo.
 const CACHE_OCR = 'pdf-ia-ocr-r1';
@@ -34,12 +34,28 @@ const ESCOPO = new URL(self.registration.scope);
 const INDEX = new URL('./index.html', ESCOPO).href;
 const FIXOS = new Set(ESSENCIAIS.slice(2).map(url => new URL(url, ESCOPO).href));
 const OCR_URLS = new Set(ARQUIVOS_OCR.map(url => new URL(url, ESCOPO).href));
+// Validar o shell antes de gravar o fallback. Não é validação de integridade
+// criptográfica; impede erros HTML e versões desencontradas de substituírem
+// a cópia offline. A rede continua soberana quando disponível.
+const NUMERO_VERSAO = VERSAO.slice(PREFIXO.length);
+async function shellValido(resposta) {
+  if(!resposta || !resposta.ok || resposta.redirected ||
+      !/text\/html/i.test(resposta.headers.get('content-type') || '')) return false;
+  try {
+    const texto = await resposta.clone().text();
+    return texto.includes('<b id="versaoApp">'+NUMERO_VERSAO+'</b>') &&
+      texto.includes('id="btnConverter"') && texto.includes('id="ytConverter"');
+  } catch (_) { return false; }
+}
+
 
 self.addEventListener('install', (evento) => {
   evento.waitUntil(caches.open(VERSAO)
     // Só conclui a instalação se houver uma cópia válida da página principal.
     .then(async cache => {
-      await cache.add(INDEX);
+      const resposta=await fetch(INDEX,{cache:'reload'});
+      if(!await shellValido(resposta)) throw new Error('Shell offline inválido ou de outra versão');
+      await cache.put(INDEX,resposta);
       await Promise.all(ESSENCIAIS.filter(url => url !== './index.html')
         .map(url => cache.add(url).catch(() => null)));
     })
@@ -81,16 +97,21 @@ self.addEventListener('fetch', (evento) => {
     // Não devolver o app para URLs de outros documentos ou subaplicativos.
     if (!raiz) return;
     evento.respondWith((async () => {
-      const cache = await caches.open(VERSAO);
+      let cache = null;
+      try { cache = await caches.open(VERSAO); } catch (_) {}
+      async function fallback() {
+        try { return cache ? await cache.match(INDEX) : null; }
+        catch (_) { return null; }
+      }
       try {
         const resposta = await fetch(pedido);
-        if (resposta.ok && !resposta.redirected && /text\/html/i.test(resposta.headers.get('content-type') || '')) {
-          await cache.put(INDEX, resposta.clone());
+        if (cache && await shellValido(resposta)) {
+          try { await cache.put(INDEX, resposta.clone()); } catch (_) {}
         }
-        if (resposta.status >= 500) return (await cache.match(INDEX)) || resposta;
+        if (resposta.status >= 500) return (await fallback()) || resposta;
         return resposta;
       } catch (erro) {
-        const salva = await cache.match(INDEX);
+        const salva = await fallback();
         if (salva) return salva;
         throw erro;
       }
@@ -102,11 +123,16 @@ self.addEventListener('fetch', (evento) => {
   const ocr = OCR_URLS.has(semConsulta);
   if (!FIXOS.has(semConsulta) && !ocr) return;
   evento.respondWith((async () => {
-    const cache = await caches.open(ocr?CACHE_OCR:VERSAO);
-    const salva = await cache.match(pedido);
-    if (salva) return salva;
+    let cache = null;
+    try {
+      cache = await caches.open(ocr?CACHE_OCR:VERSAO);
+      const salva = await cache.match(pedido);
+      if (salva) return salva;
+    } catch (_) {}
     const resposta = await fetch(pedido);
-    if (resposta.ok && !resposta.redirected) await cache.put(pedido, resposta.clone());
+    if (cache && resposta.ok && !resposta.redirected) {
+      try { await cache.put(pedido, resposta.clone()); } catch (_) {}
+    }
     return resposta;
   })());
 });
