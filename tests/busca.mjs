@@ -52,3 +52,20 @@ const weirdSnippet=B.trecho(marks,weird.correspondencias[0]);assert.equal(weirdS
 const longMarks='a'+'\u0301'.repeat(2000)+'b',longRange=await B.buscar(longMarks,'ab');
 assert(B.trecho(longMarks,longRange.correspondencias[0]).longo);
 console.log('Busca literal local: acentos/NFC, maiúsculas, Unicode, limites de bloco, 5 mil ocorrências, cancelamento e trecho original. Texto de',large.length,'caracteres, busca e teste de cancelamento',Date.now()-time,'ms.');
+
+const fontes=[{name:'igual.txt',text:'Café fonte um. borda inicio'},{name:'igual.txt',text:'fim borda CAFÉ fonte dois.'},{name:'vazio',text:''},{name:'terceiro',text:'café fonte três.'}];
+const lote=await B.buscarLote(fontes,'cafe');
+assert.equal(lote.arquivos,3);assert.equal(lote.correspondencias.length,3);
+assert.deepEqual(Array.from(lote.correspondencias,h=>[h.fonte,fontes[h.fonte].text.slice(...h.par)]),[[0,'Café'],[1,'CAFÉ'],[3,'café']]);
+assert.equal((await B.buscarLote(fontes,'iniciofim')).correspondencias.length,0);
+assert.equal((await B.buscarLote(fontes,'inicio fim')).correspondencias.length,0);
+assert((await B.buscarLote(fontes,'   ')).invalida);
+const limiteLote=await B.buscarLote([{text:'x'.repeat(3200)},{text:'x'.repeat(8000)},{text:'x'}],'x');
+assert(limiteLote.limitada);assert.equal(limiteLote.correspondencias.length,5000);assert.equal(limiteLote.arquivos,2);
+assert.equal(limiteLote.correspondencias[4999].fonte,1);
+assert.equal(limiteLote.correspondencias[4999].par[0],1799);
+let touches=0;const abort=await B.buscarLote([{text:'café'},{get text(){touches++;return large;}}],'cafe',{cancelada:()=>touches>0});
+assert(abort.cancelada);assert.equal(abort.correspondencias.length,0);
+const between=await B.buscarLote([{text:'café'},{get text(){throw Error('não deve tocar arquivo após cancelar')}}],'cafe',{cancelada:(()=>{let count=0;return ()=>++count>=5;})()});
+assert(between.cancelada);
+console.log('Busca global: fontes homônimas separadas, limites entre arquivos, teto global e cancelamento.');
