@@ -401,3 +401,15 @@ for(const [rot,opts,expected] of [
  const note=provenance(r,null,null,[]);assert(note.parcial);assert.match(note.nota,/rotação\/orientação visual não confirmada/);
 }
 console.log('Rotate página: 0/90/180/270, herança/override, negativos/450, CropBox, Form e ordem visual; matriz vertical/mista/inválida mantém sequência literal e avisa.');
+
+// Advance measured by horizontal projection Tm*CTM, not sqrt(determinant).
+const {spacingPDF,cases:spacingCases}=await import('./spacing-fixture.cjs').then(r=>r.default);
+for(const [mode,c] of Object.entries(spacingCases)){
+ const p=(await PDFText.extract(Uint8Array.from(spacingPDF(mode)))).pages[0];
+ assert.deepEqual(Array.from(p.lines,l=>l.text),[c.expected],mode);
+ assert.equal(p.lines[0].parts[0].x,c.x,mode);
+ assert(Math.abs(p.lines[0].parts.at(-1).xEnd-c.end)<1e-6,mode);
+ assert.equal(p.lines[0].size,c.size,mode);
+ assert.equal(p.falhas.length,0,mode);
+}
+console.log('Avanço CTM/Tm/Tz: 11 fixtures de posição/limiares, contiguidade, intervalos, TJ, Tc, espaços literais, controle normal e Rotate; sem inferir letras.');

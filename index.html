@@ -930,7 +930,7 @@
     <p>O leitor de PDF e o de legendas estão embutidos neste arquivo: PDFs e transcrições coladas nunca saem do seu computador, e tudo funciona em modo avião. Há duas exceções, ambas opcionais e ambas desligadas de origem: o repetidor do separador profissional, e o leitor de páginas escaneadas, que da primeira vez baixa ~5&nbsp;MB deste mesmo site. Nem um nem outro envia o que você abriu — e enquanto não os ligar, não há requisição de rede nenhuma.</p>
     <p>No .md, endereços e marcação do texto extraído ficam literais; somente os links da fonte YouTube reconhecida são clicáveis. O .txt mantém o texto extraído. PDFs protegidos só são convertidos se a abertura por usuário e a permissão geral de extração estiverem confirmadas; OCR não contorna restrições. Só a árvore de páginas da referência cruzada atual é lida; PDFs com índice atual incerto devem ser exportados novamente por quem tem autorização. Páginas com anotação explícita de ocultação (/Redact) ou uso de camada opcional com visibilidade não confirmada são omitidas; isso não verifica se um PDF está anonimizado. Renderizadores externos podem interpretar Markdown de outras formas. A estimativa de tokens usa a média de ~4 caracteres por token; linhas Markdown com marcação literal protegida podem gerar blocos acima do alvo. PDFs escaneados não têm texto embutido: para esses, ligue «Ler páginas escaneadas» nas opções.</p>
     <p class="direitos">© 2026 Jeovani · Todos os direitos reservados. Usar é livre; copiar, redistribuir, hospedar ou vender exige autorização.
-      <span class="versao">versão <b id="versaoApp">56</b><span id="versaoEstado"></span></span></p>
+      <span class="versao">versão <b id="versaoApp">57</b><span id="versaoEstado"></span></span></p>
   </footer>
 
   <div class="avisos" id="avisos" role="status" aria-live="polite" aria-atomic="false"></div>
@@ -2470,7 +2470,7 @@ var PDFText = (function () {
     var sub = this.get(fdict, "Subtype");
     var base = this.get(fdict, "BaseFont");
     f.base = isName(base) ? base.__n : "";
-    var isType0 = isName(sub, "Type0");f.tipo0=isType0;
+    var isType0 = isName(sub, "Type0");f.tipo0=isType0;f.tipo3=isName(sub,"Type3");
 
     var tu = this.record(fdict.ToUnicode);
     if (tu) {
@@ -2927,6 +2927,21 @@ var PDFText = (function () {
              Math.sqrt(Math.abs(ctm[0] * ctm[3] - ctm[1] * ctm[2]) || 1);
     }
 
+    // PDF 32000-1 §9.4.4: avanço no eixo de texto projetado por Tm*CTM,
+    // e Tz também escala deslocamentos e ajustes TJ. O determinante sozinho
+    // não mede largura em transformação anisotrópica. Só usar eixo horizontal
+    // confirmado; manter caminho anterior em modos verticais/indeterminados.
+    function eixoHorizontal(){
+      if(!tm||font.unknown||font.tipo3||(font.tipo0&&!font.horizontalConfirmado)||!(size>0&&hscale>0))return null;
+      var m=mul(tm,ctm),sx=m[0],sy=m[1],antiga=escala();
+      if(!matrizValida(m)||!(sx>0&&m[3]>0&&Math.abs(sy)<=Math.abs(sx)*1e-8+1e-10))return null;
+      var ref=size*hscale*sx,altura=size*m[3];
+      if(!isFinite(ref)||!isFinite(altura)||ref<=1e-6||altura<=1e-6)return null;
+      // Preservar byte a byte a via comum, incluindo tolerâncias antigas.
+      if(Math.abs(sx-antiga)<=Math.max(1e-10,Math.abs(antiga)*1e-10)&&Math.abs(hscale-1)<=1e-10)return null;
+      return {sx:sx,ref:ref,altura:altura};
+    }
+
     function show(rawStr) {
       var dec;
       if(font.unknown){semFonte++;dec={text:'�',codes:[0],faltantes:0,recuperados:0,espacos:0};}
@@ -2944,26 +2959,29 @@ var PDFText = (function () {
       var nspaces=dec.espacos;
       var w = widthOf(font, dec.codes) * size + dec.codes.length * charSp + nspaces * wordSp;
       w *= hscale;
-      var wDisp = w * scale;                         // o mesmo avanço, no espaço do dispositivo
+      var eixo=eixoHorizontal(),refX=eixo?eixo.ref:size*scale;
+      var wDisp=w*(eixo?eixo.sx:scale);              // avanço no eixo confirmado, no dispositivo
       var last = items.length ? items[items.length - 1] : null;
-      if (!budget.orientacaoAmbigua&&last && Math.abs(last.y - y) < 0.6 && x - last.xEnd < 0.02 * size * scale && x >= last.xEnd - 0.6 * size * scale) {
+      if (!budget.orientacaoAmbigua&&last && Math.abs(last.y - y) < 0.6 && x - last.xEnd < 0.02 * refX && x >= last.xEnd - 0.6 * refX) {
         last.text += dec.text;                       // continuação sem espaço
         if(last.fonte!==(font.fonteId||null))last.fonte=null;
         last.xEnd=x+wDisp;ultimoItem=last;
       }else{
-        ultimoItem={x:x,xEnd:x+wDisp,y:y,size:Math.max(1,size*scale),text:dec.text,fonte:font.fonteId||null};items.push(ultimoItem);
+        ultimoItem={x:x,xEnd:x+wDisp,y:y,size:Math.max(1,eixo?eixo.altura:size*scale),text:dec.text,fonte:font.fonteId||null};
+        if(eixo)ultimoItem.refX=refX;
+        items.push(ultimoItem);
       }
       advance(w);                                    // o avanço da matriz é no espaço do texto
     }
     function advance(w) { tm = mul([1, 0, 0, 1, w, 0], tm); }
     function gap(adj) {                              // ajuste do TJ
-      var t = -adj / 1000 * size * hscale;
-      var tDisp = t * escala();                      // mesma conversão que em show()
+      var t=-adj/1000*size*hscale,eixo=eixoHorizontal();
+      var tDisp=t*(eixo?eixo.sx:escala()),limiar=eixo?size*hscale:size;
       advance(t);
       var last=ultimoItem;
       if(!last||budget.orientacaoAmbigua)return;
-      if(t > 0.7 * size) return;                    // salto de coluna: fecha o fragmento
-      if (t > 0.17 * size && !/\s$/.test(last.text)) { last.text += " "; last.xEnd += tDisp; }
+      if(t > 0.7 * limiar) return;                    // salto de coluna: fecha o fragmento
+      if (t > 0.17 * limiar && !/\s$/.test(last.text)) { last.text += " "; last.xEnd += tDisp; }
       else last.xEnd += tDisp;
     }
 
@@ -3119,7 +3137,7 @@ var PDFText = (function () {
       l.parts.sort(function (a, b) { return a.x - b.x; });
       var text = "", end = null, cells = [], cur = null, tamAnterior = null;
       for (var j = 0; j < l.parts.length; j++) {
-        var p = l.parts[j];
+        var p=l.parts[j],refX=Number.isFinite(p.refX)&&p.refX>0?p.refX:p.size;
         var newCell = false, colado = false;
         if (end !== null) {
           var g = p.x - end;
@@ -3134,7 +3152,7 @@ var PDFText = (function () {
              destes é mesmo um espaço, e juntá-los daria "DOAR" por "DO AR". */
           var mudouTamanho = tamAnterior !== null &&
                              Math.abs(p.size - tamAnterior) > Math.max(0.6, tamAnterior * 0.06);
-          colado = !p.palavra && mudouTamanho && g < p.size * 0.32;
+          colado = !p.palavra && mudouTamanho && g < refX * 0.32;
 
           /* Vindo do OCR, cada fragmento já é uma palavra inteira e o limite
              entre elas é conhecido — não há que adivinhar por intervalos. E a
@@ -3144,9 +3162,9 @@ var PDFText = (function () {
              reconhecidas em separado nunca se juntam — mesmo que as caixas se
              sobreponham, o que acontece quando a análise de página falha e
              mistura colunas: sai a ordem trocada, mas nunca um amálgama. */
-          var separa = p.palavra ? true : g > p.size * 0.16;
+          var separa = p.palavra ? true : g > refX * 0.16;
 
-          if (g > p.size * 0.9) { text += "  "; newCell = true; }   // salto grande: coluna
+          if (g > refX * 0.9) { text += "  "; newCell = true; }   // salto grande: coluna
           else if (!colado && separa &&
                    !/\s$/.test(text) && !/^\s/.test(p.text)) text += " ";
         }
