@@ -1005,7 +1005,7 @@
       <p>PDFs protegidos só são convertidos se a abertura por usuário e a permissão geral de extração estiverem confirmadas; OCR não contorna restrições. Só a árvore de páginas da referência cruzada atual é lida. Alguns casos de ocultação explícita, camadas opcionais, CropBox, recorte de texto (Tr 7) e extensão declarada fora de BBox de formulário levam à omissão da página com nota. <b>Não é um verificador de anonimização ou da aparência visível.</b> Use uma cópia autorizada com apenas o conteúdo visível incorporado e conferido quando houver material sigiloso ou ocultado. Confira a conversão no original.</p>
     </details>
     <p class="direitos">© 2026 Jeovani · Todos os direitos reservados. Usar é livre; copiar, redistribuir, hospedar ou vender exige autorização.
-      <span class="versao">versão <b id="versaoApp">86</b><span id="versaoEstado"></span></span></p>
+      <span class="versao">versão <b id="versaoApp">87</b><span id="versaoEstado"></span></span></p>
   </footer>
 
   <div class="avisos" id="avisos" role="status" aria-live="polite" aria-atomic="false"></div>
@@ -4816,12 +4816,12 @@ var OCR = (function () {
       s.async = true;
       s.onload = function () {
         if (window.Tesseract) ok(window.Tesseract);
-        else erro(new Error("O motor de OCR carregou mas não se apresentou."));
+        else {promessaScript=null;s.remove();erro(new Error("O motor local de OCR não foi carregado corretamente. Abra online e tente novamente."));}
       };
       s.onerror = function () {
-        promessaScript = null;                   // deixa tentar outra vez
+        promessaScript = null;s.remove();          // deixa tentar outra vez
         erro(new Error("Não foi possível carregar o motor de OCR. " +
-                       "Verifique a ligação: da primeira vez ele precisa de rede."));
+                       "Verifique a ligação e tente novamente; recursos inválidos podem ser recusados."));
       };
       document.head.appendChild(s);
     });
@@ -4884,12 +4884,12 @@ var OCR = (function () {
       s.async = true;
       s.onload = function () {
         if (window.PDFImagens) ok(window.PDFImagens);
-        else erro(new Error("Os descodificadores de imagem carregaram mal."));
+        else {promessaImagens=null;s.remove();erro(new Error("Os descodificadores de imagem não carregaram corretamente. Abra online e tente novamente."));}
       };
       s.onerror = function () {
-        promessaImagens = null;
+        promessaImagens = null;s.remove();
         erro(new Error("Não foi possível carregar os descodificadores de imagem. " +
-                       "Da primeira vez precisam de rede."));
+                       "Verifique a ligação e tente novamente; recursos inválidos podem ser recusados."));
       };
       document.head.appendChild(s);
     });
@@ -7071,7 +7071,7 @@ var Tubo = (function () {
           var controlador=false;try{controlador=!!(navigator.serviceWorker&&navigator.serviceWorker.controller);}catch(_){}
           adicionar('Modo offline',shellOK&&controlador?'Página desta versão encontrada na cache e service worker ativo. Isso não é um teste de modo avião.':'Página desta versão e service worker ativo não foram confirmados juntos. Abra o app online antes de tentar modo avião.');
           var recursos=['ocr/imagens.js','ocr/por.traineddata.gz','ocr/tesseract-core-lstm.wasm.js','ocr/tesseract-core-simd-lstm.wasm.js','ocr/tesseract.min.js','ocr/worker.min.js'];
-          var respostas=await tempoLimite(Promise.all(recursos.map(function(path){return caches.match(new URL(path,raiz).href,{cacheName:'pdf-ia-ocr-r1'});})));
+          var respostas=await tempoLimite(Promise.all(recursos.map(function(path){return caches.match(new URL(path,raiz).href,{cacheName:'pdf-ia-ocr-r2'});})));
           var n=respostas.filter(function(r){return r&&r.ok&&!r.redirected;}).length;
           adicionar('Cache de OCR',n+' de '+recursos.length+' recursos conhecidos localizados. Há motores alternativos e outros caches internos; presença ou ausência não comprova reconhecimento offline. Faça um teste com documento fictício.');
         }

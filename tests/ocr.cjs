@@ -24,11 +24,12 @@ function scanPDF(jpeg,mixed,copies=1,config={}){
   return Buffer.concat(chunks);
 }
 (async()=>{
- const requests=[];let servidorOffline=false;
+ const requests=[];let servidorOffline=false,ocrInvalido=false;
  const server=http.createServer((req,res)=>{
    requests.push({method:req.method,url:req.url,offline:servidorOffline});
    if(servidorOffline){res.writeHead(503);res.end('offline');return;}
    const p=new URL(req.url,'http://localhost').pathname;
+   if(ocrInvalido&&p==='/pdf-ia/ocr/tesseract.min.js'){res.writeHead(200,{'content-type':'text/html'});res.end('<html>recurso fictício inválido</html>');return;}
    if(!p.startsWith('/pdf-ia/')){res.writeHead(404);res.end();return;}
    const f=path.join(root,p.slice('/pdf-ia/'.length)||'index.html');
    if(!fs.existsSync(f)||!fs.statSync(f).isFile()){res.writeHead(404);res.end();return}
@@ -75,7 +76,24 @@ function scanPDF(jpeg,mixed,copies=1,config={}){
      }else assert.match(file.suggestedFilename(),/\.txt$/);
 
    }
+   // Explicit OCR attempt against a synthetic HTTP 200 HTML response.
+   // The service worker refuses it and leaves no poisoned cache; retry the
+   // same session only after a new user action, then perform real OCR.
+   ocrInvalido=true;
+   await p.locator('#file').setInputFiles({name:'falha-ocr-ficticia.pdf',mimeType:'application/pdf',buffer:pure});
+   await p.locator('#optOcr').check();await p.locator('#btnConverter').click();
+   await p.waitForFunction(()=>document.querySelector('#progress').hidden&&document.querySelector('#results').textContent.includes('O OCR falhou'));
+   assert.match(await p.locator('#results').textContent(),/recursos inválidos podem ser recusados/);
+   assert(!/Documento de teste digitalizado/.test(await p.locator('#results pre').textContent()));
+   assert(await p.evaluate(async()=>!(await(await caches.open('pdf-ia-ocr-r2')).match('/pdf-ia/ocr/tesseract.min.js'))));
+   const falhasRede=requests.filter(r=>r.url.includes('/ocr/tesseract.min.js')).length;assert.equal(falhasRede,1);
+   ocrInvalido=false;
+   // No automatic retry: select an independent synthetic fixture explicitly.
+   await p.waitForTimeout(150);assert.equal(requests.filter(r=>r.url.includes('/ocr/tesseract.min.js')).length,falhasRede);
+   await p.locator('#filaLimpar').click();
    await convert(pure,'imagem-ficticia.pdf');
+   assert.equal(requests.filter(r=>r.url.includes('/ocr/tesseract.min.js')).length,falhasRede+1);
+   console.log('OCR HTTP 200 inválido recusado, cache limpo, nova tentativa explícita bem-sucedida na mesma sessão.');
    await p.waitForFunction(()=>document.querySelector('#progress').hidden);
    await p.locator('#results .busca-resultado summary').click();
    const buscaOcr=p.locator('#results').getByRole('searchbox',{name:'Palavra ou frase'});
@@ -83,7 +101,7 @@ function scanPDF(jpeg,mixed,copies=1,config={}){
    await p.waitForFunction(()=>document.querySelector('#results .busca-status').textContent.includes('Página de origem: 1 (página contém OCR'));
    await buscaOcr.fill('OCR aplicado nas páginas');await buscaOcr.press('Enter');
    await p.waitForFunction(()=>document.querySelector('#results .busca-status').textContent.includes('Página de origem não atribuída'));
-   const assetCount=await p.evaluate(async()=>(await(await caches.open('pdf-ia-ocr-r1')).keys()).length);
+   const assetCount=await p.evaluate(async()=>(await(await caches.open('pdf-ia-ocr-r2')).keys()).length);
    assert(assetCount>=3,'motor OCR cacheado');
    assert(!requests.some(r=>r.method!=='GET'),'nenhum upload');
    assert.deepEqual(externos,[]);

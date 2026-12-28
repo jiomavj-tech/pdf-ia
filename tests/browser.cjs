@@ -32,13 +32,16 @@ const root=path.resolve(__dirname,'..');
     await p.goto(url+'/sibling/');await p.evaluate(async ()=>{
       await caches.open('outro-app-v1');
       const antigo=await caches.open('pdf-ia-v21');
-      await antigo.put('/pdf-ia/ocr/worker.min.js',new Response('motor anterior'));
+      await antigo.put('/pdf-ia/ocr/worker.min.js',await fetch('/pdf-ia/ocr/worker.min.js'));
+      const r1=await caches.open('pdf-ia-ocr-r1');
+      await r1.put('/pdf-ia/ocr/worker.min.js',new Response('motor anterior inválido'));
+      await r1.put('/pdf-ia/ocr/por.traineddata.gz',new Response('modelo inválido'));
       await antigo.put('/pdf-ia/ocr/private-file.pdf',new Response('não migrar'));
     });
     await p.goto(url+'/pdf-ia/');await p.evaluate(()=>navigator.serviceWorker.ready);
     await p.waitForFunction(()=>navigator.serviceWorker.controller!==null);
     assert((await p.evaluate(()=>caches.keys())).includes('outro-app-v1'));
-    assert.equal(await p.locator('#versaoApp').textContent(),'86');
+    assert.equal(await p.locator('#versaoApp').textContent(),'87');
     const guard=()=>p.evaluate(()=>{const e=new Event('beforeunload',{cancelable:true});window.dispatchEvent(e);return e.defaultPrevented;});
     assert.equal(await guard(),false);assert(await p.locator('#sessaoLocalAviso').isHidden());
     await p.locator('#aba-yt').click();if(!(await p.locator('#ytCola').isVisible()))await p.locator('.yt-outras>summary').click();
@@ -59,11 +62,15 @@ const root=path.resolve(__dirname,'..');
     assert.equal(await p.evaluate(()=>window.__linkCopiado),url+'/pdf-ia/');
     await p.evaluate(()=>{delete navigator.clipboard;history.replaceState(null,'','./')});
 
-    assert(await p.evaluate(async()=>{const cache=await caches.open('pdf-ia-ocr-r1');return (await(await cache.match('/pdf-ia/ocr/worker.min.js')).text())==='motor anterior' && !(await cache.match('/pdf-ia/ocr/private-file.pdf'));}));
+    const shaWorker=require('node:crypto').createHash('sha256').update(fs.readFileSync(path.join(root,'ocr/worker.min.js'))).digest('hex');
+    const migrado=await p.evaluate(async()=>{const cache=await caches.open('pdf-ia-ocr-r2'),r=await cache.match('/pdf-ia/ocr/worker.min.js');return {
+      sha:Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await r.arrayBuffer())),x=>x.toString(16).padStart(2,'0')).join(''),
+      privado:!!(await cache.match('/pdf-ia/ocr/private-file.pdf')),modeloInvalido:!!(await cache.match('/pdf-ia/ocr/por.traineddata.gz'))
+    };});assert.deepEqual(migrado,{sha:shaWorker,privado:false,modeloInvalido:false});
     assert(await p.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1));
     await c.setOffline(true);await p.goto(url+'/pdf-ia/?offline=1');
-    assert.equal(await p.evaluate(()=>fetch('ocr/worker.min.js').then(r=>r.text())),'motor anterior');
-    assert.equal(await p.locator('#versaoApp').textContent(),'86');
+    assert.equal(await p.evaluate(async()=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await (await fetch('ocr/worker.min.js')).arrayBuffer())),x=>x.toString(16).padStart(2,'0')).join('')),shaWorker);
+    assert.equal(await p.locator('#versaoApp').textContent(),'87');
     assert(await p.locator('#batch').isHidden());assert(await p.locator('#ytBatch').isHidden());
     // Offline after verified precache, isolated original demo PDF/VTT.
     await p.locator('#demoLocal summary').click();
@@ -1631,7 +1638,7 @@ const root=path.resolve(__dirname,'..');
     draft=p.locator('#ytLista textarea');await draft.fill(badDraft);await draft.press('Tab');
     assert.equal(await draft.inputValue(),badDraft);
     await p.evaluate(()=>{LegendasEntrada.admitir=window.__admitirOriginal;Legendas.ler=window.__lerOriginal;});
-    await p.reload();assert.equal(await p.locator('#versaoApp').textContent(),'86');
+    await p.reload();assert.equal(await p.locator('#versaoApp').textContent(),'87');
     assert.equal(await p.locator('#ytLista .yt-item').count(),0);assert.equal(await p.locator('#ytCola').inputValue(),'');
     assert(!JSON.stringify(await p.evaluate(()=>({...localStorage}))).includes('MARCADOR_INVALIDO'));
     console.log('Colagem local: limite/Unicode antes de parser, rascunho intacto em redraw, exclusão de conversão, correção, preflight preserva resultados e reload sem persistência.');
