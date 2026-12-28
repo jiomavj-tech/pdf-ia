@@ -38,13 +38,13 @@ const root=path.resolve(__dirname,'..');
     await p.goto(url+'/pdf-ia/');await p.evaluate(()=>navigator.serviceWorker.ready);
     await p.waitForFunction(()=>navigator.serviceWorker.controller!==null);
     assert((await p.evaluate(()=>caches.keys())).includes('outro-app-v1'));
-    assert.equal(await p.locator('#versaoApp').textContent(),'64');
+    assert.equal(await p.locator('#versaoApp').textContent(),'65');
     assert(await p.locator('#batch').isHidden());assert(await p.locator('#ytBatch').isHidden());
     assert(await p.evaluate(async()=>{const cache=await caches.open('pdf-ia-ocr-r1');return (await(await cache.match('/pdf-ia/ocr/worker.min.js')).text())==='motor anterior' && !(await cache.match('/pdf-ia/ocr/private-file.pdf'));}));
     assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
     await c.setOffline(true);await p.goto(url+'/pdf-ia/?offline=1');
     assert.equal(await p.evaluate(()=>fetch('ocr/worker.min.js').then(r=>r.text())),'motor anterior');
-    assert.equal(await p.locator('#versaoApp').textContent(),'64');
+    assert.equal(await p.locator('#versaoApp').textContent(),'65');
     assert(await p.locator('#batch').isHidden());assert(await p.locator('#ytBatch').isHidden());
     await p.locator('#file').setInputFiles({name:'teste.pdf',mimeType:'application/pdf',buffer:pdf});
     await p.locator('#pages').fill('0');await p.locator('#btnConverter').click();
@@ -1263,7 +1263,7 @@ const root=path.resolve(__dirname,'..');
     draft=p.locator('#ytLista textarea');await draft.fill(badDraft);await draft.press('Tab');
     assert.equal(await draft.inputValue(),badDraft);
     await p.evaluate(()=>{LegendasEntrada.admitir=window.__admitirOriginal;Legendas.ler=window.__lerOriginal;});
-    await p.reload();assert.equal(await p.locator('#versaoApp').textContent(),'64');
+    await p.reload();assert.equal(await p.locator('#versaoApp').textContent(),'65');
     assert.equal(await p.locator('#ytLista .yt-item').count(),0);assert.equal(await p.locator('#ytCola').inputValue(),'');
     assert(!JSON.stringify(await p.evaluate(()=>({...localStorage}))).includes('MARCADOR_INVALIDO'));
     console.log('Colagem local: limite/Unicode antes de parser, rascunho intacto em redraw, exclusão de conversão, correção, preflight preserva resultados e reload sem persistência.');
@@ -1303,6 +1303,34 @@ const root=path.resolve(__dirname,'..');
     assert.equal(await p.evaluate(()=>window.__summaryParses),7); // new item, no reuse of removed item
     await p.locator('#ytLimparLote').click();await p.evaluate(()=>{Legendas.ler=window.__originalSummaryParse;delete window.__originalSummaryParse;delete window.__summaryParses;});
     console.log('Cache resumo UI: dois parses na admissão, oito redraws sem reparsing, conversão real +2, retirada/novo arquivo/novo item sem resumo antigo.');
+    // Strict temporal framing changes only source attribution, not preview/export.
+    await p.locator('#ytFile').setInputFiles([
+      {name:'a-neg.srt',mimeType:'text/plain',buffer:Buffer.from('1\n-00:01.000 --> 00:02.000\nReferência negativa sintética.\n')},
+      {name:'b-duplo.ttml',mimeType:'text/plain',buffer:Buffer.from('<tt><p begin="1s" begin="9s" end="10s">Referência dupla sintética.</p></tt>')},
+      {name:'c-pseudo.ttml',mimeType:'text/plain',buffer:Buffer.from('<tt><p data-begin="1s" end="2s">Referência de atributo sintética.</p></tt>')},
+      {name:'d-valido.vtt',mimeType:'text/plain',buffer:Buffer.from('WEBVTT\n\n00:01.500 --> 00:03.250 line:90% position:50%,center align:center\nReferência confirmada sintética.\n')}
+    ]);
+    await p.waitForFunction(()=>document.querySelector('#ytProgress').hidden&&document.querySelectorAll('#ytLista .yt-item').length===4);
+    await p.locator('#ytConverter').click();await p.waitForFunction(()=>document.querySelector('#ytProgress').hidden&&document.querySelectorAll('#ytResults article pre').length===4);
+    const framingBefore=await p.locator('#ytResults article pre').allTextContents(),framingZip=await zipBytes('#ytZip');
+    const globalFraming=p.locator('#buscaLoteYT');await globalFraming.locator('summary').click();
+    const gf=globalFraming.getByRole('searchbox',{name:'Palavra ou frase'});await gf.fill('Referência');await gf.press('Enter');
+    const gfStatus=globalFraming.locator('.busca-status');
+    await gfStatus.filter({hasText:'Ocorrência 1 de 4'}).waitFor();
+    for(let i=0;i<4;i++){
+      assert.match(await gfStatus.textContent(),i<3?/Tempo de origem não atribuído/:/0:01,500–0:03,250/);
+      if(i<3)await globalFraming.getByRole('button',{name:'Próxima ocorrência'}).click();
+    }
+    for(const [phrase,valid] of [['Referência negativa sintética',false],['Referência dupla sintética',false],['Referência de atributo sintética',false],['Referência confirmada sintética',true]]){
+      const card=p.locator('#ytResults article').filter({hasText:phrase});await card.locator('.busca-resultado summary').click();
+      const q=card.getByRole('searchbox',{name:'Palavra ou frase'});await q.fill(phrase);await q.press('Enter');
+      await card.locator('.busca-status').filter({hasText:valid?'0:01,500–0:03,250':'Tempo de origem não atribuído'}).waitFor();
+      assert.equal(await card.locator('.busca-trecho mark').textContent(),phrase);
+    }
+    assert.deepEqual(await p.locator('#ytResults article pre').allTextContents(),framingBefore);
+    assert.deepEqual(await zipBytes('#ytZip'),framingZip);
+    await p.locator('#ytLimparLote').click();
+    console.log('Origem temporal estrita browser: negativo/TTML duplicado/pseudo sem tempo, VTT settings confirmado, busca global e individual, preview/ZIP intactos.');
     assert.deepEqual(errors,[]);
     console.log('Repetidor: somente clique, URL canônica, cancelou segundo de três sem terceiro pedido, HTTP e playlist inválidos sem mutação, dedup e conversão offline, stub sem rede.');
     console.log('Chromium 390px: app irmão preservado, reabertura offline, PDF e transcrição sintéticos aprovados.');
