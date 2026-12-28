@@ -864,6 +864,8 @@
       </div>
     </section>
 
+    <p class="flag" id="ytImportacaoAviso" role="status" hidden></p>
+    <button type="button" class="ghost" id="ytLimparOrigemVazia" style="min-height:44px" hidden>Limpar aviso da fila vazia</button>
     <div class="range">
       <label for="ytPerfil">Perfil da transcrição:</label>
       <select id="ytPerfil" aria-describedby="ytPerfilNota"><option value="geral">Geral</option><option value="pesca">Pesca (Fish Tank)</option></select>
@@ -888,6 +890,7 @@
       </div>
     </div>
 
+    <p class="flag" id="ytImportacaoResultado" role="status" hidden></p>
     <div class="selecao-exportacao" id="selecaoYT"></div>
     <div class="busca-lote" id="buscaLoteYT"></div>
     <div class="results" id="ytResults"></div>
@@ -1008,7 +1011,7 @@
       <p>PDFs protegidos só são convertidos se a abertura por usuário e a permissão geral de extração estiverem confirmadas; OCR não contorna restrições. Só a árvore de páginas da referência cruzada atual é lida. Alguns casos de ocultação explícita, camadas opcionais, CropBox, recorte de texto (Tr 7) e extensão declarada fora de BBox de formulário levam à omissão da página com nota. <b>Não é um verificador de anonimização ou da aparência visível.</b> Use uma cópia autorizada com apenas o conteúdo visível incorporado e conferido quando houver material sigiloso ou ocultado. Confira a conversão no original.</p>
     </details>
     <p class="direitos">© 2026 Jeovani · Todos os direitos reservados. Usar é livre; copiar, redistribuir, hospedar ou vender exige autorização.
-      <span class="versao">versão <b id="versaoApp">89</b><span id="versaoEstado"></span></span></p>
+      <span class="versao">versão <b id="versaoApp">90</b><span id="versaoEstado"></span></span></p>
   </footer>
 
   <div class="avisos" id="avisos" role="status" aria-live="polite" aria-atomic="false"></div>
@@ -7726,8 +7729,9 @@ var Tubo = (function () {
     }catch(e){ return false; }
   }
 
-  function montarSelecaoExportacao(container,fontes,parcial,totalConversao,zip,join,importacao){
+  function montarSelecaoExportacao(container,fontes,parcial,totalConversao,zip,join,importacao,temImportacao){
     container.replaceChildren();
+    var importacaoIncompleta=typeof temImportacao==="function"?temImportacao(importacao):ResumoImportacao.tem(importacao);
     var escolhidos=new Set(fontes.map(function(_,i){return i;})),n=fontes.length,checks=[];
     var marca=document.createElement("details"),summary=document.createElement("summary");
     var desc=document.createElement("p");desc.setAttribute("role","status");desc.setAttribute("aria-live","polite");
@@ -7747,7 +7751,7 @@ var Tubo = (function () {
       var q=escolhidos.size;
       summary.textContent="Selecionar para exportar ("+q+" de "+n+" resultados)";
       desc.textContent=q+" de "+n+" resultados convertidos selecionados. "+(parcial?"Lote original parcial ("+n+" de "+totalConversao+" arquivos com resultado); confira as notas. ":"")+
-        (ResumoImportacao.tem(importacao)?"Importação da fila incompleta; o pacote leva nota separada. ":"")+(q===n?"Todos serão exportados.":q===0?"Marque pelo menos um para exportar.":"Apenas os marcados sairão no ZIP ou conjunto; os demais permanecem abaixo.");
+        (importacaoIncompleta?"Importação da fila incompleta; o pacote leva nota separada. ":"")+(q===n?"Todos serão exportados.":q===0?"Marque pelo menos um para exportar.":"Apenas os marcados sairão no ZIP ou conjunto; os demais permanecem abaixo.");
       todos.disabled=q===n;nenhum.disabled=q===0;
       zip.disabled=q===0||zip.dataset.exportando==="1";
       join.disabled=q===0||join.dataset.exportando==="1";
@@ -7759,11 +7763,11 @@ var Tubo = (function () {
     marca.append(summary,desc,acoes,lista);if(n>=2)container.appendChild(marca);
     atualizar();
     return {atualizar:atualizar,snapshot:function(){
-      return {itens:fontes.filter(function(_,i){return escolhidos.has(i);}),convertidos:n,totalConversao:totalConversao,parcial:parcial,filtrada:escolhidos.size<n,importacao:importacao};
+      return {itens:fontes.filter(function(_,i){return escolhidos.has(i);}),convertidos:n,totalConversao:totalConversao,parcial:parcial,filtrada:escolhidos.size<n,importacao:importacao,importacaoIncompleta:importacaoIncompleta};
     }};
   }
   function notaSelecao(sel){
-    return '[NOTA DO PDF → IA — seleção de resultados para exportação]\n'+sel.itens.length+' de '+sel.convertidos+' resultados convertidos foram selecionados para este arquivo; os demais não estão incluídos por escolha do usuário. '+(sel.parcial?'O lote original foi parcial ('+sel.convertidos+' de '+sel.totalConversao+' arquivos com resultado); confira as notas e o original.':ResumoImportacao.tem(sel.importacao)?'A conversão dos arquivos da fila foi concluída; a importação teve pendências descritas em nota separada.':'O lote original foi concluído.')+'\n[FIM DA NOTA DO PDF → IA]';
+    return '[NOTA DO PDF → IA — seleção de resultados para exportação]\n'+sel.itens.length+' de '+sel.convertidos+' resultados convertidos foram selecionados para este arquivo; os demais não estão incluídos por escolha do usuário. '+(sel.parcial?'O lote original foi parcial ('+sel.convertidos+' de '+sel.totalConversao+' arquivos com resultado); confira as notas e o original.':(sel.importacaoIncompleta||ResumoImportacao.tem(sel.importacao))?'A conversão dos arquivos da fila foi concluída; a importação teve pendências descritas em nota separada.':'O lote original foi concluído.')+'\n[FIM DA NOTA DO PDF → IA]';
   }
   function comecarExportacao(b){b.dataset.exportando="1";b.disabled=true;b.textContent="A compactar…";}
   function finalizarExportacao(b,selecao){delete b.dataset.exportando;if(selecao)selecao.atualizar();else b.disabled=false;}
@@ -8959,6 +8963,30 @@ var Tubo = (function () {
 
   /* ---------- lote de vídeos ---------- */
 
+  // Proveniência apenas das importações locais desta fila. Uma fonte é o
+  // arquivo escolhido; uma entrada conhecida é membro de um JSON de lote
+  // já lido. Não inferir quantidade de transcrições de uma fonte recusada.
+  var ResumoImportacaoYT=(function(){
+    function vazio(){return {fontesIgnoradas:0,fontesRecusadas:0,fontesPendentes:0,entradasRecusadas:0,entradasPendentes:0};}
+    function tem(r){return !!r&&Object.keys(vazio()).some(function(k){return r[k]>0;});}
+    function somar(a,b){var r=vazio();Object.keys(r).forEach(function(k){r[k]=a[k]+b[k];});return r;}
+    function texto(r){
+      var partes=[];
+      if(r.fontesIgnoradas)partes.push(r.fontesIgnoradas+" fonte(s) de extensão não admitida, não inspecionada(s)");
+      if(r.fontesRecusadas)partes.push(r.fontesRecusadas+" fonte(s) local(is) recusada(s) na leitura/admissão");
+      if(r.fontesPendentes)partes.push(r.fontesPendentes+" fonte(s) escolhida(s) não inspecionada(s) após interrupção ou limite");
+      if(r.entradasRecusadas)partes.push(r.entradasRecusadas+" entrada(s) de lote identificado recusada(s)");
+      if(r.entradasPendentes)partes.push(r.entradasPendentes+" entrada(s) de lote identificado não processada(s) após interrupção ou limite");
+      return partes.join("; ")+".";
+    }
+    function nota(r){
+      return '[NOTA DO PDF → IA — importação local incompleta de transcrições]\nNa origem local desta fila, antes da conversão: '+texto(r)+
+        (r.fontesIgnoradas||r.fontesRecusadas||r.fontesPendentes?' A contagem de fontes não permite inferir quantas transcrições faltam nas fontes cujo conteúdo não foi confirmado.':'')+
+        ' Estes totais não são contagem de resultados convertidos nem da seleção posterior para exportar. Confira as fontes e avisos; não houve recuperação automática de entradas recusadas.\n[FIM DA NOTA DO PDF → IA]';
+    }
+    return {vazio:vazio,tem:tem,somar:somar,texto:texto,nota:nota};
+  })();
+  var ytImportacaoFila=ResumoImportacaoYT.vazio(),ytImportacaoLote=ResumoImportacaoYT.vazio();
   var ytLote = [], paginaYT=0,TAM_PAGINA_YT=40, ytSeq = 0, ytResultados = [], ytARodar = false, ytImportando=false, ytCancelado=false, ytParcial=false,ytLoteTotal=0,selecaoYT=null;
   var ytLoteEl = $('ytLote'), ytListaEl = $('ytLista'), ytResumoEl = $('ytResumo'),
       ytAvisoEl = $('ytAviso'), ytResultsEl = $('ytResults'),
@@ -8970,7 +8998,7 @@ var Tubo = (function () {
   function travarYT(){
     atualizarProtecaoSessao();
     var ocup=ytOcupado();
-    ['ytFile','ytAdd','ytUsarCola','ytLimparLote','ytBuscarTudo','proGuardar','proApagar','proRepetidor'].forEach(function(id){
+    ['ytFile','ytAdd','ytUsarCola','ytLimparLote','ytLimparOrigemVazia','ytBuscarTudo','proGuardar','proApagar','proRepetidor'].forEach(function(id){
       var e=$(id);if(e)e.disabled=ocup;
     });
     if(ocup){
@@ -9100,8 +9128,18 @@ var Tubo = (function () {
   proximaYT.addEventListener('click',function(){irPaginaYT(paginaYT+1);});
   ultimaYT.addEventListener('click',function(){irPaginaYT(Math.ceil(ytLote.length/TAM_PAGINA_YT)-1);});
 
+  function desenharImportacaoYT(){
+    var el=$('ytImportacaoAviso'),limpar=$('ytLimparOrigemVazia'),tem=ResumoImportacaoYT.tem(ytImportacaoFila);
+    el.hidden=!tem;
+    el.textContent=tem?'Importação local incompleta nesta fila: '+ResumoImportacaoYT.texto(ytImportacaoFila)+' As transcrições aceitas continuam disponíveis. A próxima conversão registra estes totais. '+(ytLote.length?'Use Limpar para iniciar outra fila.':'Com a fila vazia, você pode limpar este aviso.'):'';
+    limpar.hidden=!tem||!!ytLote.length;limpar.disabled=ytOcupado();
+  }
+  $('ytLimparOrigemVazia').addEventListener('click',function(){
+    if(ytLote.length||ytOcupado())return;
+    ytImportacaoFila=ResumoImportacaoYT.vazio();desenharImportacaoYT();$('ytFile').focus();
+  });
   function desenharLote() {
-    atualizarProtecaoSessao();
+    atualizarProtecaoSessao();desenharImportacaoYT();
     if (!ytListaEl) return;
     ytListaEl.innerHTML = '';
     if (!ytLote.length) { ytLoteEl.hidden = true;navYT.hidden=true;paginaYT=0; $('ytConverter').disabled=true; $('ytConverter').textContent='Traga o arquivo do atalho (passo 3)'; travarYT();return; }
@@ -9140,6 +9178,7 @@ var Tubo = (function () {
       x.addEventListener('click', function () {
         if(ytOcupado())return;
         LegendasResumo.invalidar(it);ytLote = ytLote.filter(function (o) { return o.id !== it.id; });
+        if(!ytLote.length)ytImportacaoFila=ResumoImportacaoYT.vazio();
         desenharLote();
         var prox=ytListaEl.querySelectorAll('.yt-item-x')[Math.min(i,ytLote.length-1)-paginaYT*TAM_PAGINA_YT];
         (prox||$('ytFile')).focus();
@@ -9478,10 +9517,13 @@ var Tubo = (function () {
 
     async function receber(lista) {
       if(ytImportando||ytARodar){aviso('Aguarde a operação atual terminar','Depois selecione os arquivos novamente.',true);return;}
-      var arquivos = Array.prototype.slice.call(lista).filter(function (f) {
+      var brutos=Array.prototype.slice.call(lista),resumoImportacao=ResumoImportacaoYT.vazio();
+      var arquivos = brutos.filter(function (f) {
         return /\.(srt|vtt|json3|srv3|ttml|xml|txt|sbv|json)$/i.test(f.name);
       });
+      resumoImportacao.fontesIgnoradas=brutos.length-arquivos.length;
       if (!arquivos.length) {
+        ytImportacaoFila=ResumoImportacaoYT.somar(ytImportacaoFila,resumoImportacao);desenharImportacaoYT();
         aviso('Nenhum arquivo de legenda no que você escolheu',
               'Aceita .srt, .vtt, .json3, .srv3, .ttml, .xml, .sbv, .txt e o .lote.json do atalho.', true);
         return;
@@ -9491,6 +9533,7 @@ var Tubo = (function () {
       });
       var entraram=0, falharam=[], nFalhas=0;
       function falha(msg){nFalhas++;if(falharam.length<30)falharam.push(msg);}
+      if(resumoImportacao.fontesIgnoradas)falha(resumoImportacao.fontesIgnoradas+' fonte(s) de extensão não admitida, não inspecionada(s)');
       function admitir(legenda){return admitirLegenda(null,legenda);}
       ytImportando=true;comecarLocalYT();
       try{
@@ -9501,25 +9544,25 @@ var Tubo = (function () {
           ytProgBar.style.width=Math.round(i/arquivos.length*100)+'%';
           await new Promise(function(r){setTimeout(r,0);});if(ytCancelado)break;
           if(ytLote.length>=LegendasEntrada.MAX_ITENS){
-            falha((arquivos.length-i)+' arquivo(s) não lidos: limite de 500 itens por lote');break;
+            resumoImportacao.fontesPendentes+=arquivos.length-i;falha((arquivos.length-i)+' arquivo(s) não lidos: limite de 500 itens por lote');break;
           }
           try{
             if(f.size>LegendasEntrada.MAX_ARQUIVO)throw new Error('arquivo de legenda maior que 64 MB; divida em partes menores');
             var bytes=await f.arrayBuffer();if(ytCancelado)break;
             texto=LegendasEntrada.decodificar(new Uint8Array(bytes));
-          }catch(e){falha(f.name+': '+e.message);continue;}
+          }catch(e){if(ytCancelado)break;resumoImportacao.fontesRecusadas++;falha(f.name+': '+e.message);continue;}
 
           var lote=null, json=null, declarado=/\.json3?$/i.test(f.name);
           if(declarado||/^\s*\{/.test(texto)){
             try{json=JSON.parse(texto);}
-            catch(e){if(declarado){falha(f.name+': JSON inválido; confira o arquivo original');continue;}}
+            catch(e){if(declarado){resumoImportacao.fontesRecusadas++;falha(f.name+': JSON inválido; confira o arquivo original');continue;}}
           }
           if(json&&json.tipo==='lote'&&Array.isArray(json.videos))lote=json;
           if(!lote&&(/\.lote\.json$/i.test(f.name)||(declarado&&!(json&&Array.isArray(json.events))))){
-            falha(f.name+': JSON sem lista de vídeos ou eventos de legenda reconhecíveis');continue;
+            resumoImportacao.fontesRecusadas++;falha(f.name+': JSON sem lista de vídeos ou eventos de legenda reconhecíveis');continue;
           }
           if(lote){
-            if(!lote.videos.length){falha(f.name+': lote vazio');continue;}
+            if(!lote.videos.length){resumoImportacao.fontesRecusadas++;falha(f.name+': lote vazio');continue;}
             for(var k=0;k<lote.videos.length;k++){
               if(k%20===0){await new Promise(function(r){setTimeout(r,0);});}
               if(ytCancelado)break;
@@ -9536,8 +9579,9 @@ var Tubo = (function () {
                   titulo:v.titulo||'',canal:v.canal||'',duracao:v.duracao==null?null:v.duracao,
                   playlist:typeof lote.playlist==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(lote.playlist)?lote.playlist:''
                 });entraram++;
-              }catch(e){falha(f.name+' (entrada '+(k+1)+'): '+e.message);}
+              }catch(e){resumoImportacao.entradasRecusadas++;falha(f.name+' (entrada '+(k+1)+'): '+e.message);}
             }
+            if(k<lote.videos.length)resumoImportacao.entradasPendentes+=lote.videos.length-k;
             continue;
           }
 
@@ -9547,9 +9591,11 @@ var Tubo = (function () {
             var id=Tubo.idDoVideo(base)||(base.match(/\[([A-Za-z0-9_-]{11})\]/)||[])[1]||null;
             novoItem({legenda:texto,origem:'ficheiro',videoId:id,url:id?Tubo.urlDoVideo(id):'',titulo:tituloDoNome(base)});
             entraram++;
-          }catch(e){falha(f.name+': '+e.message);}
+          }catch(e){resumoImportacao.fontesRecusadas++;falha(f.name+': '+e.message);}
         }
       }finally{
+        if(ytCancelado&&i<arquivos.length)resumoImportacao.fontesPendentes+=arquivos.length-i;
+        ytImportacaoFila=ResumoImportacaoYT.somar(ytImportacaoFila,resumoImportacao);
         ytImportando=false;encerrarLocalYT();
       }
       if(nFalhas>falharam.length)falharam.push((nFalhas-falharam.length)+' aviso(s) adicionais; divida o lote e reveja os arquivos.');
@@ -9601,7 +9647,8 @@ var Tubo = (function () {
 
   $('ytLimparLote').addEventListener('click', function () {
     if (ytARodar||ytImportando) return;
-    ytLote.forEach(LegendasResumo.invalidar);ytLote = []; ytResultados = [];ytParcial=false;ytLoteTotal=0;
+    ytLote.forEach(LegendasResumo.invalidar);ytLote = []; ytResultados = [];ytParcial=false;ytLoteTotal=0;ytImportacaoFila=ResumoImportacaoYT.vazio();ytImportacaoLote=ResumoImportacaoYT.vazio();
+    $('ytImportacaoResultado').hidden=true;$('ytImportacaoResultado').textContent='';
     desenharLote();
     ytResultsEl.innerHTML = '';
     $('ytBatch').hidden = true;$('buscaLoteYT').replaceChildren();$('selecaoYT').replaceChildren();selecaoYT=null;
@@ -9751,11 +9798,14 @@ var Tubo = (function () {
   function refrescarLoteYT() {
     atualizarProtecaoSessao();
     var bar = $('ytBatch');
-    anexarBuscaLote($('buscaLoteYT'),ytResultados,ytParcial);
-    selecaoYT=montarSelecaoExportacao($('selecaoYT'),ytResultados,ytParcial,ytLoteTotal,$('ytZip'),$('ytJoin'));
-    if (ytResultados.length < 2&&!(ytParcial&&ytResultados.length===1)) { bar.hidden = true; return; }
+    var incompleta=ResumoImportacaoYT.tem(ytImportacaoLote),nota=$('ytImportacaoResultado');
+    nota.hidden=!incompleta||!ytResultados.length;
+    nota.textContent=nota.hidden?'':'Importação local incompleta na origem destes resultados: '+ResumoImportacaoYT.texto(ytImportacaoLote)+' ZIP e conjunto levam nota separada; downloads individuais mantêm o texto.';
+    anexarBuscaLote($('buscaLoteYT'),ytResultados,ytParcial,incompleta);
+    selecaoYT=montarSelecaoExportacao($('selecaoYT'),ytResultados,ytParcial,ytLoteTotal,$('ytZip'),$('ytJoin'),ytImportacaoLote,ResumoImportacaoYT.tem);
+    if (ytResultados.length < 2&&!((ytParcial||incompleta)&&ytResultados.length===1)) { bar.hidden = true; return; }
     var bytes=ytResultados.reduce(function(n,r){return n+r.bytes;},0),contagem=$('ytBatchCount');
-    contagem.textContent=(ytParcial?'Lote parcial · ':'')+ytResultados.length+(ytResultados.length===1?' arquivo convertido · ':' arquivos convertidos · ')+fmtBytesShort(bytes)+' de saída UTF-8';
+    contagem.textContent=(incompleta?'Importação local incompleta · ':'')+(ytParcial?'Lote parcial · ':'')+ytResultados.length+(ytResultados.length===1?' arquivo convertido · ':' arquivos convertidos · ')+fmtBytesShort(bytes)+' de saída UTF-8';
     contagem.title=bytes+' bytes UTF-8 nos resultados individuais (sem cabeçalhos do ZIP/conjunto).';
     bar.hidden = false;
   }
@@ -9769,8 +9819,8 @@ var Tubo = (function () {
 
     var op={formato:formatoYT(),blocos:ytBlocosAtual(),perfil:ytPerfilAtual(),pro:ajustesPro()}; ytLoteOp=op;
     prontos=prontos.map(function(it){return Object.assign({},it);});
-    ytARodar = true;ytParcial=false;ytLoteTotal=prontos.length;comecarLocalYT();
-    ytResultsEl.innerHTML = ''; ytResultados = []; $('ytBatch').hidden = true;$('buscaLoteYT').replaceChildren();$('selecaoYT').replaceChildren();selecaoYT=null;
+    ytARodar = true;ytParcial=false;ytLoteTotal=prontos.length;ytImportacaoLote=Object.assign({},ytImportacaoFila);comecarLocalYT();
+    ytResultsEl.innerHTML = ''; ytResultados = []; $('ytBatch').hidden = true;$('ytImportacaoResultado').hidden=true;$('ytImportacaoResultado').textContent='';$('buscaLoteYT').replaceChildren();$('selecaoYT').replaceChildren();selecaoYT=null;
 
     for (var i = 0; i < prontos.length; i++) {
       if(ytCancelado)break;
@@ -9817,11 +9867,12 @@ var Tubo = (function () {
         if (partes) paraZip = paraZip.concat(partes); else paraZip.push(r);
       });
       if(parcial)paraZip.unshift({name:'LEIA-ME-lote-parcial.txt',text:notaLoteYT(sel)});
+      if(sel.importacaoIncompleta)paraZip.unshift({name:'LEIA-ME-importacao-incompleta.txt',text:ResumoImportacaoYT.nota(sel.importacao)});
       if(sel.filtrada)paraZip.unshift({name:'LEIA-ME-selecao.txt',text:notaSelecao(sel)});
       var blob = await MakeZip.makeZip(paraZip, function (feito, total) {
         b.textContent = 'A compactar… ' + (feito + 1) + '/' + total;
       });
-      baixarBlob('transcricoes-'+(sel.filtrada?'selecao-':'')+(parcial?'parcial-':'') + new Date().toISOString().slice(0, 10) + '.zip', blob);
+      baixarBlob('transcricoes-'+(sel.filtrada?'selecao-':'')+(parcial?'parcial-':'')+(sel.importacaoIncompleta?'importacao-incompleta-':'') + new Date().toISOString().slice(0, 10) + '.zip', blob);
     } catch (e) {
       aviso('O .zip não foi gerado', e.message || 'erro desconhecido', true);
     }
@@ -9836,10 +9887,10 @@ var Tubo = (function () {
     var juntos = sel.itens.map(function (r) {
       return r.text.replace(/^---\n[\s\S]*?\n---\n+/, '');
     }).join('\n\n---\n\n');
-    var parcial=sel.parcial, base='playlist'+(sel.filtrada?'-selecao':'')+(parcial?'-parcial':'');
+    var parcial=sel.parcial, base='playlist'+(sel.filtrada?'-selecao':'')+(parcial?'-parcial':'')+(sel.importacaoIncompleta?'-importacao-incompleta':'');
     var cabeca = (sel.filtrada?'# Playlist — seleção de resultados':parcial?'# Playlist parcialmente convertida':'# Playlist convertida')+'\n\n_' + sel.itens.length +
       ' vídeos · gerado em ' + new Date().toISOString().slice(0, 10) + '_\n\n';
-    juntos = cabeca + (sel.filtrada?notaSelecao(sel)+'\n\n':'') + (parcial?notaLoteYT(sel)+'\n\n':'') + juntos;
+    juntos = cabeca + (sel.filtrada?notaSelecao(sel)+'\n\n':'') + (parcial?notaLoteYT(sel)+'\n\n':'') + (sel.importacaoIncompleta?ResumoImportacaoYT.nota(sel.importacao)+'\n\n':'') + juntos;
 
     var ext = ytLoteOp.formato === 'txt' ? '.txt' : '.md';
     var partes = dividirEmBlocos(juntos, ytLoteOp.blocos,base,ext);

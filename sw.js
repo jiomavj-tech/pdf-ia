@@ -19,7 +19,7 @@
 
 // Ao incrementar, atualizar também o número mostrado no rodapé do index.html
 // (elemento #versaoApp): é por ele que se vê qual a versão a correr.
-const VERSAO = 'pdf-ia-v89';
+const VERSAO = 'pdf-ia-v90';
 const PREFIXO = 'pdf-ia-v';
 // Alterar este manifesto de integridade e revisar o cache quando um ativo OCR mudar.
 // Não são hashes de documentos: apenas dos seis arquivos distribuídos pelo app.

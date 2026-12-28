@@ -10,7 +10,7 @@ const buckets=new Map();
 const events={};
 const calls=[],opcoesFetch=[];
 let falhaPut=false,falhaOpen=false;
-const shell='<html><b id="versaoApp">89</b><button id="btnConverter"></button><button id="ytConverter"></button></html>';
+const shell='<html><b id="versaoApp">90</b><button id="btnConverter"></button><button id="ytConverter"></button></html>';
 const html=t=>new Response(t,{headers:{'content-type':'text/html'}});
 let nextResponse=()=>html(shell);
 const cacheFor=name=>{
@@ -43,8 +43,8 @@ await cacheFor('pdf-ia-v21').put(scope+'ocr/private-file.pdf',new Response('nao 
 const trigger=async n=>{let p;events[n]({waitUntil:x=>p=x});await p;};
 nextResponse=()=>html('<html>Erro temporário</html>');
 await assert.rejects(trigger('install'),/Shell offline inválido/);
-assert(buckets.has('pdf-ia-v19'));assert(!await cacheFor('pdf-ia-v89').match(index));
-nextResponse=()=>html(shell.replace('>89<','>88<'));
+assert(buckets.has('pdf-ia-v19'));assert(!await cacheFor('pdf-ia-v90').match(index));
+nextResponse=()=>html(shell.replace('>90<','>89<'));
 await assert.rejects(trigger('install'),/Shell offline inválido/);
 nextResponse=()=>new Response(shell,{headers:{'content-type':'text/plain'}});
 await assert.rejects(trigger('install'),/Shell offline inválido/);
@@ -77,13 +77,13 @@ assert.equal(get(scope+'private-user.pdf','cors'),undefined);
 assert.equal(get(scope+'repetidor/','cors'),undefined);
 assert.equal(get(scope+'ocr/private-file.pdf','cors'),undefined);
 assert.equal(await (await get(scope+'?v=20')).text(),shell);
-assert(!buckets.get('pdf-ia-v89').has(scope+'?v=20'));
+assert(!buckets.get('pdf-ia-v90').has(scope+'?v=20'));
 nextResponse=()=>html('<html>ERRO 200</html>');
 assert.equal(await(await get(scope)).text(),'<html>ERRO 200</html>');
-assert.equal(await(await cacheFor('pdf-ia-v89').match(index)).text(),shell);
-nextResponse=()=>html(shell.replace('>89<','>90<'));
-assert.equal(await(await get(scope)).text(),shell.replace('>89<','>90<'));
-assert.equal(await(await cacheFor('pdf-ia-v89').match(index)).text(),shell);
+assert.equal(await(await cacheFor('pdf-ia-v90').match(index)).text(),shell);
+nextResponse=()=>html(shell.replace('>90<','>91<'));
+assert.equal(await(await get(scope)).text(),shell.replace('>90<','>91<'));
+assert.equal(await(await cacheFor('pdf-ia-v90').match(index)).text(),shell);
 nextResponse=()=>html(shell);falhaPut=true;
 assert.equal(await(await get(scope)).text(),shell);falhaPut=false;falhaOpen=true;
 assert.equal(await(await get(scope)).text(),shell);
@@ -121,7 +121,7 @@ for(const nome of ['imagens.js','worker.min.js','tesseract.min.js','tesseract-co
 console.log('Cache: seis ativos OCR exatos, migração válida/inválida, recusa 200/tamanho/SHA, cache corrompido recuperável, offline e quota/cache indisponível aprovados.');
 
 assert(buckets.get('pdf-ia-ocr-r2').has(ocr));
-assert(!buckets.get('pdf-ia-v89').has(ocr));
+assert(!buckets.get('pdf-ia-v90').has(ocr));
 
 // A script can fire load without exposing its expected global (e.g. a
 // direct file:// context without the service worker). The failed promise

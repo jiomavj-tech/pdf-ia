@@ -206,3 +206,20 @@ for(const texto of ['', 'Ação 😀\r\n', 'e\u0301', '漢字', 'a\uD800z', 'A\r
 const cmp=(a,b)=>JSON.parse(JSON.stringify(metricCtx.compararQuantidade(a,b,'menor','maior','igual','incerto')));
 assert.deepEqual(cmp(100,60),{valor:'40%',rotulo:'menor'});assert.deepEqual(cmp(100,160),{valor:'60%',rotulo:'maior'});assert.deepEqual(cmp(100,100),{valor:'0%',rotulo:'igual'});assert.deepEqual(cmp(0,20),{valor:'—',rotulo:'incerto'});assert.deepEqual(cmp(1000,1001),{valor:'<1%',rotulo:'maior'});
 console.log('Métricas: UTF-8 exato em acentos/emoji/CRLF/Unicode inválido substituído, maior/menor/igual/indisponível e variação abaixo de 1%.');
+
+// Local-import provenance is independent of conversion counts, snapshots,
+// selection, and unknown totals; no omitted filename or text enters notes.
+const origemCtx=vm.createContext({});
+vm.runInContext(html.slice(html.indexOf('  var ResumoImportacaoYT='),html.indexOf('  var ytImportacaoFila=')),origemCtx);
+const Y=origemCtx.ResumoImportacaoYT;
+const vazioY=Y.vazio();assert.equal(Y.tem(vazioY),false);
+const fonteY=Object.assign(Y.vazio(),{fontesRecusadas:2,fontesPendentes:1,fontesIgnoradas:3,nome:'NAO_EXPORTAR'});
+const entradaY=Object.assign(Y.vazio(),{entradasRecusadas:4,entradasPendentes:5,legenda:'NAO_EXPORTAR'});
+const combinadoY=Y.somar(fonteY,entradaY);assert.equal(Y.tem(combinadoY),true);
+assert.deepEqual(JSON.parse(JSON.stringify(combinadoY)),{fontesIgnoradas:3,fontesRecusadas:2,fontesPendentes:1,entradasRecusadas:4,entradasPendentes:5});
+const snapshotY=Object.assign({},combinadoY),notaY=Y.nota(snapshotY);
+assert.match(notaY,/3 fonte\(s\) de extensão não admitida/);assert.match(notaY,/2 fonte\(s\) local\(is\) recusada/);
+assert.match(notaY,/1 fonte\(s\) escolhida\(s\) não inspecionada/);assert.match(notaY,/4 entrada\(s\) de lote identificado recusada/);assert.match(notaY,/5 entrada\(s\) de lote identificado não processada/);
+assert.match(notaY,/não permite inferir quantas transcrições faltam/);assert.match(notaY,/não são contagem de resultados convertidos/);assert(!notaY.includes('NAO_EXPORTAR'));
+assert(!Y.nota(entradaY).includes('não permite inferir'));assert.equal(Y.somar(combinadoY,entradaY).entradasPendentes,10);assert.equal(snapshotY.entradasPendentes,5);assert.equal(combinadoY.entradasPendentes,5);
+console.log('Proveniência local de legendas: fontes/extensões e entradas conhecidas separadas; agregação imutável, snapshot e nota sem conteúdo omitido.');

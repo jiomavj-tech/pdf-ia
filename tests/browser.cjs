@@ -41,7 +41,7 @@ const root=path.resolve(__dirname,'..');
     await p.goto(url+'/pdf-ia/');await p.evaluate(()=>navigator.serviceWorker.ready);
     await p.waitForFunction(()=>navigator.serviceWorker.controller!==null);
     assert((await p.evaluate(()=>caches.keys())).includes('outro-app-v1'));
-    assert.equal(await p.locator('#versaoApp').textContent(),'89');
+    assert.equal(await p.locator('#versaoApp').textContent(),'90');
     const guard=()=>p.evaluate(()=>{const e=new Event('beforeunload',{cancelable:true});window.dispatchEvent(e);return e.defaultPrevented;});
     assert.equal(await guard(),false);assert(await p.locator('#sessaoLocalAviso').isHidden());
     await p.locator('#aba-yt').click();if(!(await p.locator('#ytCola').isVisible()))await p.locator('.yt-outras>summary').click();
@@ -70,7 +70,7 @@ const root=path.resolve(__dirname,'..');
     assert(await p.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1));
     await c.setOffline(true);await p.goto(url+'/pdf-ia/?offline=1');
     assert.equal(await p.evaluate(async()=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await (await fetch('ocr/worker.min.js')).arrayBuffer())),x=>x.toString(16).padStart(2,'0')).join('')),shaWorker);
-    assert.equal(await p.locator('#versaoApp').textContent(),'89');
+    assert.equal(await p.locator('#versaoApp').textContent(),'90');
     assert(await p.locator('#batch').isHidden());assert(await p.locator('#ytBatch').isHidden());
     // Offline after verified precache, isolated original demo PDF/VTT.
     await p.locator('#demoLocal summary').click();
@@ -1201,7 +1201,8 @@ const root=path.resolve(__dirname,'..');
       const u=new Uint8Array(bytes),its=ReadZip.listar(u);
       return Promise.all(its.map(async i=>({nome:i.nome,texto:new TextDecoder().decode(await ReadZip.extrair(u,i))})));
     },dadosZip);
-    assert.equal(zipInspecao.length,2);
+    assert.equal(zipInspecao.length,3);assert.equal(zipInspecao[0].nome,'LEIA-ME-importacao-incompleta.txt');
+    assert.match(zipInspecao[0].texto,/1 fonte\(s\) local\(is\) recusada/);assert.match(zipInspecao[0].texto,/2 entrada\(s\) de lote identificado recusada/);
     assert(zipInspecao.every(i=>/\.txt$/.test(i.nome)&&!i.nome.includes('/')&&!i.nome.includes('..')));
     assert(zipInspecao.some(i=>i.texto.includes('identificador inválido')&&!i.texto.includes('youtube.com/watch?v=../../')));
     assert(zipInspecao.some(i=>i.nome.endsWith('-abcdefghijk.txt')));
@@ -1387,22 +1388,72 @@ const root=path.resolve(__dirname,'..');
       arquivo('06.lote.json',Buffer.from('{"tipo":"lote",')),
       arquivo('07.lote.json',Buffer.from('{"tipo":"lote","videos":[]}')),
       arquivo('08.json',Buffer.from('{"qualquer":1}')),
-      arquivo('09.lote.json',Buffer.from(JSON.stringify({tipo:'lote',videos:[{legenda:'a\uD800'}, {legenda:phrase,titulo:'Válida'}]}))),
-      arquivo('10.json3',Buffer.from(JSON.stringify({events:[{segs:[{utf8:'a\uD800'}]}]})))
+      arquivo('09.lote.json',Buffer.from(JSON.stringify({tipo:'lote',videos:[{legenda:'a\uD800'}, {legenda:phrase,titulo:'Válida',videoId:'ID-INVALIDO-EXTRA'}]}))),
+      arquivo('10.json3',Buffer.from(JSON.stringify({events:[{segs:[{utf8:'a\uD800'}]}]}))),
+      arquivo('11-extensao-invalida.bin',Buffer.from('Fonte fictícia não inspecionada.'))
     ]);
     await p.waitForFunction(()=>document.querySelector('#ytResults').textContent.includes('JSON inválido'));
     const avisos=await p.locator('#ytResults').textContent();
     assert.match(avisos,/codificação inválida ou incerta/);assert.match(avisos,/NUL/);
     assert.match(avisos,/lote vazio/);assert.match(avisos,/JSON sem lista/);assert.match(avisos,/Unicode inválido/);
     assert.equal(await p.locator('#ytLista .yt-item').count(),4);
+    assert.match(avisos,/identificador inválido; legenda mantida sem link/);
+    const avisoOrigemYT=await p.locator('#ytImportacaoAviso').textContent();
+    assert.match(avisoOrigemYT,/1 fonte\(s\) de extensão não admitida/);
+    assert.match(avisoOrigemYT,/7 fonte\(s\) local\(is\) recusada\(s\)/);
+    assert.match(avisoOrigemYT,/1 entrada\(s\) de lote identificado recusada\(s\)/);
+    assert(!/não processada|após interrupção ou limite/.test(avisoOrigemYT));
     await p.locator('#ytConverter').click();
     await p.locator('#ytBatch').waitFor({state:'visible'});
     assert.equal(await p.locator('#ytResults article pre').count(),4);
-    for(const txt of await p.locator('#ytResults article pre').allTextContents())assert(txt.includes(phrase)&&!txt.includes('�'));
-    await p.locator('#ytLimparLote').click();
+    const origemTxt=await p.locator('#ytResults article pre').allTextContents();
+    for(const txt of origemTxt)assert(txt.includes(phrase)&&!txt.includes('�'));
+    assert.match(await p.locator('#ytBatchCount').textContent(),/Importação local incompleta/);
+    assert(!/Lote parcial/.test(await p.locator('#ytBatchCount').textContent()));
+    const origemZip=await zipBytes('#ytZip');assert.equal(origemZip.length,5);assert.equal(origemZip[0][0],'LEIA-ME-importacao-incompleta.txt');
+    assert.match(origemZip[0][1],/7 fonte\(s\) local\(is\) recusada/);assert.match(origemZip[0][1],/1 entrada\(s\) de lote identificado recusada/);
+    assert(!/04-codificacao|11-extensao|ID-INVALIDO|Válida|Ação de ensaio/.test(origemZip[0][1]));
+    assert.deepEqual(origemZip.slice(1).map(x=>x[1]),origemTxt);
+    await p.locator('#selecaoYT summary').click();await p.locator('#selecaoYT input').first().uncheck();
+    const origemSel=await zipBytes('#ytZip');assert.deepEqual(origemSel.map(x=>x[0]),['LEIA-ME-selecao.txt','LEIA-ME-importacao-incompleta.txt',...origemZip.slice(2).map(x=>x[0])]);
+    assert.match(origemSel[0][1],/3 de 4 resultados/);assert.match(origemSel[0][1],/a importação teve pendências/);
+    assert.equal(origemSel[1][1],origemZip[0][1]);assert.deepEqual(origemSel.slice(2).map(x=>x[1]),origemTxt.slice(1));
+    // Independent conversion partiality and local import provenance coexist.
+    await p.evaluate(()=>{
+      const caixa=document.querySelector('#ytResults'),o=new MutationObserver(()=>{
+        if(caixa.querySelectorAll('article pre').length>=2){o.disconnect();document.querySelector('#ytCancelar').click();}
+      });o.observe(caixa,{childList:true});
+    });
+    await p.locator('#ytConverter').click();await p.waitForFunction(()=>document.querySelector('#ytProgress').hidden&&document.querySelector('#ytResults').textContent.includes('Conversão interrompida'));
+    const ambosZip=await zipBytes('#ytZip');assert.equal(ambosZip.length,4);
+    assert.deepEqual(ambosZip.slice(0,2).map(x=>x[0]),['LEIA-ME-importacao-incompleta.txt','LEIA-ME-lote-parcial.txt']);
+    assert.equal(ambosZip[0][1],origemZip[0][1]);assert.match(ambosZip[1][1],/2 transcrições com resultado de 4/);
+    await p.locator('#selecaoYT summary').click();await p.locator('#selecaoYT input').first().uncheck();
+    const tresNotas=await zipBytes('#ytZip');
+    assert.deepEqual(tresNotas.slice(0,3).map(x=>x[0]),['LEIA-ME-selecao.txt','LEIA-ME-importacao-incompleta.txt','LEIA-ME-lote-parcial.txt']);
+    assert.equal(tresNotas.length,4);assert.equal(tresNotas[1][1],origemZip[0][1]);
+    await p.locator('#ytConverter').click();await p.waitForFunction(()=>document.querySelector('#ytProgress').hidden&&document.querySelectorAll('#ytResults pre').length===4);
+    assert.deepEqual(await zipBytes('#ytZip'),origemZip);
+    // A subsequent rejected source updates only queue provenance; previous
+    // results and their export note retain the snapshot until reconversion.
+    await p.locator('#ytFile').setInputFiles(arquivo('novo-invalido.json',Buffer.from('{')));
+    await p.waitForFunction(()=>document.querySelector('#ytImportacaoAviso').textContent.includes('8 fonte(s) local(is) recusada(s)'));
+    assert.match(await p.locator('#ytImportacaoResultado').textContent(),/7 fonte\(s\) local\(is\) recusada/);
+    assert.deepEqual(await zipBytes('#ytZip'),origemZip);
+    await p.locator('#ytConverter').click();await p.waitForFunction(()=>document.querySelector('#ytProgress').hidden&&document.querySelectorAll('#ytResults pre').length===4);
+    const origemNovo=await zipBytes('#ytZip');assert.match(origemNovo[0][1],/8 fonte\(s\) local\(is\) recusada/);assert.deepEqual(origemNovo.slice(1),origemZip.slice(1));
+    assert(!JSON.stringify(await p.evaluate(()=>Object.entries(localStorage))).includes('importacao-incompleta'));
+    await p.locator('#ytLimparLote').click();assert(await p.locator('#ytImportacaoAviso').isHidden());assert(await p.locator('#ytImportacaoResultado').isHidden());
+    await p.locator('#ytFile').setInputFiles(arquivo('isolado.bin',Buffer.from('Extensão fictícia.')));
+    assert(await p.locator('#ytLimparOrigemVazia').isVisible());assert(await p.locator('#ytLote').isHidden());
+    await p.locator('#ytLimparOrigemVazia').click();assert(await p.locator('#ytImportacaoAviso').isHidden());assert(await p.locator('#ytLimparOrigemVazia').isHidden());
     const cap=JSON.stringify({tipo:'lote',videos:Array.from({length:501},(_,i)=>({legenda:'Frase fictícia '+i,titulo:'Teste '+i}))});
-    await p.locator('#ytFile').setInputFiles(arquivo('limite.lote.json',Buffer.from(cap)));
+    await p.locator('#ytFile').setInputFiles([arquivo('limite.lote.json',Buffer.from(cap)),arquivo('zz-pendente.txt',Buffer.from('Fonte posterior fictícia.'))]);
     await p.waitForFunction(()=>document.querySelector('#ytResults').textContent.includes('limite de 500 itens'));
+    const limiteOrigem=await p.locator('#ytImportacaoAviso').textContent();
+    assert.match(limiteOrigem,/1 fonte\(s\) escolhida\(s\) não inspecionada/);
+    assert.match(limiteOrigem,/1 entrada\(s\) de lote identificado não processada/);
+    assert(!/recusada/.test(limiteOrigem));
     assert.equal(await p.locator('#ytLista .yt-item').count(),40);assert.match(await p.locator('#ytResumo').textContent(),/500 vídeo\(s\).*500 com transcrição.*500 selecionada/);
     await p.locator('#ytUltima').click();await p.waitForFunction(()=>document.querySelector('#ytPaginaInfo').textContent.includes('481–500 de 500'));
     assert.equal(await p.locator('#ytLista .yt-item').count(),20);assert.equal(await p.locator('#ytLista .yt-item-num').first().textContent(),'481');
@@ -1465,11 +1516,23 @@ const root=path.resolve(__dirname,'..');
     assert(!await p.locator('#ytUsarCola').isDisabled());
     assert(await p.locator('#ytCancelar').isHidden());
     // Imported one accepted source, then conversion of that source completes.
-    // Do not confuse import interruption with a partial conversion.
+    // Import interruption gets a separate note, not a partial conversion.
+    assert.match(await p.locator('#ytImportacaoAviso').textContent(),/1 fonte\(s\) escolhida\(s\) não inspecionada/);
     await p.locator('#ytConverter').click();
     await p.waitForFunction(()=>document.querySelector('#ytProgress').hidden&&document.querySelector('#ytResults pre'));
-    assert(await p.locator('#ytBatch').isHidden());
+    assert(await p.locator('#ytBatch').isVisible());assert.match(await p.locator('#ytBatchCount').textContent(),/Importação local incompleta · 1 arquivo convertido/);
+    assert(!/Lote parcial/.test(await p.locator('#ytBatchCount').textContent()));
     assert(!/Conversão interrompida|Conversão com falhas/.test(await p.locator('#ytResults').textContent()));
+    const umOrigem=await zipBytes('#ytZip');assert.equal(umOrigem.length,2);assert.equal(umOrigem[0][0],'LEIA-ME-importacao-incompleta.txt');
+    assert.match(umOrigem[0][1],/1 fonte\(s\) escolhida\(s\) não inspecionada/);
+    assert(!/02-lento|Segunda não deve entrar/.test(umOrigem[0][1]));assert.equal(umOrigem[1][1],await p.locator('#ytResults pre').textContent());
+    const umOrigemJoinWait=p.waitForEvent('download');await p.locator('#ytJoin').click();const umOrigemJoin=await umOrigemJoinWait;
+    assert.equal(umOrigemJoin.suggestedFilename(),'playlist-importacao-incompleta.txt');assert(fs.readFileSync(await umOrigemJoin.path(),'utf8').includes(umOrigem[0][1]));
+    await p.locator('#ytLimparLote').click();assert(await p.locator('#ytImportacaoAviso').isHidden());
+    // Clean one-result origin stays without collective export.
+    await p.locator('#ytFile').setInputFiles(arquivo('controle-limpo.txt',Buffer.from('Legenda fictícia integral.')));
+    await p.locator('#ytConverter').click();await p.waitForFunction(()=>document.querySelector('#ytProgress').hidden&&document.querySelector('#ytResults pre'));
+    assert(await p.locator('#ytBatch').isHidden());assert(await p.locator('#ytImportacaoResultado').isHidden());
     await p.evaluate(()=>{
       const caixa=document.querySelector('#ytResults'),original=caixa.appendChild;
       caixa.appendChild=function(no){
@@ -1484,6 +1547,7 @@ const root=path.resolve(__dirname,'..');
     await p.waitForFunction(()=>window.ytUltimoCancelou&&document.querySelector('#ytProgress').hidden&&document.querySelector('#ytResults pre'));
     assert(await p.locator('#ytBatch').isHidden());
     assert(!/Conversão interrompida|Conversão com falhas/.test(await p.locator('#ytResults').textContent()));
+    console.log('YT_ORIGEM_LOCAL',JSON.stringify({recusadasFonte:7,recusadaEntrada:1,extensaoIgnorada:1,limiteEntrada:1,limiteFonte:1,cancelFonte:1,snapshot:true,selecao:true,tresNotas:true,origemLimpaUmSemPacote:true,origemIncompletaUmComPacote:true,bytesPreservados:true}));
     await p.locator('#ytLimparLote').click();
 
     // Conversão: interromper antes do primeiro, após um e após dois resultados e conferir fila/ZIP.
@@ -1696,7 +1760,7 @@ const root=path.resolve(__dirname,'..');
     draft=p.locator('#ytLista textarea');await draft.fill(badDraft);await draft.press('Tab');
     assert.equal(await draft.inputValue(),badDraft);
     await p.evaluate(()=>{LegendasEntrada.admitir=window.__admitirOriginal;Legendas.ler=window.__lerOriginal;});
-    await p.reload();assert.equal(await p.locator('#versaoApp').textContent(),'89');
+    await p.reload();assert.equal(await p.locator('#versaoApp').textContent(),'90');
     assert.equal(await p.locator('#ytLista .yt-item').count(),0);assert.equal(await p.locator('#ytCola').inputValue(),'');
     assert(!JSON.stringify(await p.evaluate(()=>({...localStorage}))).includes('MARCADOR_INVALIDO'));
     console.log('Colagem local: limite/Unicode antes de parser, rascunho intacto em redraw, exclusão de conversão, correção, preflight preserva resultados e reload sem persistência.');
