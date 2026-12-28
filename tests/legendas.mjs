@@ -138,3 +138,28 @@ assert.throws(()=>E.validarLote(['válido','x\u0000y']),/NUL/);
 assert.throws(()=>E.validarLote(['válido','x\uD800']),/Unicode inválido/);
 assert.throws(()=>E.validarLote('texto'),/Seleção inválida/);
 console.log('Admissão e preflight local: limites reais 500/32M, surrogate, NUL, tipo e seleção cumulativa.');
+
+// Only format/word-count metadata is cached; exported bodies and parser results are not.
+const S=ctx.LegendasResumo;
+const benchItems=Array.from({length:20},(_,i)=>({legenda:Array.from({length:250},(_,j)=>'Uma fala sintética de validação local número '+i+'-'+j+'.').join('\n')}));
+const oldSummary=t=>L.ler(t).formato+' · '+t.trim().split(/\s+/).length;
+let mark=performance.now(),baseline=[];
+for(let r=0;r<20;r++)baseline=benchItems.map(it=>oldSummary(it.legenda));
+const baselineMs=performance.now()-mark;
+let parses=0,originalLer=L.ler;L.ler=(...args)=>{parses++;return originalLer(...args);};
+mark=performance.now();let cached=[];
+for(let r=0;r<20;r++)cached=benchItems.map(it=>{
+ const x=S.obter(it);assert.deepEqual(Array.from(Object.keys(x)),['formato','palavras']);return x.formato+' · '+x.palavras;
+});
+const cacheMs=performance.now()-mark;
+assert.deepEqual(cached,baseline);assert.equal(parses,20);
+const sample={legenda:' \tAção 😀\r\nbola '};
+const first=S.obter(sample);assert.equal(first.palavras,3);assert.equal(S.obter(sample),first);
+sample.legenda='WEBVTT\n\n00:00.000 --> 00:02.000\nTexto novo.';S.invalidar(sample);
+const second=S.obter(sample);assert.equal(second.formato,'vtt');assert.notEqual(first,second);
+sample.legenda='Outro texto.';const parsed=L.ler(sample.legenda),beforeDefine=parses;
+const third=S.definir(sample,parsed);assert.equal(third.formato,'texto');assert.equal(third.palavras,2);
+assert.equal(S.obter(sample),third);assert.equal(parses,beforeDefine);
+S.invalidar(sample);assert.notEqual(S.obter(sample),third);assert.equal(parses,beforeDefine+1);
+L.ler=originalLer;
+console.log('Resumo efêmero benchmark: 20 legendas /',benchItems.reduce((n,i)=>n+i.legenda.length,0),'chars / 20 redraws; antes 400 parses',Math.round(baselineMs),'ms, cache 20 parses',Math.round(cacheMs),'ms; contagem/formato iguais, invalidação/sem texto cacheado aprovados.');
