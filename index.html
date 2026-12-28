@@ -945,11 +945,11 @@
       <p id="diagLocalStatus" role="status">Verificação opcional, sem abrir documentos, sem enviar informações e sem fazer requisições de rede.</p>
       <ul id="diagLocalLista" hidden></ul>
       <p>O repetidor opcional só envia ao serviço escolhido o endereço YouTube confirmado e o idioma quando você pede Busca ou abre uma playlist pelo repetidor. Não envia seus PDFs, transcrições importadas ou resultados. Abrir links leva a outros sites. Preferências do app ficam no navegador; não coloque senhas ou chaves secretas no endereço do repetidor.</p>
-      <p>No .md, endereços e marcação do texto extraído ficam literais; somente links da fonte YouTube reconhecida são clicáveis. O .txt mantém o texto extraído. Renderizadores externos podem interpretar Markdown de outras formas. A estimativa usa cerca de 4 caracteres por token; proteção de marcação literal pode deixar um bloco acima do alvo.</p>
+      <p>No .md, endereços e marcação do texto extraído ficam literais; somente links da fonte YouTube reconhecida são clicáveis. O .txt mantém o texto extraído. Compartilhar arquivo, quando disponível, abre o seletor do sistema apenas por clique; você escolhe o destino. O app não confirma entrega. Renderizadores externos podem interpretar Markdown de outras formas. A estimativa usa cerca de 4 caracteres por token; proteção de marcação literal pode deixar um bloco acima do alvo.</p>
       <p>PDFs protegidos só são convertidos se a abertura por usuário e a permissão geral de extração estiverem confirmadas; OCR não contorna restrições. Só a árvore de páginas da referência cruzada atual é lida. Alguns casos de ocultação explícita, camadas opcionais, CropBox, recorte de texto (Tr 7) e extensão declarada fora de BBox de formulário levam à omissão da página com nota. <b>Não é um verificador de anonimização ou da aparência visível.</b> Use uma cópia autorizada com apenas o conteúdo visível incorporado e conferido quando houver material sigiloso ou ocultado. Confira a conversão no original.</p>
     </details>
     <p class="direitos">© 2026 Jeovani · Todos os direitos reservados. Usar é livre; copiar, redistribuir, hospedar ou vender exige autorização.
-      <span class="versao">versão <b id="versaoApp">78</b><span id="versaoEstado"></span></span></p>
+      <span class="versao">versão <b id="versaoApp">79</b><span id="versaoEstado"></span></span></p>
   </footer>
 
   <div class="avisos" id="avisos" role="status" aria-live="polite" aria-atomic="false"></div>
@@ -7388,23 +7388,62 @@ var Tubo = (function () {
     return new Promise(function(resolve,reject){
       function legacy(){
         if(text.length>MAX_PREVIA_INTEGRAL){reject(new Error('cópia manual grande'));return;}
+        var ta=null,anterior=document.activeElement;
         try{
-          var ta=document.createElement('textarea');
+          ta=document.createElement('textarea');
           ta.value=text;
           ta.setAttribute('readonly','');
-          ta.style.position='fixed'; ta.style.left='-9999px'; ta.style.top='0';
+          ta.style.position='fixed';ta.style.left='-9999px';ta.style.top='0';
           document.body.appendChild(ta);
-          ta.focus(); ta.select();
-          try{ ta.setSelectionRange(0, text.length); }catch(e){}
-          var ok=document.execCommand && document.execCommand('copy');
-          document.body.removeChild(ta);
+          ta.focus();ta.select();
+          try{ta.setSelectionRange(0,text.length);}catch(_){}
+          var ok=document.execCommand&&document.execCommand('copy');
           ok?resolve():reject(new Error('bloqueado'));
-        }catch(err){ reject(err); }
+        }catch(err){reject(err);}
+        finally{
+          if(ta){ta.value='';ta.remove();}
+          if(anterior&&anterior.isConnected&&typeof anterior.focus==='function'){
+            try{anterior.focus({preventScroll:true});}catch(_){}
+          }
+        }
       }
-      if(navigator.clipboard && window.isSecureContext){
-        navigator.clipboard.writeText(text).then(resolve, legacy);
-      } else legacy();
+      try{
+        if(navigator.clipboard&&window.isSecureContext&&typeof navigator.clipboard.writeText==='function'){
+          Promise.resolve(navigator.clipboard.writeText(text)).then(resolve,legacy);return;
+        }
+      }catch(_){}
+      legacy();
     });
+  }
+
+  // Compartilhamento de um resultado local: somente clique explícito, sem
+  // sugerir destinatário, sem fallback automático nem confirmar entrega.
+  function botaoPartilhaArquivo(nome,texto,tipo){
+    try{
+      if(!texto||!window.isSecureContext||typeof File!=='function'||
+        typeof navigator.share!=='function'||typeof navigator.canShare!=='function')return null;
+    }catch(_){return null;}
+    var b=document.createElement('button');b.type='button';b.className='ghost';
+    b.textContent='Compartilhar arquivo';b.title='Abre o compartilhamento do sistema; você escolhe o destino.';
+    b.addEventListener('click',async function(){
+      if(b.disabled)return;
+      var dados;
+      try{
+        dados={files:[new File([texto],nome,{type:tipo})]};
+        if(!navigator.canShare(dados)){
+          aviso('Compartilhamento de arquivo indisponível','Use Baixar para guardar o arquivo e escolha o destino depois.',true);return;
+        }
+      }catch(_){aviso('Compartilhamento de arquivo indisponível','Use Baixar para guardar o arquivo.',true);return;}
+      b.disabled=true;
+      try{
+        await navigator.share(dados);
+        aviso('Compartilhamento solicitado ao sistema','O app não confirma entrega ao destino.');
+      }catch(e){
+        if(e&&e.name==='AbortError')aviso('Compartilhamento cancelado','O resultado continua disponível.');
+        else aviso('Compartilhamento não concluído','O resultado foi mantido. Baixe o arquivo se precisar.',true);
+      }finally{b.disabled=false;}
+    });
+    return b;
   }
 
   var MAX_PREVIA_INTEGRAL=200000, TAM_PARTE_PREVIA=12000;
@@ -7840,6 +7879,7 @@ var Tubo = (function () {
     });
     var cp=document.createElement('button'); cp.className='ghost'; cp.textContent='Copiar texto';
     cp.addEventListener('click',function(){
+      if(!text){aviso('Sem texto para copiar','Confira as opções de extração.');return;}
       copyText(text).then(function(){
         cp.textContent='Copiado';
         setTimeout(function(){cp.textContent='Copiar texto';},1600);
@@ -7848,7 +7888,9 @@ var Tubo = (function () {
         copiarManualResultado(previa,cp,'Copiar texto');
       });
     });
-    actions.appendChild(dl); actions.appendChild(cp); el.appendChild(actions);
+    actions.appendChild(dl);actions.appendChild(cp);
+    var partilha=!blocos&&botaoPartilhaArquivo(name,text,ext==='.md'?'text/markdown;charset=utf-8':'text/plain;charset=utf-8');
+    if(partilha)actions.appendChild(partilha);el.appendChild(actions);
     batchResults.push({name:name,text:text,parcial:origem.parcial,mapaOrigem:mapaOrigem,origemNome:file.origemZip||file.webkitRelativePath||file.name});
     return el;
   }
@@ -9405,6 +9447,7 @@ var Tubo = (function () {
     var rotuloCopiar = r.ext === '.txt' ? 'Copiar texto' : 'Copiar Markdown';
     var cp = document.createElement('button'); cp.className = 'ghost'; cp.textContent = rotuloCopiar;
     cp.addEventListener('click', function () {
+      if(!r.md){aviso('Sem texto para copiar','Confira a transcrição.');return;}
       copyText(r.md).then(function () {
         cp.textContent = 'Copiado';
         setTimeout(function () { cp.textContent = rotuloCopiar; }, 1600);
@@ -9414,7 +9457,9 @@ var Tubo = (function () {
       });
     });
 
-    actions.appendChild(dl); actions.appendChild(cp); el.appendChild(actions);
+    actions.appendChild(dl);actions.appendChild(cp);
+    var partilha=!blocos&&botaoPartilhaArquivo(r.nome,r.md,r.ext==='.md'?'text/markdown;charset=utf-8':'text/plain;charset=utf-8');
+    if(partilha)actions.appendChild(partilha);el.appendChild(actions);
     return el;
   }
 
