@@ -308,6 +308,58 @@ function scanPDF(jpeg,mixed,copies=1,config={}){
    const parcial=await dlParcial;
    assert.equal(parcial.suggestedFilename(),'ocr-interrompido-parcial.txt');
    assert.equal(fs.readFileSync(await parcial.path(),'utf8'),interrompido);
+   // Actual engine progress across two pages and a second file. A reused
+   // worker must report the active page/file, not the first callback forever.
+   await p.locator('#filaLimpar').click();
+   const arquivosProgresso=[
+     {name:'ocr-ativo-a.pdf',mimeType:'application/pdf',buffer:scanPDF(jpeg,false,2)},
+     {name:'ocr-ativo-b.pdf',mimeType:'application/pdf',buffer:pure}
+   ];
+   await p.locator('#file').setInputFiles(arquivosProgresso);await p.locator('#optOcr').check();
+   await p.evaluate(()=>{
+     const el=document.querySelector('#progressText'),barra=document.querySelector('#progressBar');
+     window.ocrProgresso={linhas:[],depoisCancel:[],cancelarSegunda:false,cancelou:false};
+     const obs=new MutationObserver(()=>{
+       const texto=el.textContent;
+       if(!texto.includes('Reconhecendo texto'))return;
+       const estado={texto,width:barra.style.width};
+       if(window.ocrProgresso.cancelou){window.ocrProgresso.depoisCancel.push(estado);return;}
+       window.ocrProgresso.linhas.push(estado);
+       if(window.ocrProgresso.cancelarSegunda&&texto.includes('ocr-ativo-b.pdf · OCR página 1')){
+         window.ocrProgresso.cancelou=true;document.querySelector('#btnCancel').click();
+         window.ocrProgresso.canceladoEm=el.textContent;
+       }
+     });obs.observe(el,{childList:true,characterData:true,subtree:true});
+     window.pararObsOcr=()=>obs.disconnect();
+   });
+   await p.locator('#btnConverter').click();
+   await p.waitForFunction(()=>document.querySelector('#progress').hidden&&document.querySelectorAll('#results pre').length===2,undefined,{timeout:120000});
+   const progressoReal=await p.evaluate(()=>window.ocrProgresso);
+   for(const esperado of ['ocr-ativo-a.pdf · OCR página 1 (1/2)','ocr-ativo-a.pdf · OCR página 2 (2/2)','ocr-ativo-b.pdf · OCR página 1 (1/1)']){
+     assert(progressoReal.linhas.some(v=>v.texto.includes(esperado)&&/^\d+%$/.test(v.width)),JSON.stringify({esperado,linhas:progressoReal.linhas}));
+   }
+   const saidasOcrIntegrais=await p.locator('#results pre').allTextContents();
+   assert.match(saidasOcrIntegrais[0],/OCR aplicado nas páginas: 1–2/);
+   assert.match(saidasOcrIntegrais[1],/Documento de teste digitalizado/i);
+   // Cancel during real recognition of the second file, after the first is
+   // complete. The progress callback must not overwrite the stopping state.
+   await p.evaluate(()=>{window.ocrProgresso.cancelarSegunda=true;window.ocrProgresso.linhas=[];});
+   await p.locator('#btnConverter').click();
+   await p.waitForFunction(()=>document.querySelector('#progress').hidden&&document.querySelector('#results').textContent.includes('Conversão cancelada'),undefined,{timeout:120000});
+   const progressoCancel=await p.evaluate(()=>window.ocrProgresso);
+   assert(progressoCancel.cancelou);assert.match(progressoCancel.canceladoEm,/Parando após a etapa atual/);
+   assert.deepEqual(progressoCancel.depoisCancel,[]);
+   const saidasOcrParciais=await p.locator('#results pre').allTextContents();
+   assert.equal(saidasOcrParciais.length,2);assert.equal(saidasOcrParciais[0],saidasOcrIntegrais[0]);
+   assert.match(saidasOcrParciais[1],/interrompida durante OCR/);
+   assert(!/Documento de teste digitalizado/i.test(saidasOcrParciais[1]));
+   assert.equal(await p.locator('#filaLista li').count(),2);assert(await p.locator('#btnConverter').isEnabled());
+   await p.evaluate(()=>window.pararObsOcr());
+   // A new explicit conversion after cleanup returns both original outputs.
+   await p.locator('#btnConverter').click();
+   await p.waitForFunction(()=>document.querySelector('#progress').hidden&&document.querySelectorAll('#results pre').length===2,undefined,{timeout:120000});
+   assert.deepEqual(await p.locator('#results pre').allTextContents(),saidasOcrIntegrais);
+   console.log('OCR_PROGRESSO_ATIVO',JSON.stringify({arquivos:2,paginas:3,callbacksAtivos:progressoReal.linhas.length,cancelouDuranteReconhecimento:true,callbacksAposCancel:progressoCancel.depoisCancel.length,anteriorPreservado:true,repeticaoIgual:true}));
    const novas=requests.slice(before);console.log('Pedidos após desligar servidor:',novas);
    assert(novas.every(r=>r.offline),'servidor incapaz de servir recursos');
    assert(!novas.some(r=>r.url.includes('/ocr/')),'nenhum recurso OCR solicitado da rede offline');

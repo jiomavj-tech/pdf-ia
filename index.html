@@ -1011,7 +1011,7 @@
       <p>PDFs protegidos só são convertidos se a abertura por usuário e a permissão geral de extração estiverem confirmadas; OCR não contorna restrições. Só a árvore de páginas da referência cruzada atual é lida. Alguns casos de ocultação explícita, camadas opcionais, CropBox, recorte de texto (Tr 7) e extensão declarada fora de BBox de formulário levam à omissão da página com nota. <b>Não é um verificador de anonimização ou da aparência visível.</b> Use uma cópia autorizada com apenas o conteúdo visível incorporado e conferido quando houver material sigiloso ou ocultado. Confira a conversão no original.</p>
     </details>
     <p class="direitos">© 2026 Jeovani · Todos os direitos reservados. Usar é livre; copiar, redistribuir, hospedar ou vender exige autorização.
-      <span class="versao">versão <b id="versaoApp">91</b><span id="versaoEstado"></span></span></p>
+      <span class="versao">versão <b id="versaoApp">92</b><span id="versaoEstado"></span></span></p>
   </footer>
 
   <div class="avisos" id="avisos" role="status" aria-live="polite" aria-atomic="false"></div>
@@ -4809,7 +4809,7 @@ var ResumoImportacao=(function(){
    linhas, limpar cabeçalhos, Markdown, blocos) funciona igual. */
 var OCR = (function () {
   var PASTA = "ocr/";
-  var promessaScript = null, worker = null, promessaWorker = null;
+  var promessaScript = null, worker = null, promessaWorker = null, estadoAtual = null, geracaoWorker = 0;
 
   // ---------- carregamento ----------
 
@@ -4838,7 +4838,11 @@ var OCR = (function () {
      sem isto a biblioteca vai buscar tudo a um CDN, que é exatamente o que
      esta aplicação não faz. */
   function iniciar(onEstado) {
+    // O worker pode servir páginas e arquivos sucessivos. O logger não
+    // deve capturar o callback (e o nome da página) da primeira chamada.
+    estadoAtual=typeof onEstado==='function'?onEstado:null;
     if (promessaWorker) return promessaWorker;
+    var geracao=++geracaoWorker;
     promessaWorker = carregarScript().then(function (T) {
       return T.createWorker("por", 1, {
         workerPath: PASTA + "worker.min.js",
@@ -4846,19 +4850,27 @@ var OCR = (function () {
         langPath: PASTA,
         cachePath: PASTA,
         logger: function (m) {
-          if (!onEstado) return;
-          if (m.status === "loading tesseract core") onEstado("A carregar o motor…", m.progress);
-          else if (m.status === "loading language traineddata") onEstado("A carregar o português…", m.progress);
-          else if (m.status === "initializing tesseract" || m.status === "initializing api") onEstado("A preparar…", m.progress);
+          if (geracao!==geracaoWorker||!estadoAtual||!m) return;
+          var texto='',fracao=Number.isFinite(m.progress)?Math.max(0,Math.min(1,m.progress)):null;
+          if (m.status === "loading tesseract core") texto="A carregar o motor…";
+          else if (m.status === "loading language traineddata") texto="A carregar o português…";
+          else if (m.status === "initializing tesseract" || m.status === "initializing api") texto="A preparar…";
+          else if (m.status === "recognizing text") texto="Reconhecendo texto…";
+          if(texto)try{estadoAtual(texto,fracao);}catch(_){}
         }
       });
-    }).then(function (w) { worker = w; return w; })
-      .catch(function (e) { promessaWorker = null; throw e; });
+    }).then(async function (w) {
+      if(geracao!==geracaoWorker){
+        try{await w.terminate();}catch(_){}
+        throw new Error('Motor OCR já encerrado.');
+      }
+      worker = w;return w;
+    }).catch(function (e) { if(geracao===geracaoWorker)promessaWorker = null;throw e; });
     return promessaWorker;
   }
 
   async function desligar() {
-    var w = worker; worker = null; promessaWorker = null;
+    var w = worker;worker = null;promessaWorker = null;estadoAtual=null;geracaoWorker++;
     if (w) { try { await w.terminate(); } catch (e) { /* já foi */ } }
   }
 
@@ -5189,8 +5201,15 @@ var OCR = (function () {
     opcoes = opcoes || {};
     if (!pagina || !pagina.images || !pagina.images.length) return [];
     if (opcoes.cancelado && opcoes.cancelado()) return [];
+    var notificar=typeof opcoes.onEstado==='function'?function(texto,fracao){
+      if(!opcoes.cancelado||!opcoes.cancelado())opcoes.onEstado(texto,fracao);
+    }:null;
+    try{return await reconhecerPagina(pagina,opcoes,notificar);}
+    finally{if(estadoAtual===notificar)estadoAtual=null;}
+  }
 
-    var w = await iniciar(opcoes.onEstado);
+  async function reconhecerPagina(pagina,opcoes,notificar) {
+    var w = await iniciar(notificar);
 
     /* Abre todas as peças da folha. Uma que não se consiga descodificar não
        deita a página fora: compõe-se o que houver e guarda-se o motivo, para o
@@ -8355,10 +8374,11 @@ var Tubo = (function () {
         if(extra){extras++;total++;res.pages[idx].ocrMistoExtra=true;res.pages[idx].ocrEstado='pendente';}
         var itens=await OCR.reconhecer(pg,{
           cancelado:cancelado,
-          onEstado:(function(rotulo){ return function(texto,fracao){
-            progText.textContent=file.name+' · '+texto;
+          onEstado:(function(rotulo,numero){ return function(texto,fracao){
+            if(cancelar)return;
+            progText.textContent=file.name+' · OCR página '+numero+rotulo+' · '+texto;
             if(fracao!=null) progBar.style.width=Math.round(fracao*100)+'%';
-          };})(quantos)
+          };})(quantos,n)
         });
         if(cancelar)break;
         if(itens.length){
@@ -8484,7 +8504,7 @@ var Tubo = (function () {
 
     // O motor de OCR ocupa dezenas de MB: mantém-se vivo durante o lote,
     // e larga-se no fim. O modelo fica na cache, por isso voltar é rápido.
-    if(typeof OCR!=='undefined') OCR.desligar();
+    if(typeof OCR!=='undefined') await OCR.desligar();
 
     progress.hidden=true; btnCancel.hidden=true; aRodar=false;
     desenharFila();

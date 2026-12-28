@@ -10,7 +10,7 @@ const buckets=new Map();
 const events={};
 const calls=[],opcoesFetch=[];
 let falhaPut=false,falhaOpen=false;
-const shell='<html><b id="versaoApp">91</b><button id="btnConverter"></button><button id="ytConverter"></button></html>';
+const shell='<html><b id="versaoApp">92</b><button id="btnConverter"></button><button id="ytConverter"></button></html>';
 const html=t=>new Response(t,{headers:{'content-type':'text/html'}});
 let nextResponse=()=>html(shell);
 const cacheFor=name=>{
@@ -43,8 +43,8 @@ await cacheFor('pdf-ia-v21').put(scope+'ocr/private-file.pdf',new Response('nao 
 const trigger=async n=>{let p;events[n]({waitUntil:x=>p=x});await p;};
 nextResponse=()=>html('<html>Erro temporário</html>');
 await assert.rejects(trigger('install'),/Shell offline inválido/);
-assert(buckets.has('pdf-ia-v19'));assert(!await cacheFor('pdf-ia-v91').match(index));
-nextResponse=()=>html(shell.replace('>91<','>90<'));
+assert(buckets.has('pdf-ia-v19'));assert(!await cacheFor('pdf-ia-v92').match(index));
+nextResponse=()=>html(shell.replace('>92<','>91<'));
 await assert.rejects(trigger('install'),/Shell offline inválido/);
 nextResponse=()=>new Response(shell,{headers:{'content-type':'text/plain'}});
 await assert.rejects(trigger('install'),/Shell offline inválido/);
@@ -77,13 +77,13 @@ assert.equal(get(scope+'private-user.pdf','cors'),undefined);
 assert.equal(get(scope+'repetidor/','cors'),undefined);
 assert.equal(get(scope+'ocr/private-file.pdf','cors'),undefined);
 assert.equal(await (await get(scope+'?v=20')).text(),shell);
-assert(!buckets.get('pdf-ia-v91').has(scope+'?v=20'));
+assert(!buckets.get('pdf-ia-v92').has(scope+'?v=20'));
 nextResponse=()=>html('<html>ERRO 200</html>');
 assert.equal(await(await get(scope)).text(),'<html>ERRO 200</html>');
-assert.equal(await(await cacheFor('pdf-ia-v91').match(index)).text(),shell);
-nextResponse=()=>html(shell.replace('>91<','>92<'));
-assert.equal(await(await get(scope)).text(),shell.replace('>91<','>92<'));
-assert.equal(await(await cacheFor('pdf-ia-v91').match(index)).text(),shell);
+assert.equal(await(await cacheFor('pdf-ia-v92').match(index)).text(),shell);
+nextResponse=()=>html(shell.replace('>92<','>93<'));
+assert.equal(await(await get(scope)).text(),shell.replace('>92<','>93<'));
+assert.equal(await(await cacheFor('pdf-ia-v92').match(index)).text(),shell);
 nextResponse=()=>html(shell);falhaPut=true;
 assert.equal(await(await get(scope)).text(),shell);falhaPut=false;falhaOpen=true;
 assert.equal(await(await get(scope)).text(),shell);
@@ -121,7 +121,7 @@ for(const nome of ['imagens.js','worker.min.js','tesseract.min.js','tesseract-co
 console.log('Cache: seis ativos OCR exatos, migração válida/inválida, recusa 200/tamanho/SHA, cache corrompido recuperável, offline e quota/cache indisponível aprovados.');
 
 assert(buckets.get('pdf-ia-ocr-r2').has(ocr));
-assert(!buckets.get('pdf-ia-v91').has(ocr));
+assert(!buckets.get('pdf-ia-v92').has(ocr));
 
 // A script can fire load without exposing its expected global (e.g. a
 // direct file:// context without the service worker). The failed promise
@@ -140,3 +140,32 @@ for(const [nome,global] of [['carregarScript','Tesseract'],['carregarImagens','P
   loader.window[global]={ficticio:true};s2.onload();assert.equal((await novamente).ficticio,true);
 }
 console.log('Carregadores OCR: load sem global não prende nova tentativa explícita.');
+
+// Runtime logger generation and current callback; deterministic fake worker
+// exercises stale messages and an initialization that resolves after shutdown.
+const loggers=[],encerrados=[],ativos=[];
+let segurarWorker=false,liberarWorker=null;
+const fakeTesseract={createWorker:async(_l,_o,op)=>{
+  const id=loggers.length;loggers.push(op.logger);
+  const w={terminate:async()=>{encerrados.push(id);}};
+  if(segurarWorker)await new Promise(r=>{liberarWorker=r;});
+  return w;
+}};
+const ocrCtx=vm.createContext({window:{Tesseract:fakeTesseract}});
+vm.runInContext(appHtml.slice(appHtml.indexOf('var OCR ='),appHtml.indexOf('</script>',appHtml.indexOf('var OCR ='))),ocrCtx);
+const O=ocrCtx.OCR;
+await O.iniciar((t,f)=>ativos.push(['a',t,f]));loggers[0]({status:'recognizing text',progress:0.25});
+await O.iniciar((t,f)=>ativos.push(['b',t,f]));loggers[0]({status:'recognizing text',progress:1.5});
+await O.desligar();loggers[0]({status:'recognizing text',progress:0.7});
+await O.iniciar((t,f)=>ativos.push(['c',t,f]));loggers[0]({status:'recognizing text',progress:0.8});loggers[1]({status:'loading language traineddata',progress:Infinity});
+assert.deepEqual(ativos,[['a','Reconhecendo texto…',0.25],['b','Reconhecendo texto…',1],['c','A carregar o português…',null]]);
+assert.deepEqual(encerrados,[0]);await O.desligar();assert.deepEqual(encerrados,[0,1]);
+segurarWorker=true;const antigo=O.iniciar(()=>ativos.push(['antigo']));
+const antigoRejeitado=assert.rejects(antigo,/Motor OCR já encerrado/);
+while(!liberarWorker)await new Promise(r=>setTimeout(r,0));
+await O.desligar();segurarWorker=false;
+await O.iniciar((t,f)=>ativos.push(['novo',t,f]));liberarWorker();await antigoRejeitado;
+loggers[2]({status:'recognizing text',progress:0.9});loggers[3]({status:'recognizing text',progress:0.5});
+assert.deepEqual(ativos.at(-1),['novo','Reconhecendo texto…',0.5]);assert(!ativos.some(x=>x[0]==='antigo'));
+assert(encerrados.includes(2));await O.desligar();assert(encerrados.includes(3));
+console.log('OCR logger: página ativa, progresso finito, mensagens de geração antiga ignoradas e worker tardio encerrado.');
