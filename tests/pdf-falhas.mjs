@@ -390,7 +390,6 @@ for(const [rot,opts,expected] of [
 for(const [rot,opts,expected] of [
  [90,{ambiguous:true},['SEGUNDA LINHA','BETA','ALFA']],
  [180,{mixed:true},['SEGUNDA LINHA','BETA','ALFA']],
- [270,{invalidBox:true},['SEGUNDA LINHA','BETA','ALFA']],
  [90,{parentRotate:45},['SEGUNDA LINHA','BETA','ALFA']],
  [90,{vertical:true},['B','A']]
 ]){
@@ -401,6 +400,8 @@ for(const [rot,opts,expected] of [
  const note=provenance(r,null,null,[]);assert(note.parcial);assert.match(note.nota,/rotação\/orientação visual não confirmada/);
 }
 console.log('Rotate página: 0/90/180/270, herança/override, negativos/450, CropBox, Form e ordem visual; matriz vertical/mista/inválida mantém sequência literal e avisa.');
+const cropInvalid=(await PDFText.extract(Uint8Array.from(rotationPDF(270,{invalidBox:true})))).pages[0];
+assert(cropInvalid.recorteBloqueado);assert.equal(cropInvalid.lines.length,0);assert.match(cropInvalid.falhas.join(' '),/CropBox/);
 
 // Advance measured by horizontal projection Tm*CTM, not sqrt(determinant).
 const {spacingPDF,cases:spacingCases}=await import('./spacing-fixture.cjs').then(r=>r.default);
@@ -413,3 +414,34 @@ for(const [mode,c] of Object.entries(spacingCases)){
  assert.equal(p.falhas.length,0,mode);
 }
 console.log('Avanço CTM/Tm/Tz: 11 fixtures de posição/limiares, contiguidade, intervalos, TJ, Tc, espaços literais, controle normal e Rotate; sem inferir letras.');
+
+// PDF 32000-1 Table 30 /CropBox and Table 122 FontBBox, conservative:
+const {cropPDF,marker:cropHidden,inside:cropInside,ocr:cropOcr}=await import('./crop-fixture.cjs').then(r=>r.default);
+for(const mode of ['outside','crossing','nearEdge','missingBBox','missingWidths','invalid','stroke','malformed','badNumber','badHex','formOutside','brokenStream','cidOutside','cidVertical','cidWidthsBad']){
+ const f=Uint8Array.from(cropPDF(mode)),r=await PDFText.extract(f),p=r.pages[0];
+ assert(p.recorteBloqueado,JSON.stringify([mode,p.falhas,p.lines]));assert.equal(p.lines.length,0);assert.equal(p.glifosRecuperados,0);assert.equal(p.codigosUnicodeDiretos,0);
+ const note=provenance(r,null,null,[]);assert(note.parcial);assert.match(note.nota,/Páginas omitidas por CropBox reduzido ou inválido.*: 1/);
+ assert(!JSON.stringify(r).includes(cropHidden));assert(!note.nota.includes(cropHidden));assert(!note.nota.includes('Páginas sem texto extraído: 1'));
+}
+for(const [mode,wanted] of [['inside',cropInside],['formInside',cropInside],['invisible',cropOcr],['cidInside','AB']]){
+ const p=(await PDFText.extract(Uint8Array.from(cropPDF(mode)))).pages[0];assert(!p.recorteBloqueado,JSON.stringify([mode,p.falhas]));
+ assert.equal(p.lines.map(l=>l.text).join('\n'),wanted);assert.equal(p.falhas.length,0);
+}
+for(const mode of ['none','equal','larger']){
+ const r=await PDFText.extract(Uint8Array.from(cropPDF(mode)));assert(!r.pages[0].recorteBloqueado);assert(JSON.stringify(r).includes(cropHidden));assert.equal(r.pages[0].falhas.length,0);
+}
+const cropTwo=await PDFText.extract(Uint8Array.from(cropPDF('twoPages')));
+assert(cropTwo.pages[0].recorteBloqueado);assert.equal(cropTwo.pages[1].lines[0].text,cropInside);
+const cropOnlyVisible=await PDFText.extract(Uint8Array.from(cropPDF('twoPages')),{pages:new Set([2])});
+assert.equal(cropOnlyVisible.pages.length,1);assert.equal(cropOnlyVisible.pages[0].lines[0].text,cropInside);
+const imageCrop=await PDFText.extract(Uint8Array.from(cropPDF('imageOnly')));assert(!imageCrop.pages[0].recorteBloqueado);
+const img=await(await PDFText.openImages(Uint8Array.from(cropPDF('imageOnly')))).page(1);
+assert.equal(img.images.length,1);assert.equal(img.x0,50);assert.equal(img.width,300);assert.equal(img.height,300);
+// Prove the synthetic outside/crossing literal never reaches Unicode decoder.
+const auditContext=vm.createContext({TextEncoder,TextDecoder,Uint8Array,Uint16Array,Uint32Array,Int32Array,DataView,Blob,Response,DecompressionStream,CompressionStream,crypto,atob,btoa,setTimeout,console,hiddenDecode:0});
+const pdfjs=html.slice(html.indexOf('var PDFText ='),html.indexOf('/* tomd.js')).replace('function decodeString(font, raw) {','function decodeString(font, raw) { if(raw.includes('+JSON.stringify(cropHidden)+'))hiddenDecode++;');
+vm.runInContext(pdfjs,auditContext);
+for(const mode of ['outside','crossing','nearEdge','stroke','formOutside','malformed'])await auditContext.PDFText.extract(Uint8Array.from(cropPDF(mode)));
+assert.equal(auditContext.hiddenDecode,0);
+await auditContext.PDFText.extract(Uint8Array.from(cropPDF('none')));assert.equal(auditContext.hiddenDecode,1);
+console.log('CropBox explícito: dentro/fora/cruzado, bbox/widths ausentes, Tr3, Identity-H, Form, crop inválido, páginas normais, seleção e OCR imagem preservados; marcador externo não chega ao decoder.');
