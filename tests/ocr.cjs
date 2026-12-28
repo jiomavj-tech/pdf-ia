@@ -41,7 +41,7 @@ function scanPDF(jpeg,mixed,copies=1,config={}){
    const c=await b.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
    const externos=[];
    await c.route('**/*',route=>{const u=route.request().url();if(!u.startsWith(url)&&!u.startsWith('blob:')&&!u.startsWith('data:')){externos.push(u);return route.abort()}return route.continue()});
-   const p=await c.newPage();await p.goto(url+'/pdf-ia/');await p.evaluate(()=>navigator.serviceWorker.ready);
+   const p=await c.newPage();p.on('dialog',d=>d.type()==='beforeunload'?d.accept():d.dismiss());await p.goto(url+'/pdf-ia/');await p.evaluate(()=>navigator.serviceWorker.ready);
    await p.waitForFunction(()=>navigator.serviceWorker.controller!==null);
    const b64=await p.evaluate(()=>{
       const canvas=document.createElement('canvas');canvas.width=1200;canvas.height=600;

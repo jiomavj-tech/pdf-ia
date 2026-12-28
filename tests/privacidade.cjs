@@ -26,10 +26,10 @@ const permits=new Set(['/pdf-ia/','/pdf-ia/index.html','/pdf-ia/sw.js','/pdf-ia/
    await c.route('**/*',route=>route.request().url().startsWith(url+'/')?route.continue():route.abort());
    const fixture=await c.newPage();await fixture.setContent('<h1>'+marker+'</h1><p>Documento inventado para teste.</p>');
    const pdf=await fixture.pdf();await fixture.close();
-   const p=await c.newPage();await p.goto(url+'/pdf-ia/');
+   const p=await c.newPage();p.on('dialog',d=>d.type()==='beforeunload'?d.accept():d.dismiss());await p.goto(url+'/pdf-ia/');
    await p.evaluate(()=>navigator.serviceWorker.ready);
    await p.waitForFunction(()=>navigator.serviceWorker.controller!==null);
-   assert.equal(await p.locator('#versaoApp').textContent(),'75');
+   assert.equal(await p.locator('#versaoApp').textContent(),'76');
    assert.match(await p.locator('footer>p').first().textContent(),/não faz upload.*antes de fechar ou atualizar/);
    const disclosure=p.locator('#limitesPrivacidade>summary');assert((await disclosure.boundingBox()).height>=44);
    await disclosure.focus();await p.keyboard.press('Enter');
