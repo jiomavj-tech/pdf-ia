@@ -458,3 +458,5 @@ A auditoria axe identificou contraste deficiente e semântica de lista nos passo
 - V32: importação de legendas valida UTF-8 (com ou sem BOM) e UTF-16 LE/BE com BOM; codificação incerta, JSON inválido e arquivos vazios são sinalizados sem conversão silenciosa. Importação limita o lote local a 500 itens/32 milhões de caracteres; exporte e inicie outro lote se necessário.
 
 - V33: importação e conversão local de transcrições bloqueiam alterações concorrentes na fila e permitem cancelar entre arquivos/entradas. A fila permanece intacta; conversão interrompida ou com falhas identifica ZIP e arquivo conjunto como parciais.
+
+- V34: notas de extração separadas do texto em TXT/MD informam páginas selecionadas, ausentes ou sem texto, OCR/misto e interrupções/falhas. Conversão nativa completa não recebe nota desnecessária; resultado parcial é identificado também no arquivo e no ZIP/junção.

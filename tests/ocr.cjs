@@ -1,16 +1,17 @@
 const {chromium}=require('playwright');
 const fs=require('node:fs'),http=require('node:http'),path=require('node:path'),assert=require('node:assert/strict');
 const root=path.resolve(__dirname,'..');
-function scanPDF(jpeg,mixed){
+function scanPDF(jpeg,mixed,copies=1){
   const stream=Buffer.from('q 450 0 0 225 35 100 cm /Im0 Do Q\n'+(mixed?'BT /F1 16 Tf 40 365 Td (PROTOCOLO 123) Tj ET\n':''));
   const objects=[
     Buffer.from('<< /Type /Catalog /Pages 2 0 R >>'),
-    Buffer.from('<< /Type /Pages /Kids [3 0 R] /Count 1 >>'),
+    Buffer.from('<< /Type /Pages /Kids [3 0 R'+(copies===2?' 7 0 R':'')+'] /Count '+copies+' >>'),
     Buffer.from('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 520 420] /Resources << /XObject << /Im0 5 0 R >> /Font << /F1 6 0 R >> >> /Contents 4 0 R >>'),
     Buffer.concat([Buffer.from('<< /Length '+stream.length+' >>\nstream\n'),stream,Buffer.from('endstream')]),
     Buffer.concat([Buffer.from('<< /Type /XObject /Subtype /Image /Width 1200 /Height 600 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length '+jpeg.length+' >>\nstream\n'),jpeg,Buffer.from('\nendstream')]),
     Buffer.from('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>')
   ];
+  if(copies===2)objects.push(Buffer.from('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 520 420] /Resources << /XObject << /Im0 5 0 R >> /Font << /F1 6 0 R >> >> /Contents 4 0 R >>'));
   let chunks=[Buffer.from('%PDF-1.4\n')],offset=chunks[0].length,locations=[0];
   for(let i=0;i<objects.length;i++){
     locations.push(offset);const obj=Buffer.concat([Buffer.from((i+1)+' 0 obj\n'),objects[i],Buffer.from('\nendobj\n')]);
@@ -59,6 +60,17 @@ function scanPDF(jpeg,mixed){
      assert.match(text,/Documento de teste digitalizado/i);
      assert.match(text,/Reconhecimento de texto local/i);
      assert.match(text,/página\(s\) sem texto foram lidas por OCR/);
+     const preview=await p.locator('#results article pre').textContent();
+     assert.match(preview,/\[NOTA DO PDF → IA/);
+     assert.match(preview,/OCR aplicado nas páginas: 1/);
+     assert.match(preview,/O reconhecimento pode conter erros/);
+     const dl=p.waitForEvent('download');await p.locator('#results article').getByRole('button',{name:/Baixar/}).click();
+     const file=await dl;assert.equal(fs.readFileSync(await file.path(),'utf8'),preview);
+     if(name.startsWith('misto')){
+       assert.match(preview,/Páginas mistas .*texto nativo preservado/);
+       assert.match(file.suggestedFilename(),/\.md$/);
+     }else assert.match(file.suggestedFilename(),/\.txt$/);
+
    }
    await convert(pure,'imagem-ficticia.pdf');
    await p.waitForFunction(()=>document.querySelector('#progress').hidden);
@@ -68,9 +80,36 @@ function scanPDF(jpeg,mixed){
    assert.deepEqual(externos,[]);
    const before=requests.length;servidorOffline=true;
    await c.setOffline(true);await p.reload();
+   await p.locator('input[name=fmt][value=md]').check();
    await convert(mixed,'misto-ficticio.pdf');
    assert.match(await p.locator('#results').textContent(),/PROTOCOLO 123/);
    assert.match(await p.locator('#results').textContent(),/texto embutido preservado/);
+   // Cancelamento após a primeira de duas páginas escaneadas: OCR incompleto
+   // fica explícito no arquivo exportado, não apenas no aviso visual.
+   await p.waitForFunction(()=>document.querySelector('#progress').hidden);
+   await p.locator('#filaLimpar').click();
+   await p.locator('input[name=fmt][value=txt]').check();
+   await p.locator('#file').setInputFiles({name:'ocr-interrompido.pdf',mimeType:'application/pdf',buffer:scanPDF(jpeg,false,2)});
+   await p.locator('#optOcr').check();
+   await p.evaluate(()=>{
+     const el=document.querySelector('#progressText');
+     const obs=new MutationObserver(()=>{
+       if(el.textContent.includes('OCR da página 2')){obs.disconnect();document.querySelector('#btnCancel').click();}
+     });obs.observe(el,{childList:true,characterData:true,subtree:true});
+   });
+   await p.locator('#btnConverter').click();
+   await p.waitForFunction(()=>document.querySelector('#results').textContent.includes('Conversão cancelada'),null,{timeout:120000});
+   const interrompido=await p.locator('#results article pre').textContent();
+   assert.match(interrompido,/Documento de teste digitalizado/i);
+   assert.match(interrompido,/interrompida durante OCR/);
+   assert.match(interrompido,/OCR aplicado nas páginas: 1/);
+   assert.match(interrompido,/OCR não concluído: 2/);
+   assert.match(interrompido,/sem texto extraído: 2/);
+   const dlParcial=p.waitForEvent('download');
+   await p.locator('#results article').filter({has:p.locator('pre')}).getByRole('button',{name:/Baixar/}).click();
+   const parcial=await dlParcial;
+   assert.equal(parcial.suggestedFilename(),'ocr-interrompido-parcial.txt');
+   assert.equal(fs.readFileSync(await parcial.path(),'utf8'),interrompido);
    const novas=requests.slice(before);console.log('Pedidos após desligar servidor:',novas);
    assert(novas.every(r=>r.offline),'servidor incapaz de servir recursos');
    assert(!novas.some(r=>r.url.includes('/ocr/')),'nenhum recurso OCR solicitado da rede offline');
