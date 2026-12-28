@@ -204,3 +204,27 @@ const cp437All=concat(new Uint8Array(Array.from({length:128},(_,i)=>i+128)),enc.
 const cpName=ReadZip.listar(nameFixture(cp437All))[0].nome;
 assert.equal(cpName,'ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜ¢£¥₧ƒáíóúñÑªº¿⌐¬½¼¡«»░▒▓│┤╡╢╖╕╣║╗╝╜╛┐└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀αßΓπΣσµτΦΘΩδ∞φε∩≡±≥≤⌠⌡÷≈°∙·√ⁿ²■ .pdf');
 console.log('ZIP nomes: 128 bytes CP437, UTF8 estrito, U+FFFD literal, Unicode Path v1/CRC e ambiguidades/refusões aprovados.');
+// Import provenance counts only known PDF entries; unknown names/catalogs separate.
+const {ResumoImportacao}=context;
+assert(ResumoImportacao&&!ResumoImportacao.tem(ResumoImportacao.vazio()));
+const knownBad=await ReadZip.pdfsDoZip(badName);assert.equal(knownBad.totalPDFs,2);assert.equal(knownBad.recusadosPDF,1);assert.equal(knownBad.pendentesPDF,0);
+const knownLimit=await ReadZip.pdfsDoZip(oversized);assert.equal(knownLimit.recusadosPDF,1);assert.equal(knownLimit.arquivos.length,1);
+const aggregateLimit=bytes.slice();new DataView(aggregateLimit.buffer).setUint32(central+24,513*1024*1024,true);
+const limited=await ReadZip.pdfsDoZip(aggregateLimit);assert.equal(limited.totalPDFs,2);assert.equal(limited.recusadosPDF,1);assert.match(limited.problemas[0],/limite de 512 MB/);
+let stop=false;
+const cancelledZip=await ReadZip.pdfsDoZip(bytes,()=>{stop=true;},()=>stop);
+assert.equal(cancelledZip.totalPDFs,2);assert.equal(cancelledZip.arquivos.length,1);assert.equal(cancelledZip.pendentesPDF,1);assert.equal(cancelledZip.recusadosPDF,0);
+assert.equal(badUtf8.totalPDFs,0);assert.equal(badUtf8.nomesInvalidos,1);assert.equal(badUtf8.recusadosPDF,0);assert.equal(badUtf8.pendentesPDF,0);
+let totals=ResumoImportacao.vazio();for(const r of [knownBad,knownLimit,limited,cancelledZip,badUtf8])ResumoImportacao.incluir(totals,r);
+assert.equal(totals.zipComPendencias,5);assert.equal(totals.pdfRecusados,3);assert.equal(totals.pdfPendentes,1);assert.equal(totals.nomesIndeterminados,1);
+const unknown=ResumoImportacao.vazio();unknown.zipSemCatalogo=1;unknown.fontesPendentes=2;
+totals=ResumoImportacao.somar(totals,unknown);assert(ResumoImportacao.tem(totals));
+const nota=ResumoImportacao.nota(totals);
+assert.match(nota,/3 PDF\(s\) identificado\(s\) recusado\(s\)/);
+assert.match(nota,/1 PDF\(s\) identificado\(s\) não processado\(s\)/);
+assert.match(nota,/1 membro\(s\) com nome\/tipo não confirmável/);
+assert.match(nota,/1 ZIP\(s\) sem catálogo confirmado \(quantidade de membros desconhecida\)/);
+assert.match(nota,/2 fonte\(s\) escolhida\(s\) não inspecionada\(s\)/);
+assert(!/relatorio|aé\.pdf|Pasta\//.test(nota));
+assert.equal(ResumoImportacao.vazio().zipSemCatalogo,0);
+console.log('Proveniência importação: recusados, limites, cancelados, nomes indeterminados, catálogo desconhecido e fontes não inspecionadas separados sem caminhos.');
