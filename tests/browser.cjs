@@ -36,13 +36,13 @@ const root=path.resolve(__dirname,'..');
     await p.goto(url+'/pdf-ia/');await p.evaluate(()=>navigator.serviceWorker.ready);
     await p.waitForFunction(()=>navigator.serviceWorker.controller!==null);
     assert((await p.evaluate(()=>caches.keys())).includes('outro-app-v1'));
-    assert.equal(await p.locator('#versaoApp').textContent(),'44');
+    assert.equal(await p.locator('#versaoApp').textContent(),'45');
     assert(await p.locator('#batch').isHidden());assert(await p.locator('#ytBatch').isHidden());
     assert(await p.evaluate(async()=>{const cache=await caches.open('pdf-ia-ocr-r1');return (await(await cache.match('/pdf-ia/ocr/worker.min.js')).text())==='motor anterior' && !(await cache.match('/pdf-ia/ocr/private-file.pdf'));}));
     assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
     await c.setOffline(true);await p.goto(url+'/pdf-ia/?offline=1');
     assert.equal(await p.evaluate(()=>fetch('ocr/worker.min.js').then(r=>r.text())),'motor anterior');
-    assert.equal(await p.locator('#versaoApp').textContent(),'44');
+    assert.equal(await p.locator('#versaoApp').textContent(),'45');
     assert(await p.locator('#batch').isHidden());assert(await p.locator('#ytBatch').isHidden());
     await p.locator('#file').setInputFiles({name:'teste.pdf',mimeType:'application/pdf',buffer:pdf});
     await p.locator('#pages').fill('0');await p.locator('#btnConverter').click();
@@ -355,6 +355,39 @@ const root=path.resolve(__dirname,'..');
     },Array.from(fs.readFileSync(await xrefZip.path())));
     assert.equal(xrefEntries.length,3);
     assert(xrefEntries.filter(i=>i.nome!=='LEIA-ME-lote-parcial.txt').every(i=>i.texto===current&&!i.texto.includes(old)));
+    await p.locator('#filaLimpar').click();await p.locator('#pdfPadrao').click();
+    // P do Standard Handler: nem a imagem proibida chega ao caminho OCR.
+    const permissionFixtures=require('./permissoes.json');
+    const permFile=(key,name)=>({name,mimeType:'application/pdf',buffer:Buffer.from(permissionFixtures[key],'base64')});
+    await p.evaluate(()=>{
+      window.permissionOcrOpens=0;const original=PDFText.openImages;
+      PDFText.openImages=async function(...a){window.permissionOcrOpens++;return original(...a);};
+      window.restorePermissionOcr=()=>{PDFText.openImages=original;};
+    });
+    await p.locator('#optOcr').check();await p.locator('#optOcrMisto').check();
+    await p.locator('#file').setInputFiles(permFile('imagem_proibida','imagem-sem-permissao.pdf'));
+    await p.locator('#btnConverter').click();await p.waitForFunction(()=>document.querySelector('#progress').hidden&&document.querySelector('#results').textContent.includes('não autoriza a extração geral'));
+    assert.equal(await p.locator('#results pre').count(),0);assert(await p.locator('#batch').isHidden());
+    assert.equal(await p.evaluate(()=>window.permissionOcrOpens),0);
+    await p.locator('#filaLimpar').click();
+    await p.locator('#file').setInputFiles([
+      permFile('rc4_40_permitido','permitido-rc4.pdf'),permFile('aes128_permitido','permitido-aes.pdf'),
+      permFile('acessibilidade_apenas','apenas-acessibilidade.pdf'),permFile('sem_p','permissao-incerta.pdf')
+    ]);
+    await p.locator('#btnConverter').click();await p.waitForFunction(()=>document.querySelector('#progress').hidden&&document.querySelectorAll('#results pre').length===2);
+    assert.equal(await p.locator('#results pre').count(),2);
+    for(const v of await p.locator('#results pre').allTextContents())assert.match(v,/CONTEUDO FICTICIO DE TESTE/);
+    assert.match(await p.locator('#results').textContent(),/não autoriza a extração geral/);
+    assert.match(await p.locator('#results').textContent(),/Não foi possível confirmar as permissões de extração/);
+    assert.equal(await p.evaluate(()=>window.permissionOcrOpens),2);
+    const permZipDl=p.waitForEvent('download');await p.locator('#btnZip').click();
+    const permZip=await permZipDl;assert.match(permZip.suggestedFilename(),/pdf-convertidos-parcial-/);
+    const permEntries=await p.evaluate(async bytes=>{
+      const u=new Uint8Array(bytes);return Promise.all(ReadZip.listar(u).map(async i=>({nome:i.nome,texto:new TextDecoder().decode(await ReadZip.extrair(u,i))})));
+    },Array.from(fs.readFileSync(await permZip.path())));
+    assert.equal(permEntries.length,3);
+    assert(permEntries.filter(i=>i.nome!=='LEIA-ME-lote-parcial.txt').every(i=>i.nome.startsWith('permitido-')&&i.texto.includes('CONTEUDO FICTICIO DE TESTE')));
+    await p.evaluate(()=>window.restorePermissionOcr());
     await p.locator('#filaLimpar').click();await p.locator('#pdfPadrao').click();
     await p.locator('#aba-yt').click();
     await p.locator('#ytBlocos').selectOption('32000');

@@ -891,9 +891,9 @@
 
   <footer>
     <p>O leitor de PDF e o de legendas estão embutidos neste arquivo: PDFs e transcrições coladas nunca saem do seu computador, e tudo funciona em modo avião. Há duas exceções, ambas opcionais e ambas desligadas de origem: o repetidor do separador profissional, e o leitor de páginas escaneadas, que da primeira vez baixa ~5&nbsp;MB deste mesmo site. Nem um nem outro envia o que você abriu — e enquanto não os ligar, não há requisição de rede nenhuma.</p>
-    <p>No .md, endereços e marcação do texto extraído ficam literais; somente os links da fonte YouTube reconhecida são clicáveis. O .txt mantém o texto extraído. Só a árvore de páginas da referência cruzada atual é lida; PDFs com índice atual incerto devem ser exportados novamente por quem tem autorização. Páginas com anotação explícita de ocultação (/Redact) são omitidas; isso não verifica se um PDF está anonimizado. Renderizadores externos podem interpretar Markdown de outras formas. A estimativa de tokens usa a média de ~4 caracteres por token; linhas Markdown com marcação literal protegida podem gerar blocos acima do alvo. PDFs escaneados não têm texto embutido: para esses, ligue «Ler páginas escaneadas» nas opções.</p>
+    <p>No .md, endereços e marcação do texto extraído ficam literais; somente os links da fonte YouTube reconhecida são clicáveis. O .txt mantém o texto extraído. PDFs protegidos só são convertidos se a abertura por usuário e a permissão geral de extração estiverem confirmadas; OCR não contorna restrições. Só a árvore de páginas da referência cruzada atual é lida; PDFs com índice atual incerto devem ser exportados novamente por quem tem autorização. Páginas com anotação explícita de ocultação (/Redact) são omitidas; isso não verifica se um PDF está anonimizado. Renderizadores externos podem interpretar Markdown de outras formas. A estimativa de tokens usa a média de ~4 caracteres por token; linhas Markdown com marcação literal protegida podem gerar blocos acima do alvo. PDFs escaneados não têm texto embutido: para esses, ligue «Ler páginas escaneadas» nas opções.</p>
     <p class="direitos">© 2026 Jeovani · Todos os direitos reservados. Usar é livre; copiar, redistribuir, hospedar ou vender exige autorização.
-      <span class="versao">versão <b id="versaoApp">44</b><span id="versaoEstado"></span></span></p>
+      <span class="versao">versão <b id="versaoApp">45</b><span id="versaoEstado"></span></span></p>
   </footer>
 
   <div class="avisos" id="avisos" role="status" aria-live="polite" aria-atomic="false"></div>
@@ -1480,7 +1480,7 @@ var PDFText = (function () {
 
     var V = num(this.get(edict, "V"), 0);
     var R = num(this.get(edict, "R"), 0);
-    var P = num(this.get(edict, "P"), 0);
+    var P = this.get(edict, "P");
     var bits = num(this.get(edict, "Length"), 40);
     var O = this.get(edict, "O"), U = this.get(edict, "U");
     O = (O && O.__s !== undefined) ? fromLatin1(O.__s) : null;
@@ -1491,6 +1491,21 @@ var PDFText = (function () {
       throw erroCifra("Este PDF usa AES-256, que a aplicação ainda não abre. " +
                       "Solicite uma versão compatível ao responsável pelo documento.", "encrypted-aes256");
     }
+
+    // PDF 32000-1 §7.6.3.2, Tabela 22. Acesso de usuário só pode
+    // converter texto e imagens se a permissão geral de extração (bit 5)
+    // estiver explícita. Não usar permissão de acessibilidade (bit 10),
+    // impressão ou OCR para substituir uma permissão de cópia ausente.
+    if(!((R===2&&V===1)||(R===3&&(V===1||V===2))||(R===4&&V===4))||
+       !Number.isSafeInteger(P)||P< -2147483648||P>4294967295||O.length!==32||U.length!==32)
+      throw erroCifra("Não foi possível confirmar as permissões de extração deste PDF protegido. Solicite uma cópia autorizada para extração.", "encrypted-permissions-unconfirmed");
+    // A especificação descreve P como uma palavra de 32 bits; escritores
+    // podem serializar a mesma palavra com os inteiros negativo ou positivo.
+    var flags=P>>>0,reservados=0xFFFFF0C0;
+    if((flags&3)!==0||((flags&reservados)>>>0)!==reservados||(R===2&&(flags&0xF00)!==0xF00))
+      throw erroCifra("Permissões de extração deste PDF protegido não confirmadas (campo P inválido). Solicite uma cópia autorizada para extração.", "encrypted-permissions-unconfirmed");
+    if(!(flags&0x10))
+      throw erroCifra("A proteção deste PDF não autoriza a extração geral de texto e imagens. O conversor não extrai texto nem aplica OCR. Solicite ao responsável uma cópia autorizada para extração.", "encrypted-extraction-denied");
 
     var cfm = "V2";
     var metaCifrada = true;
@@ -1553,7 +1568,7 @@ var PDFText = (function () {
     this.cripto = { chave: chave, n: n, cfm: (V >= 4 ? cfm : "V2"), R: R, P: P };
   };
 
-  // Bandeira de permissões: consultiva, mas vale registá-la para quem quiser ver.
+  // Permissões do usuário, verificadas antes de qualquer extração de conteúdo.
   Doc.prototype.permissoes = function () {
     if (!this.cripto) return null;
     var P = this.cripto.P;
@@ -1561,7 +1576,7 @@ var PDFText = (function () {
       imprimir: !!(P & 4),
       modificar: !!(P & 8),
       copiar: !!(P & 16),
-      extrairParaAcessibilidade: !!(P & 512)
+      extrairParaAcessibilidade: this.cripto.R>=3?!!(P & 512):!!(P & 16)
     };
   };
 
