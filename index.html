@@ -221,7 +221,9 @@
   .busca-botoes{display:flex;flex-wrap:wrap;gap:8px}
   .busca-botoes button{min-height:44px}
   .busca-botoes button[disabled]{opacity:.45;cursor:default}
-  .busca-status{font-size:13px;color:var(--muted);margin:0;min-height:1.5em}
+  .busca-status{font-size:13px;color:var(--muted);margin:0;min-height:1.5em;overflow-wrap:anywhere}
+  .busca-lote{margin-top:12px;background:var(--sheet);border:1px solid var(--line);border-radius:2px}
+  .busca-lote:empty{display:none}
   .busca-trecho{font-family:var(--mono);font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:12em;overflow:auto;
     padding:10px;border:1px solid var(--line);background:var(--canvas);color:var(--ink);min-width:0}
   .busca-trecho[hidden],.busca-manual[hidden]{display:none}
@@ -642,6 +644,7 @@
     </div>
   </div>
 
+  <div class="busca-lote" id="buscaLotePDF"></div>
   <div class="results" id="results"></div>
   </div><!-- /painel-pdf -->
 
@@ -803,6 +806,7 @@
       </div>
     </div>
 
+    <div class="busca-lote" id="buscaLoteYT"></div>
     <div class="results" id="ytResults"></div>
   </div><!-- /painel-yt -->
 
@@ -913,7 +917,7 @@
     <p>O leitor de PDF e o de legendas estão embutidos neste arquivo: PDFs e transcrições coladas nunca saem do seu computador, e tudo funciona em modo avião. Há duas exceções, ambas opcionais e ambas desligadas de origem: o repetidor do separador profissional, e o leitor de páginas escaneadas, que da primeira vez baixa ~5&nbsp;MB deste mesmo site. Nem um nem outro envia o que você abriu — e enquanto não os ligar, não há requisição de rede nenhuma.</p>
     <p>No .md, endereços e marcação do texto extraído ficam literais; somente os links da fonte YouTube reconhecida são clicáveis. O .txt mantém o texto extraído. PDFs protegidos só são convertidos se a abertura por usuário e a permissão geral de extração estiverem confirmadas; OCR não contorna restrições. Só a árvore de páginas da referência cruzada atual é lida; PDFs com índice atual incerto devem ser exportados novamente por quem tem autorização. Páginas com anotação explícita de ocultação (/Redact) são omitidas; isso não verifica se um PDF está anonimizado. Renderizadores externos podem interpretar Markdown de outras formas. A estimativa de tokens usa a média de ~4 caracteres por token; linhas Markdown com marcação literal protegida podem gerar blocos acima do alvo. PDFs escaneados não têm texto embutido: para esses, ligue «Ler páginas escaneadas» nas opções.</p>
     <p class="direitos">© 2026 Jeovani · Todos os direitos reservados. Usar é livre; copiar, redistribuir, hospedar ou vender exige autorização.
-      <span class="versao">versão <b id="versaoApp">49</b><span id="versaoEstado"></span></span></p>
+      <span class="versao">versão <b id="versaoApp">50</b><span id="versaoEstado"></span></span></p>
   </footer>
 
   <div class="avisos" id="avisos" role="status" aria-live="polite" aria-atomic="false"></div>
@@ -3675,6 +3679,7 @@ var BuscaResultado=(function(){
     opts=opts||{};
     var ignorar=opts.ignorarAcentos!==false,q=consulta(termo,ignorar);
     if(!q)return {correspondencias:[],invalida:true};
+    var limite=Number.isInteger(opts.limite)?Math.min(MAX_CORRESP,Math.max(1,opts.limite)):MAX_CORRESP;
     var encontrados=[],carry={t:"",ini:[],fim:[]},processados=0,proximo=0,complexo=false;
     for(var i=0;i<texto.length;){
       if(opts.cancelada&&opts.cancelada())return {correspondencias:[],cancelada:true};
@@ -3689,7 +3694,7 @@ var BuscaResultado=(function(){
         var fronteira=(at===0||ini[at-1]!==ini[at])&&(end===t.length||fim[end-1]!==fim[end]);
         if(end>carry.t.length&&fronteira){
           encontrados.push([ini[at],fim[end-1]]);
-          if(encontrados.length>=MAX_CORRESP)return {correspondencias:encontrados,limitada:true,complexo:complexo};
+          if(encontrados.length>=limite)return {correspondencias:encontrados,limitada:true,complexo:complexo};
           proximo=base+end;pos=end;
         }else pos=at+1;
       }
@@ -3702,6 +3707,24 @@ var BuscaResultado=(function(){
     }
     if(opts.cancelada&&opts.cancelada())return {correspondencias:[],cancelada:true};
     return {correspondencias:encontrados,limitada:false,complexo:complexo};
+  }
+  // Busca sequencial, sem concatenar/duplicar os textos nem cruzar arquivos.
+  async function buscarLote(fontes,termo,opts){
+    opts=opts||{};
+    if(!consulta(termo,opts.ignorarAcentos!==false))return {correspondencias:[],invalida:true};
+    var hits=[],complexo=false,arquivos=0;
+    function cancelado(){return opts.cancelada&&opts.cancelada();}
+    for(var i=0;i<fontes.length;i++){
+      if(cancelado())return {correspondencias:[],cancelada:true};
+      var r=await buscar(fontes[i].text,termo,{ignorarAcentos:opts.ignorarAcentos,cancelada:opts.cancelada,limite:MAX_CORRESP-hits.length});
+      if(r.cancelada||cancelado())return {correspondencias:[],cancelada:true};
+      complexo=complexo||r.complexo;
+      if(r.correspondencias.length)arquivos++;
+      r.correspondencias.forEach(function(par){hits.push({fonte:i,par:par});});
+      if(r.limitada||hits.length>=MAX_CORRESP)return {correspondencias:hits,limitada:true,complexo:complexo,arquivos:arquivos};
+      if(i+1<fontes.length)await new Promise(function(r){setTimeout(r,0);});
+    }
+    return {correspondencias:hits,limitada:false,complexo:complexo,arquivos:arquivos};
   }
   function fronteiraInicio(t,x){
     return x>0&&/[\uDC00-\uDFFF]/.test(t.charAt(x))&&/[\uD800-\uDBFF]/.test(t.charAt(x-1))?x-1:x;
@@ -3717,7 +3740,7 @@ var BuscaResultado=(function(){
       alvoFinal:longo?t.slice(ultimoInicio,b):"",depois:t.slice(b,r),
       omitidoAntes:l>limIni,omitidoDepois:r<limFim,longo:longo,inicio:l,fim:r};
   }
-  return {buscar:buscar,trecho:trecho,maxConsulta:MAX_CONSULTA,maxCorrespondencias:MAX_CORRESP};
+  return {buscar:buscar,buscarLote:buscarLote,trecho:trecho,maxConsulta:MAX_CONSULTA,maxCorrespondencias:MAX_CORRESP};
 })();
 
 var Nomes = (function(){
@@ -6416,6 +6439,7 @@ var Tubo = (function () {
 
   function refreshBatch(){
     var bar=document.getElementById('batch');
+    anexarBuscaLote(document.getElementById('buscaLotePDF'),batchResults,pdfLoteParcial);
     if(batchResults.length<2){ bar.hidden=true; return; }
     var chars=batchResults.reduce(function(n,r){return n+r.text.length;},0);
     document.getElementById('batchCount').textContent=
@@ -6457,10 +6481,18 @@ var Tubo = (function () {
     }catch(e){ return false; }
   }
 
+  function anexarBuscaLote(container,fontes,parcial){
+    container.replaceChildren();
+    if(fontes.length<2||!fontes.some(function(f){return f.text.length;}))return;
+    anexarBusca(container,fontes,true,parcial);
+  }
   function anexarBuscaResultado(card,text,mapaOrigem,tipoOrigem){
     if(!text||!text.length)return;
+    anexarBusca(card,[{text:text,mapaOrigem:mapaOrigem,tipoOrigem:tipoOrigem}],false,false);
+  }
+  function anexarBusca(card,fontes,lote,parcial){
     var detalhes=document.createElement("details");detalhes.className="busca-resultado";
-    var summary=document.createElement("summary");summary.textContent="Buscar no texto completo";detalhes.appendChild(summary);
+    var summary=document.createElement("summary");summary.textContent=lote?"Buscar em todo o lote ("+fontes.length+" resultados)":"Buscar no texto completo";detalhes.appendChild(summary);
     var form=document.createElement("form");form.className="busca-form";form.autocomplete="off";
     var campo=document.createElement("label");campo.className="busca-campo";
     var rotulo=document.createElement("span");rotulo.textContent="Palavra ou frase";
@@ -6477,7 +6509,7 @@ var Tubo = (function () {
     var copiar=document.createElement("button");copiar.type="button";copiar.className="ghost";copiar.textContent="Copiar trecho";
     anterior.disabled=proxima.disabled=copiar.disabled=true;botoes.append(buscar,anterior,proxima,copiar);form.appendChild(botoes);
     var status=document.createElement("p");status.className="busca-status";status.setAttribute("role","status");status.setAttribute("aria-live","polite");
-    status.textContent="Busca local, sem diferenciar maiúsculas ou minúsculas.";form.appendChild(status);
+    status.textContent="Busca local, sem diferenciar maiúsculas ou minúsculas."+(lote?" Apenas resultados convertidos"+(parcial?" (lote parcial).":"."):"");form.appendChild(status);
     var trecho=document.createElement("div");trecho.className="busca-trecho";trecho.hidden=true;trecho.tabIndex=0;
     trecho.setAttribute("role","region");trecho.setAttribute("aria-label","Trecho encontrado");
     form.appendChild(trecho);
@@ -6485,18 +6517,20 @@ var Tubo = (function () {
     manual.setAttribute("aria-label","Trecho original para copiar manualmente");form.appendChild(manual);
     detalhes.appendChild(form);card.appendChild(detalhes);
 
-    var sequencia=0,rodando=false,par=null,idx=0,trechoAtual=null;
+    var sequencia=0,rodando=false,par=null,idx=0,trechoAtual=null,fonteAtual=null;
     function limpar(msg){
       sequencia++;rodando=false;par=null;idx=0;
-      buscar.textContent="Buscar";anterior.disabled=proxima.disabled=copiar.disabled=true;trechoAtual=null;
+      buscar.textContent="Buscar";anterior.disabled=proxima.disabled=copiar.disabled=true;trechoAtual=null;fonteAtual=null;
       copiar.textContent="Copiar trecho";manual.value="";manual.hidden=true;
       trecho.replaceChildren();trecho.hidden=true;status.textContent=msg;
     }
     function realcar(t){var m=document.createElement("mark");m.textContent=t;trecho.appendChild(m);}
     function mostrar(){
       var lista=par.correspondencias,n=lista.length;
-      var pagina=MapaPaginas.origem(mapaOrigem,lista[idx]);
-      var t=BuscaResultado.trecho(text,lista[idx],pagina);trechoAtual=t;
+      var hit=lote?lista[idx]:{fonte:0,par:lista[idx]},fonte=fontes[hit.fonte];
+      var mapaOrigem=fonte.mapaOrigem,tipoOrigem=fonte.tipoOrigem;
+      var pagina=MapaPaginas.origem(mapaOrigem,hit.par);
+      var t=BuscaResultado.trecho(fonte.text,hit.par,pagina);trechoAtual=t;fonteAtual=fonte;
       manual.value="";manual.hidden=true;copiar.disabled=t.longo;copiar.textContent="Copiar trecho";
       trecho.replaceChildren();
       trecho.appendChild(document.createTextNode((t.omitidoAntes?"…":"")+t.antes));
@@ -6514,6 +6548,7 @@ var Tubo = (function () {
         }else info=pagina?" Página de origem: "+pagina.n+(pagina.ocr?" (página contém OCR; confira o original)":"")+(pagina.parcial?" (leitura parcial)":"")+".":" Página de origem não atribuída (marca, nota ou trecho entre páginas).";
       }
       status.textContent="Ocorrência "+fmtNum(idx+1)+" de "+fmtNum(n)+(par.limitada?" ou mais. Refine a busca.":".")+
+        (lote?" Arquivo "+fmtNum((lote?lista[idx].fonte:0)+1)+" de "+fmtNum(fontes.length)+": "+fonte.name+(fonte.origemNome&&fonte.origemNome!==fonte.name?" (origem: "+fonte.origemNome+")":"")+". "+fmtNum(par.arquivos)+(par.limitada?" ou mais":"")+" arquivo(s) com ocorrências."+(parcial?" Lote parcial.":""):"")+
         (t.longo?" Trecho abreviado; use o arquivo inteiro para copiar.":"")+(par.complexo?" Sequências Unicode muito longas podem limitar a busca.":"")+info;
     }
     function editou(){limpar(input.value.trim()?"Consulta alterada. Escolha Buscar.":"Digite a palavra ou frase.");}
@@ -6521,8 +6556,8 @@ var Tubo = (function () {
     anterior.addEventListener("click",function(){if(par&&idx>0){idx--;mostrar();}});
     proxima.addEventListener("click",function(){if(par&&idx+1<par.correspondencias.length){idx++;mostrar();}});
     copiar.addEventListener("click",function(){
-      if(!trechoAtual||trechoAtual.longo)return;
-      var atual=trechoAtual,seq=sequencia,raw=text.slice(atual.inicio,atual.fim);
+      if(!trechoAtual||trechoAtual.longo||!fonteAtual)return;
+      var atual=trechoAtual,seq=sequencia,raw=fonteAtual.text.slice(atual.inicio,atual.fim);
       copyText(raw).then(function(){
         if(seq!==sequencia||atual!==trechoAtual||!detalhes.isConnected)return;
         copiar.textContent="Copiado";aviso("Trecho copiado",fmtNum(raw.length)+" caracteres do resultado original");
@@ -6538,17 +6573,18 @@ var Tubo = (function () {
     form.addEventListener("submit",async function(e){
       e.preventDefault();
       if(rodando){limpar("Busca interrompida.");return;}
-      limpar("Buscando no texto completo…");
+      limpar(lote?"Buscando nos resultados do lote…":"Buscando no texto completo…");
       var minha=sequencia;rodando=true;buscar.textContent="Cancelar busca";
       try{
-        var r=await BuscaResultado.buscar(text,input.value,{ignorarAcentos:acentos.checked,
-          cancelada:function(){return minha!==sequencia||!detalhes.isConnected||!detalhes.open;}});
+        var opts={ignorarAcentos:acentos.checked,
+          cancelada:function(){return minha!==sequencia||!detalhes.isConnected||!detalhes.open||(lote&&!!detalhes.closest("[hidden]"));}};
+        var r=lote?await BuscaResultado.buscarLote(fontes,input.value,opts):await BuscaResultado.buscar(fontes[0].text,input.value,opts);
         if(minha!==sequencia||!detalhes.isConnected||!detalhes.open)return;
         rodando=false;buscar.textContent="Buscar";
         if(r.invalida){status.textContent="Digite uma palavra ou frase pesquisável (até "+BuscaResultado.maxConsulta+" caracteres).";return;}
         if(r.cancelada){limpar("Busca interrompida.");return;}
         if(!r.correspondencias.length){
-          status.textContent="Nenhuma ocorrência encontrada."+(r.complexo?" Sequências Unicode muito longas podem limitar a busca.":"");return;
+          status.textContent="Nenhuma ocorrência encontrada."+(lote&&parcial?" Lote parcial; arquivos não convertidos não foram pesquisados.":"")+(r.complexo?" Sequências Unicode muito longas podem limitar a busca.":"");return;
         }
         par=r;idx=0;mostrar();
       }catch(_){
@@ -6777,7 +6813,7 @@ var Tubo = (function () {
       });
     });
     actions.appendChild(dl); actions.appendChild(cp); el.appendChild(actions);
-    batchResults.push({name:name,text:text,parcial:origem.parcial});
+    batchResults.push({name:name,text:text,parcial:origem.parcial,mapaOrigem:mapaOrigem,origemNome:file.name});
     return el;
   }
 
@@ -7024,7 +7060,7 @@ var Tubo = (function () {
     desenharFila();
     btnConverter.disabled=true;
     btnCancel.hidden=false; btnCancel.disabled=false; btnCancel.textContent='Cancelar';
-    results.innerHTML=''; batchResults=[]; document.getElementById('batch').hidden=true;
+    results.innerHTML=''; batchResults=[]; document.getElementById('batch').hidden=true;document.getElementById('buscaLotePDF').replaceChildren();
     progress.hidden=false; progBar.style.width='0%';
 
     var somaTexto=0, avisouMemoria=false, contados=0;
@@ -7177,7 +7213,7 @@ var Tubo = (function () {
     if(aRodar||aImportar) return;
     fila=[]; desenharFila();
     results.innerHTML=''; batchResults=[];pdfLoteParcial=false;pdfLoteTotal=0;
-    document.getElementById('batch').hidden=true;
+    document.getElementById('batch').hidden=true;document.getElementById('buscaLotePDF').replaceChildren();
   });
 
   // Partilha o endereço da página: WhatsApp, e-mail ou copiar o link.
@@ -8164,7 +8200,7 @@ var Tubo = (function () {
     ytLote = []; ytResultados = [];ytParcial=false;
     desenharLote();
     ytResultsEl.innerHTML = '';
-    $('ytBatch').hidden = true;
+    $('ytBatch').hidden = true;$('buscaLoteYT').replaceChildren();
   });
 
   /* ---------- conversão ---------- */
@@ -8326,6 +8362,7 @@ var Tubo = (function () {
 
   function refrescarLoteYT() {
     var bar = $('ytBatch');
+    anexarBuscaLote($('buscaLoteYT'),ytResultados,ytParcial);
     if (ytResultados.length < 2) { bar.hidden = true; return; }
     var chars = ytResultados.reduce(function (n, r) { return n + r.text.length; }, 0);
     $('ytBatchCount').textContent =
@@ -8340,7 +8377,7 @@ var Tubo = (function () {
     var op={formato:formatoYT(),blocos:ytBlocosAtual(),perfil:ytPerfilAtual(),pro:ajustesPro()}; ytLoteOp=op;
     prontos=prontos.map(function(it){return Object.assign({},it);});
     ytARodar = true;ytParcial=false;comecarLocalYT();
-    ytResultsEl.innerHTML = ''; ytResultados = []; $('ytBatch').hidden = true;
+    ytResultsEl.innerHTML = ''; ytResultados = []; $('ytBatch').hidden = true;$('buscaLoteYT').replaceChildren();
 
     for (var i = 0; i < prontos.length; i++) {
       if(ytCancelado)break;
@@ -8353,7 +8390,7 @@ var Tubo = (function () {
       try {
         var r = converterItem(it,op);
         ytResultsEl.appendChild(cartaoVideo(r,op));
-        ytResultados.push({ name: r.nome, text: r.md });
+        ytResultados.push({ name: r.nome, text: r.md, mapaOrigem:r.mapaTempo,tipoOrigem:'tempo',origemNome:it.titulo||'' });
       } catch (e) {
         ytResultsEl.appendChild(errorCard(it.titulo || it.url || 'Vídeo ' + (i + 1),
           (e && e.message) || 'erro desconhecido'));
