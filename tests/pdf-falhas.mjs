@@ -290,3 +290,26 @@ for(const f of [incremental('missingRoot'),incremental('cycle'),orphan('badRoot'
 await assert.rejects(PDFText.extract(Uint8Array.from(orphan('empty'))),/Nenhuma página legível/);
 await assert.rejects(PDFText.openImages(Uint8Array.from(orphan('empty'))),/Nenhuma página legível/);
 console.log('Xref atual: clássico, stream/ObjStm, híbrido, revisões atuais, objetos livres/geração, raiz/ciclo/EOF ambíguos e páginas órfãs aprovados.');
+
+// Standard Security Handler: bit 5 explícito, não impressão/bit 10 ou OCR como alternativa.
+const perms=JSON.parse(fs.readFileSync(new URL('./permissoes.json',import.meta.url),'utf8'));
+function pdfPerm(key){return Uint8Array.from(Buffer.from(perms[key],'base64'));}
+for(const name of ['rc4_40_permitido','rc4_128_permitido','aes128_permitido','copia_sem_acessibilidade','negativo']){
+ const f=pdfPerm(name),p=(await PDFText.extract(f)).pages[0];
+ assert.equal(p.lines.map(l=>l.text).join('\n'),'CONTEUDO FICTICIO DE TESTE');
+ assert.equal(p.falhas.length,0);
+ const imgs=await PDFText.openImages(f);assert.equal(imgs.numPages,1);
+}
+for(const name of ['rc4_40_proibido','rc4_128_proibido','aes128_proibido','acessibilidade_apenas','proibido_sem_acessibilidade','imagem_proibida']){
+ const f=pdfPerm(name),denied=e=>e.code==='encrypted-extraction-denied'&&/não autoriza a extração geral/.test(e.message);
+ await assert.rejects(PDFText.extract(f),denied);
+ await assert.rejects(PDFText.openImages(f),denied);
+}
+for(const name of ['flags_invalidas','sem_p','p_fora_limite']){
+ const f=pdfPerm(name),uncertain=e=>e.code==='encrypted-permissions-unconfirmed'&&/permissões de extração/.test(e.message.toLowerCase());
+ await assert.rejects(PDFText.extract(f),uncertain);
+ await assert.rejects(PDFText.openImages(f),uncertain);
+}
+const imageAllowed=await PDFText.openImages(pdfPerm('imagem_permitida'));
+const imagePg=await imageAllowed.page(1);assert.equal(imagePg.images.length,1);assert.equal(imagePg.images[0].width,250);
+console.log('Permissões PDF: RC4 R2/R3, AES R4, P assinado/sem sinal, bit 5 separado de bit 10, imagem e P inválido; extração/OCR recusados quando proibidos/incertos.');
