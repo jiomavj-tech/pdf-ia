@@ -42,7 +42,7 @@ function compressedPDF(){
   await p.waitForFunction(()=>navigator.serviceWorker.controller!==null,undefined,{timeout:20000});
   failNetwork=true;
   await p.goto(url+'/pdf-ia/?fallback=webkit');
-  assert(await p.locator('h1').isVisible());assert.equal(await p.locator('#versaoApp').textContent(),'84');
+  assert(await p.locator('h1').isVisible());assert.equal(await p.locator('#versaoApp').textContent(),'85');
   await p.locator('#file').setInputFiles({name:'webkit-sintetico.pdf',mimeType:'application/pdf',buffer:compressedPDF()});
   await p.locator('#btnConverter').click();await p.waitForFunction(()=>document.querySelector('#progress').hidden&&document.querySelector('#results article'));
   const preview=p.locator('#results article pre');assert.equal(await preview.count(),1,await p.locator('#results').innerText());
