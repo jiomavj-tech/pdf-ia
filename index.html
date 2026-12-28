@@ -893,7 +893,7 @@
     <p>O leitor de PDF e o de legendas estão embutidos neste arquivo: PDFs e transcrições coladas nunca saem do seu computador, e tudo funciona em modo avião. Há duas exceções, ambas opcionais e ambas desligadas de origem: o repetidor do separador profissional, e o leitor de páginas escaneadas, que da primeira vez baixa ~5&nbsp;MB deste mesmo site. Nem um nem outro envia o que você abriu — e enquanto não os ligar, não há requisição de rede nenhuma.</p>
     <p>No .md, endereços e marcação do texto extraído ficam literais; somente os links da fonte YouTube reconhecida são clicáveis. O .txt mantém o texto extraído. PDFs protegidos só são convertidos se a abertura por usuário e a permissão geral de extração estiverem confirmadas; OCR não contorna restrições. Só a árvore de páginas da referência cruzada atual é lida; PDFs com índice atual incerto devem ser exportados novamente por quem tem autorização. Páginas com anotação explícita de ocultação (/Redact) são omitidas; isso não verifica se um PDF está anonimizado. Renderizadores externos podem interpretar Markdown de outras formas. A estimativa de tokens usa a média de ~4 caracteres por token; linhas Markdown com marcação literal protegida podem gerar blocos acima do alvo. PDFs escaneados não têm texto embutido: para esses, ligue «Ler páginas escaneadas» nas opções.</p>
     <p class="direitos">© 2026 Jeovani · Todos os direitos reservados. Usar é livre; copiar, redistribuir, hospedar ou vender exige autorização.
-      <span class="versao">versão <b id="versaoApp">45</b><span id="versaoEstado"></span></span></p>
+      <span class="versao">versão <b id="versaoApp">46</b><span id="versaoEstado"></span></span></p>
   </footer>
 
   <div class="avisos" id="avisos" role="status" aria-live="polite" aria-atomic="false"></div>
@@ -926,7 +926,7 @@ var PDFText = (function () {
   /* ============ filtros ============ */
 
   var MAX_FLATE=128*1024*1024;
-  async function inflate(bytes, max) {
+  async function inflate(bytes, max, cancelarPreparo) {
     var last = null;max=max==null?MAX_FLATE:max;
     var formats = ["deflate", "deflate-raw"];
     for (var i = 0; i < formats.length; i++) {
@@ -936,6 +936,7 @@ var PDFText = (function () {
         leitor=new Blob([bytes]).stream().pipeThrough(ds).getReader();
         var partes=[],total=0;
         while(true){
+          if(cancelarPreparo&&cancelarPreparo())throw erroPreparoCancelado();
           var r=await leitor.read();if(r.done)break;
           total+=r.value.length;
           if(total>max){var e=new Error("Fluxo PDF descomprimido excede o limite de memória.");e.code="pdf-stream-limit";throw e;}
@@ -946,7 +947,7 @@ var PDFText = (function () {
         return out;
       } catch (e) {
         if(leitor)await leitor.cancel().catch(function(){});
-        if(e.code==="pdf-stream-limit")throw e;
+        if(e.code==="pdf-stream-limit"||e.code==="pdf-preparation-canceled")throw e;
         last = e;
       }finally{if(leitor)leitor.releaseLock();}
     }
@@ -1264,13 +1265,39 @@ var PDFText = (function () {
 
   /* ============ documento ============ */
 
-  function Doc(bytes) {
-    this.bytes = bytes;
-    this.s = toLatin1(bytes);
-    this.objs = Object.create(null); // apenas objetos ativos da referência cruzada atual
-    this.cache = {};
+  function erroPreparoCancelado(){
+    var e=new Error("Preparação do PDF cancelada antes da conversão; nenhum resultado deste arquivo foi gerado.");
+    e.code="pdf-preparation-canceled";return e;
   }
-
+  function Doc(bytes,opts){
+    this.bytes=bytes;this.s="";
+    this.opts=opts||{};this.preparando=true;
+    this.objs=Object.create(null); // apenas objetos ativos da referência cruzada atual
+    this.cache={};
+  }
+  Doc.prototype.pausa=async function(etapa,feito,total){
+    if(this.opts.cancelado&&this.opts.cancelado())throw erroPreparoCancelado();
+    if(this.opts.onPreparacao)this.opts.onPreparacao(etapa,feito,total);
+    // Só a API interativa precisa ceder ao event loop; bibliotecas sem
+    // callbacks preservam a operação normal. Não há saída antes da raiz.
+    if(this.opts.cancelado||this.opts.onPreparacao)
+      await new Promise(function(r){setTimeout(r,0);});
+    if(this.opts.cancelado&&this.opts.cancelado())throw erroPreparoCancelado();
+  };
+  Doc.prototype.textoPreparacao=async function(bytes,etapa){
+    var out="",CH=0x8000,PASSO=2*1024*1024;
+    await this.pausa(etapa,0,bytes.length);
+    for(var i=0;i<bytes.length;i+=CH){
+      out+=String.fromCharCode.apply(null,bytes.subarray(i,i+CH));
+      if((i+CH)%PASSO===0&&i+CH<bytes.length)
+        await this.pausa(etapa,i+CH,bytes.length);
+    }
+    await this.pausa(etapa,bytes.length,bytes.length);
+    return out;
+  };
+  Doc.prototype.prepararBytes=async function(){
+    this.s=await this.textoPreparacao(this.bytes,"Preparando arquivo");
+  };
   function erroXref(motivo){
     var e=new Error("Não foi possível confirmar o índice e o catálogo atuais do PDF: "+motivo+". Utilize uma cópia autorizada exportada novamente, sem recuperar revisões anteriores.");
     e.code="pdf-xref-unconfirmed";return e;
@@ -1325,6 +1352,7 @@ var PDFText = (function () {
         throw erroXref("intervalo de fluxo xref inválido");
       count+=len;last=start+len;
     }
+    await this.pausa("Lendo referência cruzada",0,count);
     var data=await this.stream(rec);
     if(!data||count*width!==data.length)throw erroXref("fluxo xref incompleto ou ilegível");
     var p=0,entries=new Map();
@@ -1342,6 +1370,7 @@ var PDFText = (function () {
         if(!inteiroXref(v,size-1)||!inteiroXref(g,MAX_XREF_OBJ))throw erroXref("entrada de objeto comprimido inválida");
         entries.set(id,{tipo:2,stm:v,idx:g,gen:0});
       }else entries.set(id,{tipo:0}); // livre ou tipo futuro: objeto nulo, nunca procurar historicamente.
+      if(entries.size%512===0)await this.pausa("Lendo referência cruzada",entries.size,count);
     }
     return {entries:entries,trailer:d,size:size,endPos:rec.endPos};
   };
@@ -1350,6 +1379,7 @@ var PDFText = (function () {
     var lex=new Lexer(this.s,pos);lex.strict=true;
     if(lex.token()!=="xref")throw erroXref("tabela xref inválida");
     var entries=new Map(),size,trail;
+    await this.pausa("Lendo referência cruzada",0,null);
     while(true){
       var t=lex.peekToken();
       if(t==="trailer"){lex.token();trail=lex.object();break;}
@@ -1361,11 +1391,16 @@ var PDFText = (function () {
         if(entries.has(id)||!(tipo==="n"||tipo==="f"))throw erroXref("entrada xref duplicada ou inválida");
         if(tipo==="n"&&!inteiroXref(off,this.s.length-1))throw erroXref("posição xref inválida");
         entries.set(id,tipo==="n"?{tipo:1,pos:off,gen:gen}:{tipo:0});
+        if(entries.size%512===0)await this.pausa("Lendo referência cruzada",entries.size,null);
       }
     }
     if(!isDict(trail)||!inteiroXref(trail.__d.Size,MAX_XREF_OBJ+1)||trail.__d.Size<1)throw erroXref("trailer xref inválido");
     size=trail.__d.Size;
-    entries.forEach(function(e,id){if(id>=size)throw erroXref("objeto acima de Size");});
+    var conferidas=0;
+    for(var [id,e] of entries){
+      if(id>=size)throw erroXref("objeto acima de Size");
+      if(++conferidas%1024===0)await this.pausa("Conferindo índice atual",conferidas,entries.size);
+    }
     // Híbrido: as entradas da tabela atual prevalecem; consultar o fluxo
     // suplementar somente para as ausentes, antes de seguir Prev (§7.5.8.4).
     if(trail.__d.XRefStm!==undefined){
@@ -1373,7 +1408,11 @@ var PDFText = (function () {
       if(!inteiroXref(x,this.s.length-1)||x===pos)throw erroXref("xref híbrido inválido");
       var suplemento=await this.xrefStream(x);
       if(suplemento.size>size)throw erroXref("Size de xref híbrido incompatível");
-      suplemento.entries.forEach(function(e,id){if(!entries.has(id))entries.set(id,e);});
+      var feitas=0;
+      for(var [id,e] of suplemento.entries){
+        if(!entries.has(id))entries.set(id,e);
+        if(++feitas%1024===0)await this.pausa("Conferindo índice atual",feitas,suplemento.entries.size);
+      }
     }
     return {entries:entries,trailer:trail.__d,size:size,endPos:lex.p};
   };
@@ -1396,11 +1435,12 @@ var PDFText = (function () {
       }catch(_){return false;}
     }
     for(var sec=0;;sec++){
+      await this.pausa("Conferindo índice atual",sec,null);
       if(sec>=MAX_XREF_SECOES||!inteiroXref(pos,this.s.length-1)||visited.has(pos))throw erroXref("cadeia de referências cruzadas inválida ou cíclica");
       visited.add(pos);
       var section;
       try{section=this.s.substr(pos,4)==="xref"?await this.xrefTable(pos):await this.xrefStream(pos);}
-      catch(e){if(e&&e.code==="pdf-xref-unconfirmed")throw e;throw erroXref("estrutura da referência cruzada não confirmada");}
+      catch(e){if(e&&(e.code==="pdf-xref-unconfirmed"||e.code==="pdf-preparation-canceled"))throw e;throw erroXref("estrutura da referência cruzada não confirmada");}
       if(!current){
         current=section;
         if(!isRef(current.trailer.Root))throw erroXref("Root não declarado no trailer atual");
@@ -1413,39 +1453,52 @@ var PDFText = (function () {
       if(section.trailer.Encrypt!==undefined&&current.trailer.Encrypt===undefined)throw erroXref("proteção de revisão não confirmada");
       total+=section.entries.size;
       if(total>MAX_XREF_OBJ*2)throw erroXref("limite de entradas xref acumuladas");
-      section.entries.forEach(function(e,id){if(id<current.size&&!entries.has(id))entries.set(id,e);});
+      var reunidas=0;
+      for(var [id,e] of section.entries){
+        if(id<current.size&&!entries.has(id))entries.set(id,e);
+        if(++reunidas%1024===0)await this.pausa("Conferindo índice atual",reunidas,section.entries.size);
+      }
       if(section.trailer.Prev===undefined)break;
       if(section.trailer.Prev>pos&&!linear)throw erroXref("Prev aponta adiante sem linearização confirmada");
       pos=section.trailer.Prev;
     }
     if(!finalVinculado)throw erroXref("nenhum xref da cadeia termina no marcador atual");
     this.xref=entries;this.currentTrailer=current.trailer;
-    var self=this;
-    var offsets=[];
-    entries.forEach(function(e,id){
-      if(e.tipo!==1||id===0)return;
-      offsets.push(e.pos);
-      // Objeto atual inválido permanece ausente; nunca procurar cópia anterior.
-      try{self.objs[String(id)]=self.recordAt(e.pos,id,e.gen);}catch(_){}
-    });
+    var offsets=[],feitos=0;
+    await this.pausa("Indexando objetos atuais",0,entries.size);
+    for(var [id,e] of entries){
+      if(e.tipo===1&&id!==0){
+        offsets.push(e.pos);
+        // Objeto atual inválido permanece ausente; nunca procurar cópia anterior.
+        try{this.objs[String(id)]=this.recordAt(e.pos,id,e.gen);}catch(_){}
+      }
+      if(++feitos%512===0)await this.pausa("Indexando objetos atuais",feitos,entries.size);
+    }
+    await this.pausa("Indexando objetos atuais",feitos,entries.size);
     offsets.sort(function(a,b){return a-b;});
-    for(var i=1;i<offsets.length;i++)if(offsets[i]===offsets[i-1])throw erroXref("objetos atuais compartilham posição");
+    for(var i=1;i<offsets.length;i++){
+      if(offsets[i]===offsets[i-1])throw erroXref("objetos atuais compartilham posição");
+      if(i%2048===0)await this.pausa("Validando posições",i,offsets.length);
+    }
     this.activeOffsets=offsets;
-    this.validateIndexLayout();
+    await this.validateIndexLayout();
   };
   Doc.prototype.nextOffset=function(pos){
     var a=this.activeOffsets||[],lo=0,hi=a.length;
     while(lo<hi){var m=(lo+hi)>>1;if(a[m]<=pos)lo=m+1;else hi=m;}
     return lo<a.length?a[lo]:this.s.length;
   };
-  Doc.prototype.validateIndexLayout=function(){
-    var self=this;
-    Object.keys(this.objs).forEach(function(id){
-      var r=self.objs[id];if(!inteiroXref(r.pos,self.s.length-1))return;
-      var next=self.nextOffset(r.pos),len=r.streamStart>=0&&self.get(r.dict,"Length");
-      if(r.endPos!==null&&r.endPos>next||r.streamStart>=0&&(r.streamStart>next||inteiroXref(len,self.s.length-r.streamStart)&&r.streamStart+len>next))
-        throw erroXref("posições de objetos ativos se sobrepõem");
-    });
+  Doc.prototype.validateIndexLayout=async function(){
+    var keys=Object.keys(this.objs);
+    for(var i=0;i<keys.length;i++){
+      var r=this.objs[keys[i]];
+      if(inteiroXref(r.pos,this.s.length-1)){
+        var next=this.nextOffset(r.pos),len=r.streamStart>=0&&this.get(r.dict,"Length");
+        if(r.endPos!==null&&r.endPos>next||r.streamStart>=0&&(r.streamStart>next||inteiroXref(len,this.s.length-r.streamStart)&&r.streamStart+len>next))
+          throw erroXref("posições de objetos ativos se sobrepõem");
+      }
+      if((i+1)%1024===0)await this.pausa("Validando posições",i+1,keys.length);
+    }
   };
 
   Doc.prototype.record=function(ref){
@@ -1643,7 +1696,7 @@ var PDFText = (function () {
       if (!isName(f)) continue;
       try {
         if (f.__n === "FlateDecode" || f.__n === "Fl") {
-          data = await inflate(data);
+          data = await inflate(data,undefined,this.preparando?this.opts.cancelado:null);
           data = applyPredictor(data, pp);
         } else if (f.__n === "ASCIIHexDecode" || f.__n === "AHx") {
           data = asciiHexDecode(data);
@@ -1652,7 +1705,10 @@ var PDFText = (function () {
         } else {
           rec.__falha="Filtro de fluxo não suportado: "+f.__n;return null;
         }
-      } catch (e) {rec.__falha=e.code==="pdf-stream-limit"?e.message:"Fluxo PDF corrompido ou ilegível.";return null;}
+      } catch (e) {
+        if(e.code==="pdf-preparation-canceled")throw e;
+        rec.__falha=e.code==="pdf-stream-limit"?e.message:"Fluxo PDF corrompido ou ilegível.";return null;
+      }
     }
     rec.__data = data;
     return data;
@@ -1867,28 +1923,33 @@ var PDFText = (function () {
 
   // Expande objetos guardados dentro de /ObjStm (PDF 1.5+)
   Doc.prototype.expandObjStreams=async function(){
-    var grupos=new Map(),self=this;
-    this.xref.forEach(function(e,id){
-      if(e.tipo!==2)return;if(!grupos.has(e.stm))grupos.set(e.stm,[]);
-      grupos.get(e.stm).push([id,e.idx]);
-    });
+    var grupos=new Map(),self=this,agrupadas=0;
+    await this.pausa("Agrupando objetos comprimidos",0,this.xref.size);
+    for(var [id,e] of this.xref){
+      if(e.tipo===2){if(!grupos.has(e.stm))grupos.set(e.stm,[]);grupos.get(e.stm).push([id,e.idx]);}
+      if(++agrupadas%1024===0)await this.pausa("Agrupando objetos comprimidos",agrupadas,this.xref.size);
+    }
     for(var [stm,needed] of grupos){
       var rec=this.objs[String(stm)];
       if(!rec||rec.gen!==0||!rec.dict||!isName(this.get(rec.dict,"Type"),"ObjStm"))continue;
+      await this.pausa("Expandindo objetos comprimidos",0,needed.length);
       var data=await this.stream(rec);if(!data)continue;
       var n=this.get(rec.dict,"N"),first=this.get(rec.dict,"First");
       if(!inteiroXref(n,MAX_XREF_OBJ)||!inteiroXref(first,data.length))continue;
-      var str=toLatin1(data),head=new Lexer(str.slice(0,first),0),pares=[],last=-1,ids=new Set(),ok=true;
+      var str=await this.textoPreparacao(data,"Lendo fluxo comprimido"),head=new Lexer(str.slice(0,first),0),pares=[],last=-1,ids=new Set(),ok=true;
       try{
         for(var i=0;i<n;i++){
           var id=tokenXref(head,MAX_XREF_OBJ),off=tokenXref(head,data.length-first);
           if(ids.has(id)||off<=last){ok=false;break;}
           ids.add(id);last=off;pares.push([id,off]);
+          if((i+1)%512===0)await this.pausa("Lendo índice de objetos comprimidos",i+1,n);
         }
         head.skip();if(head.p!==first)ok=false;
-      }catch(_){ok=false;}
+      }catch(e){if(e&&e.code==="pdf-preparation-canceled")throw e;ok=false;}
       if(!ok)continue;
+      var expandidos=0;
       for(var [obj,idx] of needed){
+        if(++expandidos%512===0)await this.pausa("Expandindo objetos comprimidos",expandidos,needed.length);
         if(idx>=pares.length||pares[idx][0]!==obj)continue;
         var begin=first+pares[idx][1],end=idx+1<pares.length?first+pares[idx+1][1]:str.length;
         var lx=new Lexer(str.slice(begin,end),0);lx.strict=true;
@@ -1900,21 +1961,23 @@ var PDFText = (function () {
       }
       rec.__data=null;
     }
-    this.validateIndexLayout();
+    await this.validateIndexLayout();
   };
 
   /* ============ páginas ============ */
 
-  Doc.prototype.pageList=function(){
+  Doc.prototype.pageList=async function(){
+    await this.pausa("Validando árvore de páginas",0,null);
     var self=this,pages=[],seen=new Set(),root=this.resolve(this.currentTrailer.Root);
     if(!isDict(root)||!isName(this.get(root.__d,"Type"),"Catalog")||!isRef(root.__d.Pages))throw erroXref("catálogo atual ausente ou inválido");
     var top=this.resolve(root.__d.Pages);
     if(!isDict(top)||!isName(this.get(top.__d,"Type"),"Pages"))throw erroXref("raiz Pages atual inválida");
-    function walk(ref,inherited,depth,parent){
+    async function walk(ref,inherited,depth,parent){
       if(!isRef(ref)||depth>64)throw erroXref("referência da árvore de páginas inválida");
       var key=ref.__r+":"+ref.__g;
       if(seen.has(key)||seen.size>=MAX_XREF_OBJ)throw erroXref("árvore de páginas cíclica ou repetida");
       seen.add(key);
+      if(seen.size%256===0)await self.pausa("Validando árvore de páginas",seen.size,null);
       var node=self.resolve(ref),d=isDict(node)?node.__d:null;
       if(!d)throw erroXref("página ou nó atual ausente");
       if(parent&&(!isRef(d.Parent)||d.Parent.__r!==parent.__r||d.Parent.__g!==parent.__g))throw erroXref("Parent não coincide com a árvore atual");
@@ -1929,11 +1992,11 @@ var PDFText = (function () {
       var kids=self.get(d,"Kids"),count=self.get(d,"Count");
       if(!isName(type,"Pages")||!Array.isArray(kids)||!inteiroXref(count,MAX_XREF_OBJ))throw erroXref("nó Pages atual inválido");
       var total=0;
-      for(var j=0;j<kids.length;j++)total+=walk(kids[j],inh,depth+1,ref);
+      for(var j=0;j<kids.length;j++)total+=await walk(kids[j],inh,depth+1,ref);
       if(total!==count)throw erroXref("contagem de páginas incompatível com a árvore atual");
       return total;
     }
-    walk(root.__d.Pages,{},0);
+    await walk(root.__d.Pages,{},0);
     return pages;
   };
 
@@ -2248,11 +2311,14 @@ var PDFText = (function () {
   // ou de subconjuntos da mesma família não provam equivalência Unicode.
   Doc.prototype.harvestGlyphMaps=async function(){
     var keys=Object.keys(this.objs);
+    await this.pausa("Lendo mapas de fontes",0,keys.length);
     for(var i=0;i<keys.length;i++){
+      if((i+1)%512===0)await this.pausa("Lendo mapas de fontes",i+1,keys.length);
       var d=this.objs[keys[i]].dict;
       if(!d||d.FontFile2===undefined)continue;
       var ref=d.FontFile2,rec=this.record(ref);
       if(!rec||rec.__gidmap)continue;
+      await this.pausa("Lendo mapas de fontes",i+1,keys.length);
       var data=await this.stream(rec);
       if(data)rec.__gidmap=parseTTFCmap(data);
     }
@@ -2964,16 +3030,26 @@ var PDFText = (function () {
 
   /* ============ API ============ */
 
-  async function extract(bytes, opts) {
-    opts = opts || {};
-    var doc = new Doc(bytes);
+  async function prepararDoc(bytes,opts,glifos){
+    if(!bytes||!Number.isSafeInteger(bytes.length)||bytes.length<0||bytes.length>512*1024*1024)
+      throw new Error("PDF acima do limite de 512 MB ou entrada inválida. Divida em partes autorizadas antes de converter.");
+    var doc=new Doc(bytes,opts);
+    await doc.prepararBytes();
     await doc.indexCurrent();
-    await doc.setupCrypto();          // lança se pedir palavra-passe a sério
+    await doc.pausa("Conferindo proteção",0,1);
+    await doc.setupCrypto();
     await doc.expandObjStreams();
-    await doc.harvestGlyphMaps();
-
-    var pages = doc.pageList();
+    var pages=await doc.pageList();
     if(!pages.length)throw new Error("Nenhuma página legível foi encontrada. O PDF pode estar truncado ou corrompido.");
+    if(glifos)await doc.harvestGlyphMaps();
+    await doc.pausa("Preparação concluída",1,1);
+    doc.preparando=false;
+    return {doc:doc,pages:pages};
+  }
+
+  async function extract(bytes, opts) {
+    opts=opts||{};
+    var preparado=await prepararDoc(bytes,opts,true),doc=preparado.doc,pages=preparado.pages;
     var wanted = opts.pages || null;                  // Set de números 1-based
     var out = [], interrompido=false;
 
@@ -3037,13 +3113,8 @@ var PDFText = (function () {
      É preguiçoso de propósito: um digitalizado de 100 páginas dá dezenas de MB
      em bitmaps, e num telemóvel isso não cabe na memória de uma só vez. Quem
      chama pede uma página, trata dela e deixa-a ir. */
-  async function openImages(bytes) {
-    var doc = new Doc(bytes);
-    await doc.indexCurrent();
-    await doc.setupCrypto();
-    await doc.expandObjStreams();
-    var pages = doc.pageList();
-    if(!pages.length)throw new Error("Nenhuma página legível foi encontrada. O PDF pode estar truncado ou corrompido.");
+  async function openImages(bytes,opts) {
+    var preparado=await prepararDoc(bytes,opts||{},false),doc=preparado.doc,pages=preparado.pages;
 
     function medida(pg){
       var mb=doc.resolve(pg.dict.MediaBox!==undefined?pg.dict.MediaBox:pg.inh.MediaBox),caixa=[0,0,612,792];
@@ -6523,6 +6594,15 @@ var Tubo = (function () {
     return fora;
   }
 
+  function andamentoPreparo(file,etapa,feito,total,ocr){
+    var emBytes=etapa==="Preparando arquivo"||etapa==="Lendo fluxo comprimido";
+    var rot=emBytes?fmtBytes(feito):(feito?String(feito):"");
+    var alvo=total===null||total===undefined?"":(emBytes?fmtBytes(total):String(total));
+    var medida=rot?(alvo?" ("+rot+" / "+alvo+")":" ("+rot+")"):"";
+    progText.textContent=file.name+" · "+(ocr?"OCR · ":"")+etapa+medida;
+    progBar.style.width=total?Math.min(100,Math.round(feito/total*100))+"%":"0%";
+  }
+
   // Substitui, nas páginas sem texto, as linhas vazias pelo que o OCR conseguir ler.
   async function passarOcr(bytes,res,file,op){
     var baixos=new Set(paginasSemTexto(res)),misto=!!op.ocrMisto;
@@ -6532,8 +6612,11 @@ var Tubo = (function () {
     if(!alvo.length)return {feitas:0,total:0,erro:null,misto:misto,extras:0,inspecionadas:0};
 
     var doc;
-    try{ doc=await PDFText.openImages(bytes); }
-    catch(e){return {feitas:0,total:total,erro:e,misto:misto,extras:0,inspecionadas:0};}
+    try{ doc=await PDFText.openImages(bytes,{
+      cancelado:function(){return cancelar;},
+      onPreparacao:function(etapa,feito,total){andamentoPreparo(file,etapa,feito,total,true);}
+    }); }
+    catch(e){return {feitas:0,total:total,erro:e&&e.code==="pdf-preparation-canceled"?null:e,misto:misto,extras:0,inspecionadas:0};}
 
     var feitas=0, erro=null;
     var cancelado=function(){ return cancelar; };
@@ -6622,6 +6705,7 @@ var Tubo = (function () {
         res=await PDFText.extract(bytes,{
           pages:wanted,
           cancelado:function(){return cancelar;},
+          onPreparacao:function(etapa,feito,total){andamentoPreparo(file,etapa,feito,total,false);},
           onPage:function(done,total,n){
             progText.textContent=file.name+' · página '+n+' ('+done+'/'+total+')';
             progBar.style.width=Math.round(done/total*100)+'%';
@@ -6637,6 +6721,7 @@ var Tubo = (function () {
         bytes=null;
         results.appendChild(card(file,res,ocrInfo,wanted,op));
       }catch(err){
+        if(err&&err.code==='pdf-preparation-canceled'){cancelar=true;bytes=null;res=null;break;}
         var msg;
         if(err&&err.code==='encrypted-password')msg='Este PDF exige senha para abrir. O app não solicita nem tenta descobrir senhas. Use uma cópia autorizada e compatível.';
         else if(err&&err.code==='encrypted-aes256')msg='PDF com criptografia AES-256 não suportada. Solicite uma versão compatível ao responsável pelo documento.';

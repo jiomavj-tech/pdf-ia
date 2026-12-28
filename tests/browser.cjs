@@ -36,13 +36,13 @@ const root=path.resolve(__dirname,'..');
     await p.goto(url+'/pdf-ia/');await p.evaluate(()=>navigator.serviceWorker.ready);
     await p.waitForFunction(()=>navigator.serviceWorker.controller!==null);
     assert((await p.evaluate(()=>caches.keys())).includes('outro-app-v1'));
-    assert.equal(await p.locator('#versaoApp').textContent(),'45');
+    assert.equal(await p.locator('#versaoApp').textContent(),'46');
     assert(await p.locator('#batch').isHidden());assert(await p.locator('#ytBatch').isHidden());
     assert(await p.evaluate(async()=>{const cache=await caches.open('pdf-ia-ocr-r1');return (await(await cache.match('/pdf-ia/ocr/worker.min.js')).text())==='motor anterior' && !(await cache.match('/pdf-ia/ocr/private-file.pdf'));}));
     assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
     await c.setOffline(true);await p.goto(url+'/pdf-ia/?offline=1');
     assert.equal(await p.evaluate(()=>fetch('ocr/worker.min.js').then(r=>r.text())),'motor anterior');
-    assert.equal(await p.locator('#versaoApp').textContent(),'45');
+    assert.equal(await p.locator('#versaoApp').textContent(),'46');
     assert(await p.locator('#batch').isHidden());assert(await p.locator('#ytBatch').isHidden());
     await p.locator('#file').setInputFiles({name:'teste.pdf',mimeType:'application/pdf',buffer:pdf});
     await p.locator('#pages').fill('0');await p.locator('#btnConverter').click();
@@ -389,6 +389,51 @@ const root=path.resolve(__dirname,'..');
     assert(permEntries.filter(i=>i.nome!=='LEIA-ME-lote-parcial.txt').every(i=>i.nome.startsWith('permitido-')&&i.texto.includes('CONTEUDO FICTICIO DE TESTE')));
     await p.evaluate(()=>window.restorePermissionOcr());
     await p.locator('#filaLimpar').click();await p.locator('#pdfPadrao').click();
+    // Cancelar durante xref, antes de qualquer página, e durante reindex OCR.
+    const {manyObjectsPDF}=require('./xref-fixture.cjs');
+    await p.setViewportSize({width:320,height:700});
+    await p.locator('#file').setInputFiles({name:'preparo-moderado.pdf',mimeType:'application/pdf',buffer:manyObjectsPDF()});
+    await p.evaluate(()=>{
+      const el=document.querySelector('#progressText');
+      window.preparoCanceladoEm='';
+      const obs=new MutationObserver(()=>{
+        if(el.textContent.includes('Indexando objetos atuais (512 /')){
+          obs.disconnect();window.preparoCanceladoEm=el.textContent;document.querySelector('#btnCancel').click();
+        }
+      });obs.observe(el,{childList:true,characterData:true,subtree:true});
+    });
+    await p.locator('#btnConverter').click();
+    await p.waitForFunction(()=>document.querySelector('#progress').hidden&&document.querySelector('#results').textContent.includes('Conversão cancelada'));
+    assert.match(await p.evaluate(()=>window.preparoCanceladoEm),/Indexando objetos atuais \(512/);
+    assert.equal(await p.locator('#results pre').count(),0);assert(await p.locator('#batch').isHidden());
+    assert.equal(await p.locator('#filaLista li').count(),1);
+    assert(!/Não foi possível ler/.test(await p.locator('#results').textContent()));
+    assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+    // Nova tentativa, mesma fila: conversão normal.
+    await p.locator('#btnConverter').click();
+    await p.waitForFunction(()=>document.querySelector('#progress').hidden&&document.querySelector('#results pre'));
+    assert.equal(await p.locator('#results pre').textContent(),current);
+    await p.locator('#optOcr').check();await p.locator('#optOcrMisto').check();
+    await p.evaluate(()=>{
+      const el=document.querySelector('#progressText');
+      window.preparoOcrCanceladoEm='';
+      const obs=new MutationObserver(()=>{
+        if(el.textContent.includes('OCR · Indexando objetos atuais (512 /')){
+          obs.disconnect();window.preparoOcrCanceladoEm=el.textContent;document.querySelector('#btnCancel').click();
+        }
+      });obs.observe(el,{childList:true,characterData:true,subtree:true});
+    });
+    await p.locator('#btnConverter').click();
+    await p.waitForFunction(()=>document.querySelector('#progress').hidden&&document.querySelector('#results').textContent.includes('Conversão cancelada'));
+    assert.match(await p.evaluate(()=>window.preparoOcrCanceladoEm),/OCR · Indexando objetos atuais \(512/);
+    const prepOcr=await p.locator('#results pre').textContent();
+    assert.match(prepOcr,new RegExp(current.replace('.','\\.')));assert.match(prepOcr,/Conversão interrompida durante OCR/);
+    assert(!/O OCR falhou/.test(await p.locator('#results').textContent()));
+    const prepOcrDl=p.waitForEvent('download');await p.locator('#results article').filter({has:p.locator('pre')}).getByRole('button',{name:/Baixar/}).click();
+    const prepOcrOut=await prepOcrDl;assert.equal(prepOcrOut.suggestedFilename(),'preparo-moderado-parcial.txt');
+    assert.equal(fs.readFileSync(await prepOcrOut.path(),'utf8'),prepOcr);
+    await p.locator('#filaLimpar').click();await p.locator('#pdfPadrao').click();
+    await p.setViewportSize({width:390,height:844});
     await p.locator('#aba-yt').click();
     await p.locator('#ytBlocos').selectOption('32000');
     await p.locator('#ytCola').fill('Uma transcricao de teste criada somente para verificacao offline. Fiquem com Deus. O link na descrição é referência de estudo.');
