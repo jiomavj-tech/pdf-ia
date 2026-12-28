@@ -1130,15 +1130,17 @@ const root=path.resolve(__dirname,'..');
     const grande=p.locator('#ytResults article').filter({has:p.locator('pre')});await grande.locator('pre').waitFor();
     assert((await grande.locator('pre').textContent()).length<3100);
     await grande.getByRole('button',{name:/Ver texto em partes/}).click();
+    await p.waitForFunction(()=>document.querySelector('#ytResults .previa-paginada:not([hidden]) [role=status]')?.textContent.startsWith('Parte 1 de '));
     const partes=[];
     for(let i=0;i<1000;i++){
       const t=await grande.locator('pre').textContent();assert(t.length<=12000);assert(!/[\uD800-\uDBFF]$/.test(t)&&! /^[\uDC00-\uDFFF]/.test(t));partes.push(t);
       if(await grande.getByRole('button',{name:'Próxima parte'}).isDisabled())break;
       await grande.getByRole('button',{name:'Próxima parte'}).click();
+      await p.waitForFunction(n=>document.querySelector('#ytResults .previa-paginada [role=status]')?.textContent.startsWith('Parte '+n+' de '),i+2);
     }
     const completo=partes.join('');assert(completo.length>200000);assert.match(completo,/MARCADOR PAGINA FINAL ÚNICO/i);
-    await grande.getByRole('button',{name:'Parte anterior'}).click();assert.equal(await grande.locator('pre').textContent(),partes.at(-2));
-    await grande.getByRole('button',{name:'Última parte'}).click();assert.equal(await grande.locator('pre').textContent(),partes.at(-1));
+    await grande.getByRole('button',{name:'Parte anterior'}).click();await p.waitForFunction(n=>document.querySelector('#ytResults .previa-paginada [role=status]')?.textContent.startsWith('Parte '+n+' de '),partes.length-1);assert.equal(await grande.locator('pre').textContent(),partes.at(-2));
+    await grande.getByRole('button',{name:'Última parte'}).click();await p.waitForFunction(n=>document.querySelector('#ytResults .previa-paginada [role=status]')?.textContent.startsWith('Parte '+n+' de '),partes.length);assert.equal(await grande.locator('pre').textContent(),partes.at(-1));
     await grande.locator('.busca-resultado summary').click();
     await grande.getByRole('searchbox',{name:'Palavra ou frase'}).fill('MARCADOR PAGINA FINAL ÚNICO');
     await grande.getByRole('searchbox',{name:'Palavra ou frase'}).press('Enter');
