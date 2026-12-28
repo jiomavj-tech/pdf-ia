@@ -412,3 +412,7 @@ restrições acima aplicam-se integralmente.
 ### Segurança da cache (v20)
 
 A atualização remove apenas caches antigas do PDF → IA, preservando caches de outros aplicativos na mesma origem. O modo offline serve somente a página principal e os recursos do app; não guarda respostas de serviços irmãos ou pedidos arbitrários. A instalação só conclui após obter a página principal.
+
+### Intervalos e arquivos homónimos (v21)
+
+Intervalos inválidos são recusados antes de converter; quando nenhuma página pedida existe, o cartão explica o erro. Intervalos parcialmente disponíveis são sinalizados. Arquivos com o mesmo nome e tamanho não são excluídos automaticamente, pois podem ser documentos diferentes; o caminho na pasta/ZIP ajuda a identificar. Nomes repetidos no ZIP de saída recebem sufixos.
